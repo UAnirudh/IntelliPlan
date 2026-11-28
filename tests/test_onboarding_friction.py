@@ -104,7 +104,9 @@ def test_onboarding_itself_does_not_bounce_back(client):
     ("connect", "/connect"),
     ("workspace", "/command-center"),
 ])
-def test_first_run_finishes_in_one_action_and_preserves_profile_and_permissions(client, action, destination):
+def test_each_setup_action_answers_303_and_finishes_setup(client, action, destination):
+    """One button ends setup: a 303 to that button's page, setup marked
+    complete, and the grade, name and reminder permissions left alone."""
     uid = _make_user(completed=False)
     _sign_in(client, uid)
     client.post("/identity", json={"grade_level": "10th", "assistant_name": "Atlas", "completed": False})
@@ -115,7 +117,8 @@ def test_first_run_finishes_in_one_action_and_preserves_profile_and_permissions(
     assert 'name="setup_action" value="workspace"' in html
     assert 'id="onbRemind"' not in html
 
-    response = client.post("/onboarding?next=//example.test", data={"setup_action": action})
+    response = client.post("/onboarding?next=//example.test",
+                           data={"setup_action": action}, follow_redirects=False)
     assert response.status_code == 303
     assert response.location == destination
     with App.app.app_context():
