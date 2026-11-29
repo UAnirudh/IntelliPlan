@@ -117,6 +117,37 @@ def block(**overrides):
     return base
 
 
+@pytest.mark.parametrize(('zone', 'day', 'slot'), [
+    ('America/Los_Angeles', 'Thu', 'evening'),
+    ('Asia/Tokyo', 'Fri', 'afternoon'),
+    ('', 'Fri', 'morning'),
+    ('Invalid/Zone', 'Fri', 'morning'),
+])
+def test_completed_session_feedback_uses_student_wall_clock(client, student, monkeypatch, zone, day, slot):
+    from datetime import datetime
+    from types import SimpleNamespace
+    import active_glue
+    import notifications_glue
+
+    monkeypatch.setattr(notifications_glue, '_timezone_for', lambda uid: zone)
+    started = datetime(2026, 1, 2, 3)
+    ended = datetime(2026, 1, 2, 3, 30)
+    with App.app.app_context():
+        try:
+            App.TaskFeedback.query.filter_by(user_id=student, title='Synthetic task').delete()
+            db.session.commit()
+            active_glue._mirror_task_feedback(SimpleNamespace(
+                id=1, user_id=student, guest_session_id=None, title='Synthetic task', course='Math',
+                completed_work=True, active_minutes=30, planned_minutes=30, difficulty='medium',
+                started_at=started, ended_at=ended))
+            feedback = App.TaskFeedback.query.filter_by(user_id=student, title='Synthetic task').one()
+            assert (feedback.day_of_week, feedback.time_of_day) == (day, slot)
+            assert feedback.completed_at == ended
+        finally:
+            App.TaskFeedback.query.filter_by(user_id=student, title='Synthetic task').delete()
+            db.session.commit()
+
+
 # ── Why there is no next block ───────────────────────────────
 
 def test_today_completion_is_shared_with_active_study(client, student, monkeypatch):

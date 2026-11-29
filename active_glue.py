@@ -285,6 +285,12 @@ def _mirror_task_feedback(row: Any) -> None:
         return
     try:
         started = row.started_at
+        local_started = started
+        if started is not None and row.user_id:
+            from notifications_glue import _timezone_for
+            from time_utils import to_local
+
+            local_started = to_local(started, _timezone_for(row.user_id))
         db.session.add(
             TaskFeedback(
                 user_id=row.user_id,
@@ -295,8 +301,8 @@ def _mirror_task_feedback(row: Any) -> None:
                 actual_time=minutes,
                 difficulty=(row.difficulty or "medium").title()[:16],
                 completed_at=row.ended_at or started,
-                day_of_week=started.strftime("%a") if started else "",
-                time_of_day=_slot_for(started),
+                day_of_week=local_started.strftime("%a") if local_started else "",
+                time_of_day=_slot_for(local_started),
             )
         )
         db.session.commit()
