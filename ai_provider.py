@@ -774,7 +774,7 @@ def chat(
                 if (single_attempt or _is_quota_error(exc) or not _is_transient_error(exc)
                         or isinstance(exc, AITruncatedError)):
                     raise
-                logger.info("%s/%s transient error (%s), retrying once", provider, model, exc)
+                logger.info("%s/%s transient error (%s), retrying once", provider, model, type(exc).__name__)
                 time.sleep(1.5)
                 if not _provider_still_allowed(provider):
                     permission_denied = True
@@ -783,11 +783,14 @@ def chat(
         except AIProcessingDenied:
             raise
         except Exception as exc:
-            errors.append(f"{provider}/{model}: {exc}")
+            error_kind = type(exc).__name__
+            if isinstance(exc, AITruncatedError):
+                error_kind += f" (output limit: {max_tokens})"
+            errors.append(f"{provider}/{model}: {error_kind}")
             if isinstance(exc, AITruncatedError):
                 skip_providers.add(provider)
                 logger.warning("%s/%s truncated, moving to the next provider: %s",
-                               provider, model, exc)
+                               provider, model, type(exc).__name__)
             elif _is_quota_error(exc):
                 quota_hits += 1
                 delay = _retry_after_seconds(exc)
@@ -795,7 +798,7 @@ def chat(
                     retry_after = min(retry_after, delay) if retry_after is not None else delay
                 logger.info("%s/%s out of quota, trying next model", provider, model)
             else:
-                logger.warning("%s/%s failed (%s), trying next model", provider, model, exc)
+                logger.warning("%s/%s failed (%s), trying next model", provider, model, type(exc).__name__)
 
     if permission_denied:
         raise AIProcessingDenied('AI processing permission changed or could not be checked.')
@@ -1223,13 +1226,13 @@ def transcribe_audio(filename: str, audio_bytes: bytes) -> str:
                 return text
             raise RuntimeError("Gemini transcription returned empty text.")
         except Exception as exc:
-            errors.append(f"Gemini/{GEMINI_FAST}: {exc}")
+            errors.append(f"Gemini/{GEMINI_FAST}: {type(exc).__name__}")
             if _is_quota_error(exc):
                 quota_hits += 1
                 retry_after = retry_after or _retry_after_seconds(exc)
                 logger.info("Gemini out of quota for transcription, trying Groq Whisper")
             else:
-                logger.warning("Gemini transcription failed (%s), trying Groq Whisper", exc)
+                logger.warning("Gemini transcription failed (%s), trying Groq Whisper", type(exc).__name__)
 
     if groq_audio_key() and permitted_processing('groq'):
         attempted += 1
@@ -1246,11 +1249,11 @@ def transcribe_audio(filename: str, audio_bytes: bytes) -> str:
                 return text
             raise RuntimeError("Groq Whisper returned empty text.")
         except Exception as exc:
-            errors.append(f"Groq/{GROQ_WHISPER}: {exc}")
+            errors.append(f"Groq/{GROQ_WHISPER}: {type(exc).__name__}")
             if _is_quota_error(exc):
                 quota_hits += 1
                 retry_after = retry_after or _retry_after_seconds(exc)
-            logger.error("Groq Whisper failed: %s", exc)
+            logger.error("Groq Whisper failed: %s", type(exc).__name__)
 
     if quota_hits and quota_hits == attempted:
         raise AIQuotaExhausted(

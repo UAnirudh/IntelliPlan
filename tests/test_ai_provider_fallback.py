@@ -335,6 +335,45 @@ def test_thinking_budget_is_capped_by_default():
     assert ai_provider.DEFAULT_THINKING_BUDGET >= 0
 
 
+
+@pytest.mark.parametrize("failure", ["503 temporary", "429 quota", "bad request"])
+def test_provider_failure_never_exposes_exception_text(monkeypatch, caplog, failure):
+    private = "synthetic-secret-and-student-text"
+    monkeypatch.setattr(ai_provider, "_linked_steps", lambda tier: [])
+    monkeypatch.setattr(ai_provider, "model_chain", lambda tier, plan: [("groq", "synthetic-model")])
+    monkeypatch.setattr(ai_provider, "_apply_account_hooks", lambda plan: "free")
+    monkeypatch.setattr(ai_provider, "_provider_still_allowed", lambda provider: True)
+    monkeypatch.setattr(ai_provider.time, "sleep", lambda _: None)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError(f"{failure}: {private}")
+
+    monkeypatch.setattr(ai_provider, "_groq_chat", fail)
+    with caplog.at_level("INFO"), pytest.raises((ai_provider.AIUnavailable, ai_provider.AIQuotaExhausted)) as result:
+        ai_provider.chat(MSGS)
+    assert private not in str(result.value)
+    assert private not in caplog.text
+    assert "RuntimeError" in str(result.value)
+
+
+def test_transcription_failure_never_exposes_exception_text(monkeypatch, caplog):
+    from types import SimpleNamespace
+    from intelliplan.learning import enforcement
+    private = "synthetic-transcript-and-token"
+    monkeypatch.setattr(enforcement, "permitted_processing", lambda provider: provider == "groq")
+    monkeypatch.setattr(ai_provider, "groq_audio_key", lambda: "synthetic-key")
+
+    def fail(**kwargs):
+        raise RuntimeError(private)
+
+    monkeypatch.setattr(ai_provider, "_groq_client", lambda key: SimpleNamespace(
+        audio=SimpleNamespace(transcriptions=SimpleNamespace(create=fail))))
+    with caplog.at_level("INFO"), pytest.raises(ai_provider.AIUnavailable) as result:
+        ai_provider.transcribe_audio("synthetic.webm", b"audio")
+    assert private not in str(result.value)
+    assert private not in caplog.text
+
+
 # ── transient retry ───────────────────────────────────────────────
 
 
