@@ -153,12 +153,11 @@ def _due_items(user_id: int) -> list[dict[str, str]]:
     from App import ManualTask, _lms_cache_get
 
     items: list[dict[str, str]] = []
-    try:
-        for t in ManualTask.query.filter_by(user_id=user_id, done=False).limit(500).all():
-            if t.due_date:
-                items.append({"title": t.title, "course": t.course or "", "due_date": t.due_date})
-    except Exception as exc:
-        logger.info("calendar feed: manual tasks unavailable: %s", exc)
+    # A failed authoritative task read must not look like an empty task list:
+    # subscription clients could remove deadlines from a successful response.
+    for t in ManualTask.query.filter_by(user_id=user_id, done=False).limit(500).all():
+        if t.due_date:
+            items.append({"title": t.title, "course": t.course or "", "due_date": t.due_date})
     try:
         for t in _lms_cache_get(user_id) or []:
             if isinstance(t, dict) and t.get("due_date"):
@@ -183,16 +182,17 @@ def plan_feed_ics(token: str):
 
     try:
         plan = _calendar_plan(row.user_id)
+        due_items = _due_items(row.user_id)
     except Exception as exc:
         # An empty successful calendar can cause subscribers to discard their
         # events. Report a transient failure when the configured store fails.
-        logger.warning('calendar plan unavailable: %s', type(exc).__name__)
+        logger.warning('calendar data unavailable: %s', type(exc).__name__)
         return Response('Calendar temporarily unavailable\n', status=503,
                         mimetype='text/plain', headers={'Cache-Control': 'no-store'})
     now = utcnow()
     body = plan_feed.build_plan_calendar(
         plan,
-        _due_items(row.user_id),
+        due_items,
         tz_name=notifications_glue._timezone_for(row.user_id),
         detail=row.detail or "full",
         now=now,

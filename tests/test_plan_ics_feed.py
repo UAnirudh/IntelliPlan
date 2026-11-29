@@ -483,6 +483,36 @@ def test_sql_calendar_with_no_saved_plan_remains_available(client, user_id):
     assert 'Bio reading' not in response.get_data(as_text=True)
 
 
+def test_calendar_task_store_failure_does_not_erase_deadlines(client, user_id):
+    import App
+    from sqlalchemy import event
+
+    login(client, user_id)
+    path = feed_path(create(client)['urls'])
+    before = client.get(path)
+    assert before.status_code == 200
+    assert 'Due: Poster (Art)' in unfold(before.get_data(as_text=True))
+
+    def fail_task_read(conn, cursor, statement, parameters, context, executemany):
+        if App.ManualTask.__tablename__ in statement and statement.lstrip().upper().startswith('SELECT'):
+            raise RuntimeError('synthetic private diagnostic')
+
+    with App.app.app_context():
+        engine = App.db.engine
+    event.listen(engine, 'before_cursor_execute', fail_task_read)
+    try:
+        response = client.get(path, headers={'If-None-Match': before.headers['ETag']})
+    finally:
+        event.remove(engine, 'before_cursor_execute', fail_task_read)
+    assert response.status_code == 503
+    assert 'no-store' in response.headers['Cache-Control']
+    assert 'BEGIN:VCALENDAR' not in response.get_data(as_text=True)
+    assert 'synthetic private diagnostic' not in response.get_data(as_text=True)
+    recovered = client.get(path)
+    assert recovered.status_code == 200
+    assert 'Due: Poster (Art)' in unfold(recovered.get_data(as_text=True))
+
+
 @pytest.mark.parametrize("token", [
     "A" * 43,                       # well formed, never issued
     "short",                        # malformed
