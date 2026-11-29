@@ -220,6 +220,24 @@ def test_native_plan_reads_do_not_mutate_reused_schedule(client, student, monkey
     assert second['next']['block_id'] == 'first'
 
 
+@pytest.mark.parametrize('failure', ['store', 'plan', 'progress'])
+def test_active_reports_plan_read_failure_without_claiming_no_plan(client, student, monkeypatch, failure):
+    from types import SimpleNamespace
+
+    def load(uid):
+        if failure == 'store':
+            raise RuntimeError('synthetic private detail')
+        return SimpleNamespace(schedule_data='[]' if failure == 'plan' else '{"schedule":[]}',
+                               progress_json='not-json' if failure == 'progress' else '{}')
+
+    monkeypatch.setitem(App.app.extensions, 'schedule_plan_repository', SimpleNamespace(active=load))
+    response = client.get('/api/active/next')
+    assert response.status_code == 503
+    assert response.json['error'] == 'plan_unavailable'
+    assert 'synthetic private detail' not in response.get_data(as_text=True)
+    assert 'no-store' in response.headers['Cache-Control']
+
+
 def test_unchecked_progress_overrides_original_done_state(client, student):
     save_plan(client, [{'date': '2026-11-28', 'blocks': [
         block(block_id='first', done=True)]}])

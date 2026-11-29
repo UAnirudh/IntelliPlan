@@ -110,16 +110,21 @@ def _get_plan() -> dict[str, Any] | None:
             return None
         data = loads_exact(row.schedule_data) if isinstance(row.schedule_data, str) else deepcopy(row.schedule_data)
         if not isinstance(data, dict):
-            return None
-        _mark_done_blocks(data, row.progress_json)
+            raise ValueError('Invalid saved schedule')
+        raw_progress = row.progress_json
+        progress = {} if raw_progress is None or raw_progress == '' else (
+            loads_exact(raw_progress) if isinstance(raw_progress, str) else raw_progress)
+        if not isinstance(progress, dict):
+            raise ValueError('Invalid schedule progress')
+        _mark_done_blocks(data, progress)
         return data
     except Exception as exc:
-        logger.warning("plan lookup failed: %s", exc)
+        logger.warning("plan lookup failed: %s", type(exc).__name__)
         try:
             db.session.rollback()
         except Exception:
             pass
-        return None
+        raise
 
 
 def _mark_done_blocks(data: dict[str, Any], progress_json: Any) -> None:

@@ -349,7 +349,11 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
         feature instead of two.
         """
         _require_flag()
-        plan = deps.get_plan() or {}
+        try:
+            plan = deps.get_plan() or {}
+        except Exception as exc:
+            logger.warning('Active plan unavailable: %s', type(exc).__name__)
+            return jsonify(error='plan_unavailable'), 503, {'Cache-Control': 'no-store'}
         # "No next block" has three causes and they need different words:
         # no plan at all, a plan whose blocks are all finished, or a plan
         # holding nothing but breaks. Reporting only ``next: null`` made the
