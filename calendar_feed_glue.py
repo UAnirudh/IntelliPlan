@@ -125,7 +125,7 @@ def _calendar_plan(user_id: int) -> dict:
             and current_app.extensions.get('mongo_store') is None):
         # Preserve the existing fingerprinted SQL path in normal deployments.
         import notifications_glue
-        return notifications_glue._plan_for(user_id) or {}
+        return notifications_glue._plan_for(user_id, strict=True) or {}
 
     from active_glue import _mark_done_blocks
     from intelliplan.persistence.json_values import loads_exact

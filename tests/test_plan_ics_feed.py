@@ -448,6 +448,41 @@ def test_calendar_store_failure_is_not_an_empty_success(client, user_id, monkeyp
     assert 'synthetic private diagnostic' not in response.get_data(as_text=True)
 
 
+@pytest.mark.parametrize('failure', ['unavailable', 'invalid_plan', 'invalid_progress'])
+def test_sql_calendar_plan_failure_does_not_erase_events(client, user_id, monkeypatch, failure):
+    import notifications_glue
+
+    login(client, user_id)
+    path = feed_path(create(client)['urls'])
+
+    def unavailable(ids):
+        if failure == 'invalid_plan':
+            return {user_id: (b'[]', b'{}')}
+        if failure == 'invalid_progress':
+            return {user_id: (b'{"schedule":[]}', b'not-json')}
+        raise RuntimeError('synthetic private diagnostic')
+
+    monkeypatch.setattr(notifications_glue, '_plan_payloads_for', unavailable)
+    response = client.get(path)
+    assert response.status_code == 503
+    assert 'no-store' in response.headers['Cache-Control']
+    assert 'BEGIN:VCALENDAR' not in response.get_data(as_text=True)
+    assert 'synthetic private diagnostic' not in response.get_data(as_text=True)
+
+
+def test_sql_calendar_with_no_saved_plan_remains_available(client, user_id):
+    from App import SavedSchedule, app, db
+
+    with app.app_context():
+        SavedSchedule.query.filter_by(user_id=user_id).delete()
+        db.session.commit()
+    login(client, user_id)
+    response = client.get(feed_path(create(client)['urls']))
+    assert response.status_code == 200
+    assert 'BEGIN:VCALENDAR' in response.get_data(as_text=True)
+    assert 'Bio reading' not in response.get_data(as_text=True)
+
+
 @pytest.mark.parametrize("token", [
     "A" * 43,                       # well formed, never issued
     "short",                        # malformed

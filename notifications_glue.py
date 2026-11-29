@@ -441,8 +441,8 @@ def _preferences_for(user: Any):
     )
 
 
-def _plan_for(user_id: int) -> dict | None:
-    """The student's active plan, in the shape the sources module expects."""
+def _plan_for(user_id: int, *, strict: bool = False) -> dict | None:
+    """Load the active plan; strict callers distinguish failure from absence."""
     from App import db
 
     try:
@@ -454,11 +454,17 @@ def _plan_for(user_id: int) -> dict | None:
         # Decode afresh; callers and progress application never mutate cache.
         data = json.loads(payload[0])
         if not isinstance(data, dict):
+            if strict:
+                raise ValueError('Invalid saved schedule')
             return None
         try:
             progress = json.loads(payload[1])
         except (TypeError, ValueError):
+            if strict:
+                raise
             progress = None
+        if strict and not isinstance(progress, dict):
+            raise ValueError('Invalid schedule progress')
         if isinstance(progress, dict):
             for day in data.get("schedule", []) or []:
                 for block in day.get("blocks", []) or []:
@@ -475,6 +481,8 @@ def _plan_for(user_id: int) -> dict | None:
             db.session.rollback()
         except Exception:
             pass
+        if strict:
+            raise
         return None
 
 
