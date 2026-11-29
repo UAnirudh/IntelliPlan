@@ -149,16 +149,17 @@ def _mark_done_blocks(data: dict[str, Any], progress_json: Any) -> None:
 # ── feedback loop ─────────────────────────────────────────────────────
 
 
-def _on_session_finished(row: Any) -> None:
+def _on_session_finished(row: Any) -> str | None:
     """Fan a finished sitting out to everything that should react to it."""
-    _complete_saved_plan_block(row)
+    updated = _complete_saved_plan_block(row)
     _mirror_task_feedback(row)
     _tick_breakdown_step(row)
     _invalidate_plan_cache()
     _notify_session_finished(row)
+    return 'unavailable' if updated is False else None
 
 
-def _complete_saved_plan_block(session: Any) -> None:
+def _complete_saved_plan_block(session: Any) -> bool | None:
     """Record explicit completion only for the same block in the original plan."""
     if not session.completed_work or not session.block_id:
         return
@@ -209,13 +210,13 @@ def _complete_saved_plan_block(session: Any) -> None:
                 row = repository.active(session.user_id)
                 progress = completed_progress(row)
                 if progress is None:
-                    return
+                    return False
                 if repository.replace_progress(session.user_id, row, progress):
-                    return
+                    return True
             logger.warning("Could not update saved block progress after concurrent changes")
         except Exception:
             logger.warning("Could not update saved block progress", exc_info=True)
-        return
+        return False
 
     query = SavedSchedule.query.filter_by(
         user_id=session.user_id, guest_session_id=None if session.user_id else session.guest_session_id,
@@ -228,19 +229,20 @@ def _complete_saved_plan_block(session: Any) -> None:
             row = query.order_by(SavedSchedule.created_at.desc(), SavedSchedule.id.desc()).populate_existing().first()
             progress = completed_progress(row)
             if progress is None:
-                return
+                return False
             updated = query.filter_by(id=row.id, progress_json=row.progress_json,
                                       schedule_data=row.schedule_data).update(
                 {"progress_json": progress}, synchronize_session=False,
             )
             if updated:
                 db.session.commit()
-                return
+                return True
             db.session.rollback()
         logger.warning("Could not update saved block progress after concurrent changes")
     except Exception:
         db.session.rollback()
         logger.warning("Could not update saved block progress", exc_info=True)
+    return False
 
 
 def _tick_breakdown_step(row: Any) -> None:

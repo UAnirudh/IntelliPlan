@@ -60,7 +60,7 @@ class ActiveDeps:
     #: Returns the student's current plan as ``schedule_data``, or None.
     get_plan: Callable[[], dict[str, Any] | None] = field(default=lambda: None)
     #: Called after a session closes so the scheduler can react.
-    on_session_finished: Callable[[Any], None] = field(default=lambda row: None)
+    on_session_finished: Callable[[Any], str | None] = field(default=lambda row: None)
     emit_signal: Callable[..., Any] = field(default=lambda *a, **k: None)
     focus_allowed: Callable[[], bool] = field(default=lambda: True)
 
@@ -308,17 +308,23 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
         # The scheduler wants to know immediately — this is the whole point
         # of the feedback loop, and a nightly batch would make the plan
         # stale for a day after every session.
+        plan_update = None
         try:
-            deps.on_session_finished(row)
+            plan_update = deps.on_session_finished(row)
         except Exception as exc:
             logger.warning("post-session hook failed (session=%s): %s", row.id, exc)
+            if completed and row.block_id:
+                plan_update = 'unavailable'
 
         deps.emit_signal(
             kind="active_session_finished",
             subject_ref=str(row.id),
             value={"completed": completed, "minutes": row.active_minutes},
         )
-        return jsonify({"session": row.to_dict(), "learned": _learned(repo, row)})
+        result = {"session": row.to_dict(), "learned": _learned(repo, row)}
+        if plan_update == 'unavailable':
+            result['plan_update'] = plan_update
+        return jsonify(result)
 
     # ── introspection ─────────────────────────────────────────────────
 

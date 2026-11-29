@@ -276,6 +276,23 @@ def test_finishing_merges_native_mapping_progress(client, student, monkeypatch):
     assert updates == [{'first': {'done': True}, 'second': {'done': True}}]
 
 
+def test_finished_session_reports_when_plan_progress_cannot_be_saved(client, student):
+    save_plan(client, [{'date': '2026-11-28', 'blocks': [block(block_id='first', task_id='a')]}])
+    with App.app.app_context():
+        row = SavedSchedule.query.filter_by(user_id=student, is_active=True).one()
+        row.progress_json = 'not-json'
+        db.session.commit()
+    started = client.post('/api/active/start', json={
+        'title': 'Read Ch. 4', 'planned_minutes': 45, 'block_id': 'first', 'task_id': 'a'})
+    assert started.status_code == 201
+    finished = client.post('/api/active/%s/finish' % started.json['session']['id'], json={'completed': True})
+    assert finished.status_code == 200
+    assert finished.json['session']['state'] == 'completed'
+    assert finished.json['plan_update'] == 'unavailable'
+    with App.app.app_context():
+        assert SavedSchedule.query.filter_by(user_id=student, is_active=True).one().progress_json == 'not-json'
+
+
 def test_finishing_does_not_mark_a_replaced_block_during_a_race(client, student, monkeypatch):
     from datetime import datetime, timedelta
     from types import SimpleNamespace

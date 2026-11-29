@@ -593,6 +593,10 @@
         learned.textContent = data.learned.message;
         learned.hidden = false;
       }
+      if (data.plan_update === 'unavailable') {
+        learned.textContent = 'Session saved. Your plan could not be updated; check your schedule before continuing.';
+        learned.hidden = false;
+      }
       $('ipaEmpty').hidden = false;
       $('ipaEmptyMsg').textContent = 'Session logged. Loading what\'s next…';
       var finishedDay = IPA.finishing && IPA.session.block_id && IPA.plan?.date;
