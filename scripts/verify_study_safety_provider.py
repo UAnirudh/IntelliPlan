@@ -5,7 +5,7 @@ import mimetypes
 import os
 from pathlib import Path
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 from playwright.sync_api import sync_playwright
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--run-live', action='store_true')
@@ -47,7 +47,17 @@ def route(handler):
             return handler.fulfill(body=file.read_bytes(), content_type=mimetypes.guess_type(file)[0] or 'application/octet-stream')
         return handler.fulfill(status=404)
     response = client.open(url.path + ('?' + url.query if url.query else ''),
-        method=req.method, data=req.post_data, content_type=req.headers.get('content-type'), follow_redirects=True)
+        method=req.method, data=req.post_data, content_type=req.headers.get('content-type'),
+        follow_redirects=not (req.method == 'POST'))
+    target = response.headers.get('Location')
+    if target and response.status_code in (301, 302, 303, 307, 308):
+        # Playwright calls this handler only for the first URL of a redirect
+        # chain, so a redirect answered here can never be followed: the browser
+        # would resolve the mock host itself and fail with ERR_NAME_NOT_RESOLVED.
+        # Navigate to the app's own target instead -- a fresh request, which
+        # comes back through this handler like any other page.
+        return handler.fulfill(status=200, headers={'Content-Type': 'text/html; charset=utf-8'},
+            body=f'<script>location.replace({json.dumps(urljoin(req.url, target))})</script>'.encode())
     if url.path == '/api/tutor' and req.method == 'POST':
         data = response.get_json() or {}
         results.append({'status':response.status_code, 'error':data.get('error'),
