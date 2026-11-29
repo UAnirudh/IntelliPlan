@@ -227,7 +227,8 @@ def _plan_events(schedule_data: Mapping[str, Any], zone, private: bool, link: st
     return events
 
 
-def _due_events(due_items: Iterable[Mapping[str, Any]], today: date, private: bool) -> list[list[str]]:
+def _due_events(due_items: Iterable[Mapping[str, Any]], today: date, private: bool,
+                calendar_id: str) -> list[list[str]]:
     seen: set[tuple[str, str, str]] = set()
     events = []
     first = today - timedelta(days=DUE_LOOKBACK_DAYS)
@@ -255,7 +256,7 @@ def _due_events(due_items: Iterable[Mapping[str, Any]], today: date, private: bo
         # see their free/busy.
         events.append([
             "BEGIN:VEVENT",
-            f"UID:{_uid('due', *key)}",
+            f"UID:{_uid('due', calendar_id, *key)}",
             f"DTSTART;VALUE=DATE:{due.strftime('%Y%m%d')}",
             f"DTEND;VALUE=DATE:{(due + timedelta(days=1)).strftime('%Y%m%d')}",
             f"SUMMARY:{ics_escape(summary)}",
@@ -312,7 +313,7 @@ def build_plan_calendar(
     if zone is not None:
         lines.append(f"X-WR-TIMEZONE:{tz_name}")
     events = _plan_events(schedule_data or {}, zone, private, link, calendar_id)
-    events += _due_events(list(due_items or ()) + plan_due_items(schedule_data), today, private)
+    events += _due_events(list(due_items or ()) + plan_due_items(schedule_data), today, private, calendar_id)
     for event in events:
         # DTSTAMP goes right after UID; it is required on every VEVENT.
         lines.extend(event[:2] + [f"DTSTAMP:{stamp}"] + event[2:])

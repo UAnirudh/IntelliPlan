@@ -174,6 +174,19 @@ def test_block_uid_survives_a_cross_day_move_and_is_unique_by_subscription():
     assert uid(original_plan, "first") != uid(original_plan, "second")
 
 
+
+def test_due_event_uid_is_scoped_to_subscription_and_stable_across_fetches():
+    items = [{"title": "Lab", "course": "Chemistry", "due_date": "2026-10-05"}]
+
+    def uid(scope, detail="full", when=NOW):
+        calendar = plan_feed.build_plan_calendar({}, items, now=when, calendar_id=scope, detail=detail)
+        event = next(event for event in events(calendar) if "VALUE=DATE" in event)
+        return re.search(r"^UID:(.*)\r$", event, re.M)[1]
+
+    assert uid("first") == uid("first", "private", NOW + timedelta(hours=1))
+    assert uid("first") != uid("second")
+
+
 def test_due_dates_are_all_day_transparent_and_deduped():
     items = [{"title": "Essay; draft, v2\nnotes", "course": "English", "due_date": "2026-10-03"},
              {"title": "Lab", "course": "Chem", "due_date": "2026-10-05"},
