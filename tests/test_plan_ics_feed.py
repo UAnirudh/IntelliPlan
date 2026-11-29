@@ -408,6 +408,28 @@ def test_calendar_feed_follows_the_configured_mongo_plan_repository(client, user
     assert re.search(r'^UID:(.*)\r$', event, re.M)[1] == uid
     assert f"DTSTART:{day.replace('-', '')}T180000" in event
 
+    # The session-completion path writes to this same repository. Start with
+    # an unfinished synthetic block and verify the next feed revalidation.
+    from types import SimpleNamespace
+    from active_glue import _complete_saved_plan_block
+    from intelliplan.persistence.codec import update_fields
+    store.database.saved_schedules.update_one({'id': 101}, update_fields({'progress_json': '{}'}))
+    unfinished = client.get(path, headers={'If-None-Match': after.headers['ETag']})
+    assert unfinished.status_code == 200
+    assert 'SUMMARY:✓ Synthetic Mongo work' not in unfold(unfinished.get_data(as_text=True))
+    with App.app.app_context():
+        _complete_saved_plan_block(SimpleNamespace(
+            completed_work=True, user_id=user_id, guest_session_id=None,
+            block_id='mongo-block', task_id=None, title='Synthetic Mongo work',
+            started_at=datetime.utcnow()))
+    completed = client.get(path, headers={'If-None-Match': unfinished.headers['ETag']})
+    assert completed.status_code == 200
+    completed_events = [event for event in events(completed.get_data(as_text=True))
+                        if 'Synthetic Mongo work' in event]
+    assert len(completed_events) == 1
+    assert re.search(r'^UID:(.*)\r$', completed_events[0], re.M)[1] == uid
+    assert 'SUMMARY:✓ Synthetic Mongo work' in unfold(completed_events[0])
+
 
 def test_calendar_store_failure_is_not_an_empty_success(client, user_id, monkeypatch):
     import App
