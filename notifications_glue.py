@@ -466,13 +466,8 @@ def _plan_for(user_id: int, *, strict: bool = False) -> dict | None:
         if strict and not isinstance(progress, dict):
             raise ValueError('Invalid schedule progress')
         if isinstance(progress, dict):
-            for day in data.get("schedule", []) or []:
-                for block in day.get("blocks", []) or []:
-                    entry = progress.get(str(block.get('block_id'))) if block.get('block_id') is not None else None
-                    if entry is None:
-                        entry = progress.get(str(block.get('id')))
-                    if entry is True or (isinstance(entry, dict) and entry.get("done")):
-                        block["done"] = True
+            from active_glue import _mark_done_blocks
+            _mark_done_blocks(data, progress)
         return data
     except Exception as exc:
         _cache_payload((db.engine, user_id))

@@ -359,6 +359,22 @@ def test_feed_uses_current_progress_or_legacy_fallback(client, user_id, progress
     assert ('SUMMARY:✓ Bio reading (Biology)' in text) is completed
 
 
+def test_calendar_shows_unchecked_block_as_unfinished(client, user_id):
+    from App import SavedSchedule, app, db
+
+    with app.app_context():
+        row = SavedSchedule.query.filter_by(user_id=user_id, is_active=True).one()
+        data = json.loads(row.schedule_data)
+        data['schedule'][0]['blocks'][0]['done'] = True
+        row.schedule_data = json.dumps(data)
+        row.progress_json = json.dumps({'d1-b1': {'done': False}})
+        db.session.commit()
+    login(client, user_id)
+    text = unfold(client.get(feed_path(create(client)['urls'])).get_data(as_text=True))
+    assert 'SUMMARY:Bio reading (Biology)' in text
+    assert 'SUMMARY:✓ Bio reading (Biology)' not in text
+
+
 def test_private_subscription_revalidates_a_moved_study_session(client, user_id, monkeypatch):
     from App import SavedSchedule, app
     import notifications_glue

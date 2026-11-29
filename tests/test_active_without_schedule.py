@@ -206,6 +206,17 @@ def test_today_completion_is_shared_with_active_study(client, student, monkeypat
     assert client.get("/api/active/next?date=2026-11-28").get_json()["next"]["block_id"] == "tomorrow"
 
 
+def test_unchecked_progress_overrides_original_done_state(client, student):
+    save_plan(client, [{'date': '2026-11-28', 'blocks': [
+        block(block_id='first', done=True)]}])
+    with App.app.app_context():
+        row = SavedSchedule.query.filter_by(user_id=student, is_active=True).one()
+        row.progress_json = json.dumps({'first': {'done': False}})
+        db.session.commit()
+    result = client.get('/api/active/next?date=2026-11-28').get_json()
+    assert result['next']['block_id'] == 'first'
+
+
 def test_finishing_a_session_merges_concurrent_plan_progress(client, student, monkeypatch):
     from datetime import datetime, timedelta
     from types import SimpleNamespace

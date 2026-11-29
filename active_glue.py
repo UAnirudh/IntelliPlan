@@ -142,8 +142,10 @@ def _mark_done_blocks(data: dict[str, Any], progress_json: Any) -> None:
             entry = progress.get(str(block.get('block_id'))) if block.get('block_id') is not None else None
             if entry is None:
                 entry = progress.get(str(block.get("id")))
-            if entry is True or (isinstance(entry, dict) and entry.get("done")):
-                block["done"] = True
+            if isinstance(entry, bool):
+                block["done"] = entry
+            elif isinstance(entry, dict) and isinstance(entry.get("done"), bool):
+                block["done"] = entry["done"]
 
 
 # ── feedback loop ─────────────────────────────────────────────────────
