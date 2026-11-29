@@ -840,7 +840,8 @@
 
   function discardRecording() {
     recordedClip = null;
-    $('ipaRecordStatus').textContent = 'Up to two minutes. Tab video only. Saved to your device only if you download it.';
+    var status = $('ipaRecordStatus');
+    if (status) status.textContent = 'Up to two minutes. Tab video only. Saved to your device only if you download it.';
     paintRecording();
   }
 
