@@ -82,12 +82,13 @@ def test_linked_openai_failure_respects_groq_processing_policy(monkeypatch, groq
     calls = []
     monkeypatch.setattr(ai_provider, '_byok_steps', lambda tier: [
         ('openai', 'synthetic-openai', 'synthetic-key')])
-    monkeypatch.setattr(enforcement, 'permitted_processing', lambda provider: provider == 'openai')
+    monkeypatch.setattr(enforcement, 'permitted_processing',
+                        lambda provider: provider == 'openai' or (provider == 'groq' and groq_allowed))
     monkeypatch.setattr(school_pilot, 'provider_allowed', lambda provider: True)
     monkeypatch.setattr(courses, 'provider_user', SimpleNamespace(
         get=lambda: SimpleNamespace(is_authenticated=True)))
     monkeypatch.setattr(enforcement.policy, 'permitted_providers',
-                        lambda user: {'groq'} if groq_allowed else set())
+                        lambda user: {'openai', 'groq'} if groq_allowed else {'openai'})
     monkeypatch.setattr(ai_provider, '_apply_account_hooks', lambda plan: 'free')
     monkeypatch.setattr(ai_provider, 'groq_api_key', lambda: 'synthetic-groq-key')
     monkeypatch.setattr(ai_provider, 'gemini_available', lambda: False)
@@ -133,6 +134,74 @@ def test_processing_denial_stops_retries_and_fallback(monkeypatch):
     with pytest.raises(ai_provider.AIProcessingDenied):
         ai_provider.chat(MSGS, prefer_linked_openai=True)
     assert calls == ['openai']
+
+
+@pytest.mark.parametrize('transient', [False, True])
+def test_provider_permission_is_rechecked_before_fallback_or_retry(monkeypatch, transient):
+    from intelliplan.learning import enforcement, policy
+
+    permitted = {'openai', 'groq'}
+    calls = []
+    monkeypatch.setattr(ai_provider, '_linked_steps', lambda tier: [('openai', 'fixture-gpt', 'fixture-key')])
+    monkeypatch.setattr(ai_provider, 'model_chain', lambda tier, plan: [('groq', 'fixture-groq')])
+    monkeypatch.setattr(ai_provider, '_apply_account_hooks', lambda plan: 'free')
+    monkeypatch.setattr(policy, 'invalidate_cache', lambda: None)
+    monkeypatch.setattr(enforcement, 'permitted_processing', lambda provider: provider in permitted)
+    monkeypatch.setattr(ai_provider.time, 'sleep', lambda seconds: None)
+
+    def openai(*args, **kwargs):
+        calls.append('openai')
+        permitted.clear()
+        raise RuntimeError('503 Service unavailable' if transient else 'synthetic failure')
+
+    def groq(*args, **kwargs):
+        calls.append('groq')
+        return 'synthetic response'
+
+    monkeypatch.setattr(ai_provider, '_openai_chat', openai)
+    monkeypatch.setattr(ai_provider, '_groq_chat', groq)
+    with pytest.raises(ai_provider.AIProcessingDenied):
+        ai_provider.chat(MSGS, prefer_linked_openai=True)
+    assert calls == ['openai']
+
+
+@pytest.mark.parametrize('unrestricted', [True, False])
+def test_openai_recheck_uses_the_existing_unrestricted_processing_rule(monkeypatch, unrestricted):
+    from types import SimpleNamespace
+    from intelliplan.learning import courses, policy
+    import school_pilot
+
+    monkeypatch.setattr(school_pilot, 'provider_allowed', lambda provider: True)
+    monkeypatch.setattr(courses, 'provider_user', SimpleNamespace(
+        get=lambda: SimpleNamespace(is_authenticated=True)))
+    monkeypatch.setattr(policy, 'permitted_providers', lambda user: policy.PROVIDERS if unrestricted else {'groq'})
+    assert ai_provider._provider_still_allowed('openai') is unrestricted
+
+
+def test_fallback_can_continue_when_that_provider_remains_allowed(monkeypatch):
+    from intelliplan.learning import enforcement, policy
+
+    permitted = {'openai', 'groq'}
+    calls = []
+    monkeypatch.setattr(ai_provider, '_linked_steps', lambda tier: [('openai', 'fixture-gpt', 'fixture-key')])
+    monkeypatch.setattr(ai_provider, 'model_chain', lambda tier, plan: [('groq', 'fixture-groq')])
+    monkeypatch.setattr(ai_provider, '_apply_account_hooks', lambda plan: 'free')
+    monkeypatch.setattr(policy, 'invalidate_cache', lambda: None)
+    monkeypatch.setattr(enforcement, 'permitted_processing', lambda provider: provider in permitted)
+
+    def openai(*args, **kwargs):
+        calls.append('openai')
+        permitted.remove('openai')
+        raise RuntimeError('synthetic failure')
+
+    def groq(*args, **kwargs):
+        calls.append('groq')
+        return 'synthetic response'
+
+    monkeypatch.setattr(ai_provider, '_openai_chat', openai)
+    monkeypatch.setattr(ai_provider, '_groq_chat', groq)
+    assert ai_provider.chat(MSGS, prefer_linked_openai=True) == 'synthetic response'
+    assert calls == ['openai', 'groq']
 
 
 def test_openai_limit_preserves_status_without_logging_the_error_body(monkeypatch):

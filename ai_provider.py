@@ -681,6 +681,19 @@ _DISPATCH = {"gemini": "_gemini_chat", "groq": "_groq_chat", "claude": "_claude_
              "anthropic": "_claude_chat", "openai": "_openai_chat"}
 
 
+def _provider_still_allowed(provider: str) -> bool:
+    """Re-read processing permission immediately before an outbound attempt."""
+    from intelliplan.learning import enforcement, policy
+
+    try:
+        policy.invalidate_cache()
+        name = 'claude' if provider == 'anthropic' else provider
+        return bool(enforcement.permitted_processing(name))
+    except Exception:
+        logger.warning('AI provider permission could not be checked')
+        return False
+
+
 def chat(
     messages: list[dict],
     *,
@@ -728,6 +741,7 @@ def chat(
     quota_hits = 0
     attempted = 0
     retry_after: int | None = None
+    permission_denied = False
     #: Truncation is not a sick model, it is an answer that did not fit. The
     #: same provider's other models will cut it off in the same place, so the
     #: chain skips the rest of that provider rather than burning quota to be
@@ -736,6 +750,9 @@ def chat(
 
     for provider, model, key in chain:
         if provider in skip_providers:
+            continue
+        if not _provider_still_allowed(provider):
+            permission_denied = True
             continue
         attempted += 1
         fn = globals()[_DISPATCH[provider]]
@@ -759,6 +776,9 @@ def chat(
                     raise
                 logger.info("%s/%s transient error (%s), retrying once", provider, model, exc)
                 time.sleep(1.5)
+                if not _provider_still_allowed(provider):
+                    permission_denied = True
+                    continue
                 return fn(messages, tier, temperature, max_tokens, **kwargs)
         except AIProcessingDenied:
             raise
@@ -777,6 +797,8 @@ def chat(
             else:
                 logger.warning("%s/%s failed (%s), trying next model", provider, model, exc)
 
+    if permission_denied:
+        raise AIProcessingDenied('AI processing permission changed or could not be checked.')
     if quota_hits and quota_hits == attempted:
         raise AIQuotaExhausted(
             "No AI backend available: every configured model is out of quota. "
