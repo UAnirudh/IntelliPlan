@@ -183,13 +183,19 @@ def chat(provider: str, key: str, *, tier: str, messages: list[dict],
         raise claude_tutor.TutorError(f"{provider} returned {r.status_code}")
     data = r.json()
     if provider == GEMINI:
-        parts = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+        candidate = (data.get("candidates") or [{}])[0]
+        if candidate.get("finishReason") == "MAX_TOKENS":
+            raise claude_tutor.TutorError("The linked provider returned an incomplete answer.")
+        parts = ((candidate.get("content") or {}).get("parts") or [])
         text = "".join(p.get("text", "") for p in parts).strip()
         meta = data.get("usageMetadata") or {}
         usage = Usage(input_tokens=int(meta.get("promptTokenCount") or 0),
                       output_tokens=int(meta.get("candidatesTokenCount") or 0))
     else:
-        text = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+        choice = (data.get("choices") or [{}])[0]
+        if choice.get("finish_reason") == "length":
+            raise claude_tutor.TutorError("The linked provider returned an incomplete answer.")
+        text = ((choice.get("message") or {}).get("content") or "").strip()
         u = data.get("usage") or {}
         usage = Usage(input_tokens=int(u.get("prompt_tokens") or 0),
                       output_tokens=int(u.get("completion_tokens") or 0))

@@ -1596,7 +1596,7 @@ def _premium_tutor_turn(system_messages, recent, skip_clarify):
         import premium_glue
         from intelliplan.premium import claude_tutor
     except Exception as exc:
-        print(f'[premium] unavailable: {exc}')
+        print(f'[premium] unavailable: {type(exc).__name__}')
         return None
     if not premium_glue.wants_premium_tutor(current_user):
         return None
@@ -1610,12 +1610,10 @@ def _premium_tutor_turn(system_messages, recent, skip_clarify):
     except premium_glue.TutorPolicyChanged:
         raise
     except claude_tutor.TutorError as exc:
-        print(f'[premium] tutor turn failed, using the standard path: {exc}')
+        print(f'[premium] tutor turn failed, using the standard path: {type(exc).__name__}')
         return None
     except Exception as exc:
-        import traceback
-        print(f'[premium] tutor turn crashed, using the standard path: {exc}')
-        traceback.print_exc()
+        print(f'[premium] tutor turn crashed, using the standard path: {type(exc).__name__}')
         return None
 
 

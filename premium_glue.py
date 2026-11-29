@@ -557,9 +557,9 @@ def _tutor_turn(user: Any, *, stable_system: str, dynamic_system: list[str],
                                max_tokens=route.max_tokens, effort=route.effort,
                                claude_model=route.model)
         except claude_tutor.TutorError as exc:
-            logger.info("linked %s key failed for user %s: %s", row.provider, user.id, exc)
+            logger.info("linked %s key failed for user %s: %s", row.provider, user.id, type(exc).__name__)
             if exc.key_invalid:
-                _mark_key(row, ok=False, error=str(exc))
+                _mark_key(row, ok=False, error="The provider rejected this key.")
             continue
         _mark_key(row, ok=True)
         record_spend(user.id, provider=row.provider, model=result.model, usage=result.usage,

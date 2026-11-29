@@ -397,6 +397,44 @@ def test_a_free_student_without_a_linked_key_is_untouched(client, tutor_env):
     assert "premium" not in res.json
 
 
+
+@pytest.mark.parametrize("provider", ["openai", "groq", "gemini"])
+@pytest.mark.parametrize("truncated", [True, False])
+def test_linked_provider_rejects_cut_off_answers(provider, truncated):
+    if provider == "gemini":
+        payload = {"candidates": [{"finishReason": "MAX_TOKENS" if truncated else "STOP",
+                                   "content": {"parts": [{"text": "Synthetic answer"}]}}]}
+    else:
+        payload = {"choices": [{"finish_reason": "length" if truncated else "stop",
+                                "message": {"content": "Synthetic answer"}}]}
+    session = SimpleNamespace(post=lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: payload))
+    kwargs = dict(tier="quick", messages=[{"role": "user", "content": "Synthetic question"}],
+                  dynamic_system=[], max_tokens=100, effort="low", claude_model="synthetic",
+                  session=session)
+    if truncated:
+        with pytest.raises(claude_tutor.TutorError, match="incomplete") as error:
+            byok.chat(provider, "synthetic-key", **kwargs)
+        assert not error.value.key_invalid
+    else:
+        assert byok.chat(provider, "synthetic-key", **kwargs).text == "Synthetic answer"
+
+
+def test_truncated_linked_openai_answer_falls_back_without_invalidating_key(client, tutor_env, monkeypatch):
+    monkeypatch.setenv("BYOK_ENABLED", "1")
+    uid = _user(client, tier=None)
+    with App.app.app_context():
+        db.session.add(LinkedAIAccount(user_id=uid, provider="openai", api_key="synthetic-key"))
+        db.session.commit()
+    payload = {"choices": [{"finish_reason": "length", "message": {"content": "partial"}}]}
+    monkeypatch.setattr(byok.requests, "post", lambda *a, **k: SimpleNamespace(
+        status_code=200, json=lambda: payload))
+    res = ask(client, "Explain the water cycle in simple terms.")
+    assert res.status_code == 200
+    assert res.json["reply"] == "Free model answer."
+    with App.app.app_context():
+        assert LinkedAIAccount.query.filter_by(user_id=uid).one().status == "active"
+
+
 def test_a_linked_key_answers_without_touching_the_budget(client, tutor_env, monkeypatch):
     monkeypatch.setenv("BYOK_ENABLED", "1")
     uid = _user(client, tier="premium_byok")
@@ -414,7 +452,7 @@ def test_a_linked_key_answers_without_touching_the_budget(client, tutor_env, mon
     assert state["spent_micro"] == 0
 
 
-def test_a_rejected_linked_key_is_marked_and_claude_answers(client, tutor_env, monkeypatch):
+def test_a_rejected_linked_key_is_marked_and_claude_answers(client, tutor_env, monkeypatch, caplog):
     monkeypatch.setenv("BYOK_ENABLED", "1")
     uid = _user(client)
     with App.app.app_context():
@@ -422,13 +460,17 @@ def test_a_rejected_linked_key_is_marked_and_claude_answers(client, tutor_env, m
         db.session.commit()
 
     def rejected(*a, **k):
-        raise claude_tutor.TutorError("groq rejected the key", key_invalid=True)
+        raise claude_tutor.TutorError("synthetic-secret-and-student-text", key_invalid=True)
 
     monkeypatch.setattr(byok, "chat", rejected)
-    res = ask(client, "Solve 3x + 4 = 19")
+    with caplog.at_level("INFO"):
+        res = ask(client, "Solve 3x + 4 = 19")
     assert res.json["premium"]["source"] == "platform"
     with App.app.app_context():
-        assert LinkedAIAccount.query.filter_by(user_id=uid).one().status == "invalid"
+        row = LinkedAIAccount.query.filter_by(user_id=uid).one()
+        assert row.status == "invalid"
+        assert row.last_error == "The provider rejected this key."
+    assert "synthetic-secret-and-student-text" not in caplog.text
 
 
 def test_paying_students_are_not_held_to_the_free_message_count(client):
