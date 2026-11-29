@@ -90,6 +90,14 @@ def test_valid_session_across_spring_forward_remains_publishable():
     assert 'DTEND:20260308T103000Z' in ics
 
 
+def test_overnight_gap_reports_the_scheduled_day():
+    data = {'schedule': [{'date': '2026-03-07', 'blocks': [
+        {'block_id': 'synthetic', 'assignment': 'Practice', 'time_slot': '11:30 PM - 2:30 AM'}]}]}
+    with pytest.raises(plan_feed.InvalidCalendarTimeError) as caught:
+        plan_feed.build_plan_calendar(data, tz_name='America/Los_Angeles', now=NOW)
+    assert caught.value.day == date(2026, 3, 7)
+
+
 def test_repeated_fall_time_uses_first_occurrence_consistently():
     data = {'schedule': [{'date': '2026-11-01', 'blocks': [
         {'block_id': 'synthetic', 'assignment': 'Practice', 'time_slot': '1:00 AM - 1:30 AM'}]}]}

@@ -189,9 +189,14 @@ def _plan_events(schedule_data: Mapping[str, Any], zone, private: bool, link: st
             if times is None:
                 continue
             start, end = times
-            start_text, end_text = _fmt_dt(start, zone), _fmt_dt(end, zone)
+            try:
+                start_text, end_text = _fmt_dt(start, zone), _fmt_dt(end, zone)
+            except InvalidCalendarTimeError as exc:
+                # Settings must point to the day containing the block, even
+                # when its invalid end falls after midnight.
+                raise InvalidCalendarTimeError(str(exc), day_date) from exc
             if end_text <= start_text:
-                raise InvalidCalendarTimeError('A scheduled event has an invalid time range', start.date())
+                raise InvalidCalendarTimeError('A scheduled event has an invalid time range', day_date)
             summary = "Study block" if private else _label(block.get("assignment"), block.get("course"))
             block_id = block.get("block_id")
             if block_id:
