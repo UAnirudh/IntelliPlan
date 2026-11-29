@@ -34,3 +34,10 @@ test('a specific stage match wins over its parent', () => {
   const stage = { source: 'canvas', id: '11::draft', title: 'Proof', course: 'Geometry' };
   assert.equal(match({ task_id: 'canvas:11::draft', title: 'Proof', course: 'Geometry' }, [parent, stage]), stage);
 });
+
+test('an ambiguous unqualified ID does not attach an arbitrary source', () => {
+  const canvas = { source: 'canvas', id: '11', title: 'Proof', course: 'Geometry' };
+  const manual = { source: 'manual', id: '11', title: 'Proof', course: 'Geometry' };
+  assert.equal(match({ task_id: '11', title: 'Proof', course: 'Geometry' }, [manual, canvas]), null);
+  assert.equal(match({ task_id: 'canvas:11', title: 'Proof', course: 'Geometry' }, [manual, canvas]), canvas);
+});
