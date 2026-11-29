@@ -124,6 +124,8 @@ def _canvas_student():
 class _Resp:
     def __init__(self, payload):
         self._payload = payload
+        self.ok = True
+        self.links = {}
 
     def json(self):
         return self._payload
@@ -140,7 +142,7 @@ def test_a_graded_past_due_assignment_is_excluded(client, monkeypatch):
     """The regression: this used to always land in the overdue bucket."""
 
     def fake_get(url, headers=None, timeout=None):
-        if url.endswith("/courses"):
+        if url.split("?", 1)[0].endswith("/courses"):
             return _Resp([{"id": 1, "name": "History"}])
         assert "include[]=submission" in url, "must ask Canvas for submission state"
         return _Resp([
@@ -189,7 +191,7 @@ def _canvas_feed(monkeypatch):
          'points_possible': 20, 'submission': {'workflow_state': 'graded', 'redo_request': True}},
     ]
     def get(url, **kwargs):
-        if url.endswith('/courses'):
+        if url.split('?', 1)[0].endswith('/courses'):
             return _Resp([{'id': 1, 'name': 'History'}])
         assert 'include[]=submission' in url
         return _Resp(rows)

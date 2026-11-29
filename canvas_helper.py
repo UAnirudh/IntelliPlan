@@ -50,13 +50,16 @@ def _get_list(url, headers, timeout=15, *, require_complete=False):
     assignment you were looking for, which is much harder to notice than a
     failure would be.
 
-    Returns [] on any failure, matching what the callers already expect.
+    Non-strict callers receive the pages read before a failure. Strict callers
+    raise CanvasListUnavailable unless the entire list was retrieved.
     """
     out = []
     sep = "&" if "?" in url else "?"
     next_url = f"{url}{sep}per_page=100"
+    seen_urls = set()
 
     for _ in range(_MAX_PAGES):
+        seen_urls.add(next_url)
         try:
             resp = requests.get(next_url, headers=headers, timeout=timeout)
             page = resp.json()
@@ -91,10 +94,17 @@ def _get_list(url, headers, timeout=15, *, require_complete=False):
             nxt = None
         if not nxt:
             return out
-        if require_complete and (nxt == next_url or urlparse(nxt).netloc != urlparse(url).netloc
-                                 or urlparse(nxt).scheme != urlparse(url).scheme):
-            raise CanvasListUnavailable
-        if nxt == next_url:
+        # Every caller sends a bearer token. Never follow an untrusted next
+        # link to a different origin, even when partial results are allowed.
+        try:
+            target, origin = urlparse(nxt), urlparse(url)
+            unsafe = (nxt in seen_urls or target.netloc != origin.netloc
+                      or target.scheme != origin.scheme)
+        except (TypeError, ValueError):
+            unsafe = True
+        if unsafe:
+            if require_complete:
+                raise CanvasListUnavailable
             break
         next_url = nxt
     if require_complete:

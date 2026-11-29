@@ -257,6 +257,34 @@ def test_complete_list_rejects_cross_origin_next_link(monkeypatch):
     assert len(calls) == 1
 
 
+
+@pytest.mark.parametrize("next_url", ["https://other.example/steal", "http://x/api/v1/courses?page=2"])
+def test_partial_list_never_sends_token_to_another_origin(monkeypatch, next_url):
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        return _Resp([{"id": 1}], {"next": {"url": next_url}})
+
+    monkeypatch.setattr(canvas_helper, "requests", types.SimpleNamespace(get=get))
+    assert canvas_helper._get_list("https://x/api/v1/courses", {"Authorization": "Bearer synthetic"}) == [{"id": 1}]
+    assert len(calls) == 1
+
+
+def test_list_stops_on_a_multi_page_cycle(monkeypatch):
+    first = "https://x/api/v1/courses?per_page=100"
+    second = "https://x/api/v1/courses?page=2"
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        return _Resp([{"id": len(calls)}], {"next": {"url": second if url == first else first}})
+
+    monkeypatch.setattr(canvas_helper, "requests", types.SimpleNamespace(get=get))
+    assert canvas_helper._get_list("https://x/api/v1/courses", {}) == [{"id": 1}, {"id": 2}]
+    assert calls == [first, second]
+
+
 def test_get_list_is_bounded_by_a_page_cap(monkeypatch):
     """A server that always advertises another page must not hang the sync."""
     seen = {"n": 0}
