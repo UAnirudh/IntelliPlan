@@ -624,12 +624,25 @@
 
   function linkedAssignment(block) {
     if (!block || block.task_id == null) return null;
-    return assignmentChoices.find(function (choice) {
-      var taskId = String(block.task_id);
-      var choiceId = String(choice.task_id || choice.id);
-      return (taskId === choiceId || taskId === choice.source + ':' + choiceId)
-        && choice.title === block.title && (choice.course || '') === (block.course || '');
-    });
+    var taskId = String(block.task_id);
+    // Planner stages and grouped steps append :: segments to their parent
+    // assignment ID. Try the most specific ID first, then its ancestors, as
+    // the scheduler's enrichment path does. Keep the title/course checks so
+    // a recycled or overlapping ID cannot attach another assignment's work.
+    while (taskId) {
+      var match = assignmentChoices.find(function (choice) {
+        var rawId = choice.task_id || choice.id;
+        if (rawId == null || rawId === '') return false;
+        var choiceId = String(rawId);
+        return (taskId === choiceId || (choice.source && taskId === choice.source + ':' + choiceId))
+          && choice.title === block.title && (choice.course || '') === (block.course || '');
+      });
+      if (match) return match;
+      var separator = taskId.lastIndexOf('::');
+      if (separator < 0) break;
+      taskId = taskId.slice(0, separator);
+    }
+    return null;
   }
 
   function assignmentInstructions(block) {
