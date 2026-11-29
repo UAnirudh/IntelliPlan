@@ -6,6 +6,7 @@ App.py can treat both sources uniformly.
 """
 
 import re
+import time
 import requests
 from urllib.parse import urlparse
 from datetime import datetime, timezone
@@ -39,7 +40,7 @@ class CanvasListUnavailable(Exception):
     """A complete Canvas list could not be read."""
 
 
-def _get_list(url, headers, timeout=15, *, require_complete=False):
+def _get_list(url, headers, timeout=15, *, require_complete=False, deadline=None):
     """GET a Canvas list endpoint and return *every* page of it.
 
     Canvas defaults to **ten** items per page. Asking for per_page=100 moves
@@ -59,9 +60,13 @@ def _get_list(url, headers, timeout=15, *, require_complete=False):
     seen_urls = set()
 
     for _ in range(_MAX_PAGES):
+        remaining = deadline - time.monotonic() if deadline is not None else None
+        if remaining is not None and remaining <= 0:
+            break
         seen_urls.add(next_url)
         try:
-            resp = requests.get(next_url, headers=headers, timeout=timeout)
+            request_timeout = min(timeout, remaining) if remaining is not None else timeout
+            resp = requests.get(next_url, headers=headers, timeout=request_timeout)
             page = resp.json()
             if require_complete and not resp.ok:
                 raise ValueError("Canvas rejected a list request.")
@@ -110,6 +115,42 @@ def _get_list(url, headers, timeout=15, *, require_complete=False):
     if require_complete:
         raise CanvasListUnavailable
     return out
+
+
+def fetch_course_assignment_lists(base, headers, course_ids, *, budget=15, timeout=6, max_workers=8):
+    """Fetch complete per-course lists within a shared wait budget.
+
+    Timed-out running requests may finish in the background, but the deadline
+    prevents them from starting another page. Queued work is cancelled.
+    Only fully fetched course lists are returned.
+    """
+    from concurrent.futures import ThreadPoolExecutor, wait
+
+    ids = list(course_ids)
+    if not ids:
+        return {}, True
+    deadline = time.monotonic() + budget
+    pool = ThreadPoolExecutor(max_workers=max_workers)
+    futures = {}
+    try:
+        for course_id in ids:
+            future = pool.submit(
+                _get_list, f"{base}/courses/{course_id}/assignments?include[]=submission",
+                headers, timeout, require_complete=True, deadline=deadline,
+            )
+            futures[future] = course_id
+        done, pending = wait(futures, timeout=max(0, deadline - time.monotonic()))
+        rows = {}
+        complete = not pending
+        for future in done:
+            try:
+                rows[futures[future]] = future.result()
+            except Exception:
+                complete = False
+        return rows, complete
+    finally:
+        # Waiting for a running request here would defeat the shared deadline.
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def _rubric_len(rubric):

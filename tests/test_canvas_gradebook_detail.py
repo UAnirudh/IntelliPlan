@@ -285,6 +285,78 @@ def test_list_stops_on_a_multi_page_cycle(monkeypatch):
     assert calls == [first, second]
 
 
+
+def test_course_fetch_returns_at_budget_and_keeps_completed_courses(monkeypatch):
+    import threading
+    import time
+
+    release = threading.Event()
+    finished = threading.Event()
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        if "/courses/2/" in url:
+            try:
+                assert release.wait(3)
+                response = _Resp([{"id": 2}], {"next": {"url": "https://x/api/v1/courses/2/assignments?page=2"}})
+                response.ok = True
+                return response
+            finally:
+                finished.set()
+        response = _Resp([{"id": 1}])
+        response.ok = True
+        return response
+
+    monkeypatch.setattr(canvas_helper, "requests", types.SimpleNamespace(get=get))
+    started = time.monotonic()
+    try:
+        rows, complete = canvas_helper.fetch_course_assignment_lists(
+            "https://x/api/v1", {"Authorization": "Bearer synthetic"}, [1, 2], budget=0.2)
+        assert time.monotonic() - started < 1.5
+        assert not complete
+        assert rows == {1: [{"id": 1}]}
+    finally:
+        release.set()
+        assert finished.wait(3)
+    # Allow the worker to inspect the deadline after the blocked request returns.
+    for _ in range(100):
+        if len(calls) > 2:
+            break
+        time.sleep(0.005)
+    assert len(calls) == 2
+
+
+def test_course_fetch_cancels_queued_courses(monkeypatch):
+    import threading
+
+    release = threading.Event()
+    finished = threading.Event()
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        try:
+            assert release.wait(3)
+            response = _Resp([])
+            response.ok = True
+            return response
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(canvas_helper, "requests", types.SimpleNamespace(get=get))
+    try:
+        rows, complete = canvas_helper.fetch_course_assignment_lists(
+            "https://x/api/v1", {}, [1, 2, 3], budget=0.2, max_workers=1)
+        assert rows == {}
+        assert not complete
+        assert len(calls) == 1
+    finally:
+        release.set()
+        assert finished.wait(3)
+    assert len(calls) == 1
+
+
 def test_get_list_is_bounded_by_a_page_cap(monkeypatch):
     """A server that always advertises another page must not hang the sync."""
     seen = {"n": 0}
