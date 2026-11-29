@@ -335,6 +335,38 @@ def test_private_subscription_revalidates_a_moved_study_session(client, user_id,
     assert datetime.fromisoformat(refreshed).utcoffset() == timedelta(0)
 
 
+def test_timeline_move_reaches_subscribed_feed_with_same_uid(client, user_id, monkeypatch):
+    import App
+    import notifications_glue
+
+    # Keep this entirely synthetic: no linked external calendars are read.
+    monkeypatch.setattr(App, '_calendar_busy_by_date', lambda *args, **kwargs: {})
+    monkeypatch.setattr(notifications_glue, '_timezone_for', lambda uid: '')
+    login(client, user_id)
+    path = feed_path(create(client, detail='private')['urls'])
+    before = client.get(path)
+    before_events = events(before.get_data(as_text=True))
+    before_event = next(event for event in before_events if 'SUMMARY:Study block' in event)
+    uid = re.search(r'^UID:(.*)\r$', before_event, re.M)[1]
+    day = date.today().isoformat()
+    payload = {'block_id': 'd1-b1', 'date': day, 'start': '18:00'}
+
+    preview = client.post('/api/today/timeline/move', json={**payload, 'preview': True})
+    assert preview.status_code == 200 and preview.get_json()['saved'] is False
+    assert client.get(path, headers={'If-None-Match': before.headers['ETag']}).status_code == 304
+
+    moved = client.post('/api/today/timeline/move', json={**payload, 'preview': False})
+    assert moved.status_code == 200 and moved.get_json()['saved'] is True
+    after = client.get(path, headers={'If-None-Match': before.headers['ETag']})
+    assert after.status_code == 200
+    after_events = events(after.get_data(as_text=True))
+    study_events = [event for event in after_events if 'SUMMARY:Study block' in event]
+    assert len(study_events) == 1
+    assert re.search(r'^UID:(.*)\r$', study_events[0], re.M)[1] == uid
+    assert f"DTSTART:{day.replace('-', '')}T180000" in study_events[0]
+    assert client.get(path, headers={'If-None-Match': after.headers['ETag']}).status_code == 304
+
+
 @pytest.mark.parametrize("token", [
     "A" * 43,                       # well formed, never issued
     "short",                        # malformed
