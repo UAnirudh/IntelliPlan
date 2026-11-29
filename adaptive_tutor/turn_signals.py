@@ -26,7 +26,7 @@ _CHECK_WORK = re.compile(
     re.IGNORECASE,
 )
 _STUCK = re.compile(
-    r"\b(?:stuck|lost|confused|don't understand|do not understand|no idea|can'?t figure|help me)\b",
+    r"\b(?:stuck|lost|confused|don't understand|do not understand|no idea|can'?t figure)\b",
     re.IGNORECASE,
 )
 _HINT = re.compile(r"\b(?:hint|nudge|clue|don'?t tell me|without (?:the )?answer)\b", re.IGNORECASE)
@@ -39,7 +39,7 @@ _ATTEMPT = re.compile(
     r"|(?:=|\d)\s*(?:[+\-*/^=]|\d)",
     re.IGNORECASE,
 )
-_EXPLAIN = re.compile(r"\b(?:explain|teach|what (?:is|does)|why (?:does|is)|how (?:do|does|can))\b", re.IGNORECASE)
+_EXPLAIN = re.compile(r"\b(?:explain|teach|help me understand|what (?:is|does)|why (?:does|is)|how (?:do|does|can))\b", re.IGNORECASE)
 
 
 _GUIDANCE = {

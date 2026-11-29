@@ -14,6 +14,10 @@ from adaptive_tutor.turn_signals import classify_turn
     ('I think the slope is 3 because it rises three for every run.', 'attempt'),
     ('Can you explain why the slope is negative?', 'explanation'),
     ('Linear equations', 'diagnose'),
+    ('Help me practice fractions.', 'practice'),
+    ('Please help me get a hint.', 'hint'),
+    ('Help me understand this explanation.', 'explanation'),
+    ('I am stuck on this practice problem.', 'stuck'),
 ])
 def test_classify_turn_uses_the_explicit_current_request(message, kind):
     assert classify_turn(message).kind == kind
