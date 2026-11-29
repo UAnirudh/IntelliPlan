@@ -449,7 +449,7 @@ def _provider_allowed(provider: str) -> bool:
 
     owner = provider_user.get()
     if owner is not None:
-        current = _tutor_permission(owner.id)[1]
+        current = _checked_tutor_permission(owner.id)[1]
         expected = _turn_policy.get()
         if expected is not None and current != expected:
             raise TutorPolicyChanged('Tutor permissions changed during the request. Try again.')
@@ -482,17 +482,26 @@ def _tutor_permission(user_id: int):
                             sort_keys=True, default=lambda value: sorted(value))
 
 
+def _checked_tutor_permission(user_id: int):
+    try:
+        return _tutor_permission(user_id)
+    except Exception as exc:
+        raise TutorPolicyChanged('Tutor permissions could not be checked. Try again.') from exc
+
+
 def tutor_turn(user: Any, **kwargs) -> dict | None:
     from intelliplan.learning.courses import provider_user
 
-    owner, permission = _tutor_permission(user.id)
+    owner, permission = _checked_tutor_permission(user.id)
     if not permission:
-        return None
+        # None means the caller may try the ordinary provider chain. A denied
+        # or unavailable policy is not permission to send the prompt there.
+        raise TutorPolicyChanged('Tutor permissions changed or are unavailable. Try again.')
     token = provider_user.set(owner)
     stamp_token = _turn_policy.set(permission)
     try:
         result = _tutor_turn(owner, **kwargs)
-        if _tutor_permission(owner.id)[1] != permission:
+        if _checked_tutor_permission(owner.id)[1] != permission:
             raise TutorPolicyChanged('Tutor permissions changed during the request. Try again.')
         return result
     finally:

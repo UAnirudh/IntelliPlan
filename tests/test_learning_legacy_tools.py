@@ -247,7 +247,8 @@ def test_premium_direct_path_cannot_bypass_owner_policy(account, monkeypatch, se
     monkeypatch.setattr(premium_glue, '_tutor_turn', direct)
     with App.app.app_context():
         user = App.db.session.get(App.User, account[0])
-        assert premium_glue.tutor_turn(user, stable_system='Synthetic', dynamic_system=[], messages=[]) is None
+        with pytest.raises(premium_glue.TutorPolicyChanged):
+            premium_glue.tutor_turn(user, stable_system='Synthetic', dynamic_system=[], messages=[])
     direct.assert_not_called()
 
 
@@ -297,6 +298,35 @@ def test_premium_policy_change_is_not_a_generic_fallback(account, monkeypatch):
 
     monkeypatch.setattr(premium_glue, 'wants_premium_tutor', lambda user: True)
     monkeypatch.setattr(premium_glue, 'tutor_turn', Mock(side_effect=premium_glue.TutorPolicyChanged('Changed')))
+    with App.app.test_request_context('/api/tutor'):
+        login_user(App.db.session.get(App.User, account[0]))
+        with pytest.raises(premium_glue.TutorPolicyChanged):
+            chatbot_api._premium_tutor_turn([], [], False)
+
+
+def test_premium_denial_before_generation_does_not_fall_back(account, monkeypatch):
+    import premium_glue
+    import chatbot_api
+
+    # The request was admitted earlier, but the school's tutor policy changed
+    # before the premium helper gets its first chance to contact a provider.
+    restrict(account, {'tutor': False})
+    monkeypatch.setattr(premium_glue, 'wants_premium_tutor', lambda user: True)
+    provider = Mock(side_effect=AssertionError('A denied prompt reached a provider'))
+    monkeypatch.setattr(premium_glue, '_tutor_turn', provider)
+    with App.app.test_request_context('/api/tutor'):
+        login_user(App.db.session.get(App.User, account[0]))
+        with pytest.raises(premium_glue.TutorPolicyChanged):
+            chatbot_api._premium_tutor_turn([], [], False)
+    provider.assert_not_called()
+
+
+def test_premium_policy_lookup_failure_does_not_fall_back(account, monkeypatch):
+    import premium_glue
+    import chatbot_api
+
+    monkeypatch.setattr(premium_glue, 'wants_premium_tutor', lambda user: True)
+    monkeypatch.setattr(premium_glue, '_tutor_permission', Mock(side_effect=RuntimeError('synthetic store failure')))
     with App.app.test_request_context('/api/tutor'):
         login_user(App.db.session.get(App.User, account[0]))
         with pytest.raises(premium_glue.TutorPolicyChanged):
