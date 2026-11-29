@@ -180,6 +180,7 @@ class NextActionService:
     personalization_allowed: Callable[[int], bool] = lambda uid: False
     get_feedback_rows: Callable[[int], Sequence[Mapping[str, Any]]] = lambda uid: []
     get_daily_minutes: Callable[[int], Mapping[Any, int]] = lambda uid: {}
+    get_behavior_now: Callable[[int, datetime], datetime] = lambda uid, now: now
     get_in_progress: Callable[[int], tuple[frozenset[str], str, int]] = (
         lambda uid: (frozenset(), "", 0)
     )
@@ -218,9 +219,10 @@ class NextActionService:
                 feedback = self._safe(self.get_feedback_rows, user_id, default=[])
                 daily = self._safe(self.get_daily_minutes, user_id, default={})
                 reschedules = int(self._safe(self.get_reschedule_count, user_id, default=0))
+                behavior_now = self._safe2(self.get_behavior_now, user_id, now, default=now)
                 if self._safe(self.personalization_allowed, user_id, default=False) is True:
                     behavior = build_behavior_model(session_rows, feedback, daily_minutes=daily,
-                                                    reschedule_events=reschedules, now=now)
+                                                    reschedule_events=reschedules, now=behavior_now)
                 else:
                     session_rows = []
             except Exception as exc:
@@ -364,7 +366,7 @@ def _worked_today(session_rows: Sequence[Mapping[str, Any]], today: date) -> int
     for row in session_rows or []:
         if not isinstance(row, Mapping):
             continue
-        at = row.get("started_at") or row.get("at") or row.get("ended_at")
+        at = row.get("local_started_at") or row.get("started_at") or row.get("at") or row.get("ended_at")
         if isinstance(at, datetime) and at.date() == today:
             try:
                 total += int(row.get("actual") or row.get("actual_minutes") or 0)

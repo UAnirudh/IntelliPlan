@@ -356,11 +356,14 @@ def _session_rows(user_id: int) -> list[dict]:
     from a field that is not there.
     """
     from App import ActiveSession
+    from intelliplan import scheduler_clock
+    from intelliplan.intelligence.behavior import slot_for_hour
+    from time_utils import to_local
 
     if not _student_profile(user_id)[1]:
         return []
     try:
-        since = datetime.now() - timedelta(days=HISTORY_DAYS)
+        since = utcnow() - timedelta(days=HISTORY_DAYS)
         rows = (
             ActiveSession.query
             .filter(ActiveSession.user_id == user_id)
@@ -375,14 +378,19 @@ def _session_rows(user_id: int) -> list[dict]:
         logger.warning("session row load failed for %s: %s", user_id, exc)
         return []
 
+    zone, offset = scheduler_clock.timezone_for(user_id)
     out = []
     for r in rows:
+        started = getattr(r, "started_at", None)
+        local_started = to_local(started, zone, offset) if isinstance(started, datetime) else None
         out.append({
             "actual": int(getattr(r, "active_minutes", 0) or 0),
             "planned_minutes": int(getattr(r, "planned_minutes", 0) or 0),
             "course": getattr(r, "course", "") or "",
             "kind": getattr(r, "kind", "") or "",
-            "started_at": getattr(r, "started_at", None),
+            "started_at": started,
+            "local_started_at": local_started,
+            "slot": slot_for_hour(local_started.hour) if local_started else "",
             "completed": bool(getattr(r, "completed_work", False)),
         })
     return out
@@ -390,6 +398,9 @@ def _session_rows(user_id: int) -> list[dict]:
 
 def _feedback_rows(user_id: int) -> list[dict]:
     from App import TaskFeedback
+    from intelliplan import scheduler_clock
+    from intelliplan.intelligence.behavior import slot_for_hour
+    from time_utils import to_local
 
     if not _student_profile(user_id)[1]:
         return []
@@ -404,11 +415,14 @@ def _feedback_rows(user_id: int) -> list[dict]:
     except Exception as exc:
         logger.warning("feedback row load failed for %s: %s", user_id, exc)
         return []
+    zone, offset = scheduler_clock.timezone_for(user_id)
     return [{
         "actual": int(r.actual_time or 0),
         "estimated": int(r.estimated_time or 0),
         "course": r.course or "",
         "completed_at": r.completed_at,
+        "slot": slot_for_hour(to_local(r.completed_at, zone, offset).hour)
+                if isinstance(r.completed_at, datetime) else "",
         # A feedback row exists because the student marked something done.
         "completed": True,
     } for r in rows]
@@ -418,7 +432,7 @@ def _daily_minutes(user_id: int) -> dict[str, int]:
     """Minutes actually completed per day — the workload-tolerance input."""
     totals: dict[str, int] = {}
     for row in _session_rows(user_id):
-        started = row.get("started_at")
+        started = row.get("local_started_at") or row.get("started_at")
         if not isinstance(started, datetime) or not row.get("completed"):
             continue
         key = started.date().isoformat()
@@ -637,6 +651,20 @@ def _narration_ai(user_id: int):
 # ── service ──────────────────────────────────────────────────────────
 
 
+def _behavior_now(user_id: int, local_now: datetime) -> datetime:
+    """Age UTC observations against the instant used for the local clock."""
+    from flask import g, has_request_context
+    from intelliplan.scheduler_clock import timezone_for
+    from time_utils import to_utc
+
+    if has_request_context():
+        instant = getattr(g, '_scheduler_utc_now', None)
+        if isinstance(instant, datetime):
+            return instant
+    zone, offset = timezone_for(user_id)
+    return to_utc(local_now, zone, offset)
+
+
 def _build_service() -> NextActionService:
     return NextActionService(
         get_active_schedule=_active_schedule,
@@ -646,6 +674,7 @@ def _build_service() -> NextActionService:
         personalization_allowed=lambda uid: _student_profile(uid)[1],
         get_feedback_rows=_feedback_rows,
         get_daily_minutes=_daily_minutes,
+        get_behavior_now=_behavior_now,
         get_in_progress=_in_progress,
         get_remaining_minutes=_remaining_minutes,
         get_reschedule_count=_reschedule_count,

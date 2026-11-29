@@ -13,6 +13,44 @@ import next_action_glue as adaptive
 from intelliplan.learning import policy
 
 
+def test_session_history_uses_local_day_and_slot_without_changing_utc_instant(owner, monkeypatch):
+    from datetime import timedelta
+    from intelliplan import scheduler_clock
+    from intelliplan.services.next_action import _worked_today
+
+    utc = datetime(2026, 1, 2, 3, 30)
+    monkeypatch.setattr(adaptive, 'utcnow', lambda: utc)
+    monkeypatch.setattr(scheduler_clock, 'timezone_for', lambda uid: ('America/Los_Angeles', 0))
+    App.db.session.add(App.ActiveSession(
+        user_id=owner[0], title='Synthetic practice', state='completed', completed_work=True,
+        started_at=utc - timedelta(minutes=30), active_seconds=1800, planned_minutes=30))
+    App.db.session.commit()
+
+    rows = adaptive._session_rows(owner[0])
+    assert len(rows) == 1
+    assert rows[0]['started_at'] == datetime(2026, 1, 2, 3)
+    assert rows[0]['slot'] == 'evening'
+    assert _worked_today(rows, datetime(2026, 1, 1).date()) == 30
+    assert _worked_today(rows, datetime(2026, 1, 2).date()) == 0
+    assert adaptive._daily_minutes(owner[0]) == {'2026-01-01': 30}
+
+
+def test_feedback_slot_and_clock_follow_student_timezone(owner, monkeypatch):
+    from flask import g
+    from intelliplan import scheduler_clock
+
+    monkeypatch.setattr(scheduler_clock, 'timezone_for', lambda uid: ('America/Los_Angeles', 0))
+    App.db.session.add(App.TaskFeedback(user_id=owner[0], title='Synthetic work',
+                                      actual_time=30, completed_at=datetime(2026, 1, 2, 3)))
+    App.db.session.commit()
+    assert adaptive._feedback_rows(owner[0])[0]['slot'] == 'evening'
+
+    # The repeated local hour cannot identify which UTC instant occurred.
+    with App.app.test_request_context('/'):
+        g._scheduler_utc_now = datetime(2026, 11, 1, 9, 30)
+        assert adaptive._behavior_now(owner[0], datetime(2026, 11, 1, 1, 30)) == g._scheduler_utc_now
+
+
 @pytest.fixture
 def owner():
     with App.app.app_context():

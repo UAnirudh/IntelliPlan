@@ -90,6 +90,29 @@ def test_behavior_model_is_discarded_after_consent_changes_during_read():
     assert snapshot.worked_today_minutes == 0
 
 
+def test_behavior_age_uses_utc_clock_and_today_uses_local_start(monkeypatch):
+    import intelliplan.services.next_action as next_action
+
+    utc_now = datetime(2026, 1, 2, 3, 30)
+    local_now = datetime(2026, 1, 1, 19, 30)
+    received = []
+    original = next_action.build_behavior_model
+
+    def capture(*args, **kwargs):
+        received.append(kwargs['now'])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(next_action, 'build_behavior_model', capture)
+    planner = service(get_behavior_now=lambda uid, now: utc_now, get_session_rows=lambda uid: [{
+        'started_at': datetime(2026, 1, 2, 3), 'local_started_at': datetime(2026, 1, 1, 19),
+        'slot': 'evening', 'actual': 30, 'completed': True,
+    }])
+    snapshot = planner.snapshot(1, local_now)
+    assert received == [utc_now]
+    assert snapshot.worked_today_minutes == 30
+    assert 'evening' in snapshot.behavior.slot_cells
+
+
 def test_default_and_failed_consent_lookup_do_not_read_history():
     from unittest.mock import Mock
     history = Mock(side_effect=AssertionError('missing consent must not read history'))
