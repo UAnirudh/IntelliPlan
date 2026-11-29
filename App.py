@@ -1712,6 +1712,7 @@ class TaskFeedback(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     guest_session_id = db.Column(db.String(64), nullable=True)
+    source_session_id = db.Column(db.Integer, nullable=True)
     title = db.Column(db.String(512), nullable=False)
     course = db.Column(db.String(256), default="")
     estimated_time = db.Column(db.Integer, default=60)
@@ -12897,6 +12898,7 @@ def _planner_feedback_rows(uid, gid):
             "actual_time": r.actual_time,
             "course": r.course or "",
             "completed_at": r.completed_at,
+            "source_session_id": r.source_session_id,
         } for r in rows]
     except Exception as e:
         print(f"[planner] feedback load failed: {e}")

@@ -499,8 +499,12 @@ def build_behavior_model(
     if now is None:
         raise ValueError("build_behavior_model requires an explicit `now`")
 
+    from intelliplan.intelligence.provenance import independent_feedback
+
+    session_rows = list(session_rows or ())
     sessions = coerce_observations(session_rows)
-    feedback = coerce_observations(feedback_rows)
+    feedback = coerce_observations(independent_feedback(
+        feedback_rows, session_rows, lambda row: bool(coerce_observations([row]))))
     observations = sessions + feedback
 
     total_weight = sum(o.weight(now) for o in observations)

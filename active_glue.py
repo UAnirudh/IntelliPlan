@@ -295,6 +295,7 @@ def _mirror_task_feedback(row: Any) -> None:
             TaskFeedback(
                 user_id=row.user_id,
                 guest_session_id=row.guest_session_id,
+                source_session_id=row.id,
                 title=(row.title or "Study session")[:512],
                 course=(row.course or "")[:256],
                 estimated_time=int(row.planned_minutes or 0),

@@ -480,7 +480,11 @@ def build_estimation_model(
     consumer treats that as "behave as if personalization did not exist".
     """
     now = now or utcnow()
-    feedback_obs = _coerce_observations(feedback_rows)
+    from intelliplan.intelligence.provenance import independent_feedback
+
+    session_rows = list(session_rows or ())
+    feedback_obs = _coerce_observations(independent_feedback(
+        feedback_rows, session_rows, lambda row: bool(_coerce_observations([row]))))
     session_obs = _coerce_observations(session_rows)
     observations = feedback_obs + session_obs
 

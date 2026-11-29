@@ -71,6 +71,15 @@ def apply_active_session_migrations(db: Any) -> list[str]:
     target = {"active_sessions", "active_focus_samples"}
     db.create_all()
 
+    # Legacy feedback rows remain unlinked; new mirrors carry their session
+    # identity so learning models can avoid counting the same sitting twice.
+    if "task_feedback" in existing:
+        columns = {col["name"] for col in inspect(db.engine).get_columns("task_feedback")}
+        if "source_session_id" not in columns:
+            clause = "IF NOT EXISTS " if db.engine.dialect.name == "postgresql" else ""
+            db.session.execute(text(f"ALTER TABLE task_feedback ADD COLUMN {clause}source_session_id INTEGER"))
+            db.session.commit()
+
     wanted = {
         "active_sessions": [
             ("ix_active_sessions_user_started", "active_sessions (user_id, started_at)"),

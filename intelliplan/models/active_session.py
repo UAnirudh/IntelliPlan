@@ -147,6 +147,7 @@ def register(db: Any) -> tuple[type, type]:
         def to_observation(self) -> dict[str, Any]:
             """The shape ``intelliplan.intelligence.estimation`` consumes."""
             return {
+                "source_session_id": self.id,
                 "estimated": int(self.planned_minutes or 0),
                 "actual": self.active_minutes,
                 "course": self.course or "",

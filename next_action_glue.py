@@ -384,6 +384,7 @@ def _session_rows(user_id: int) -> list[dict]:
         started = getattr(r, "started_at", None)
         local_started = to_local(started, zone, offset) if isinstance(started, datetime) else None
         out.append({
+            "source_session_id": r.id,
             "actual": int(getattr(r, "active_minutes", 0) or 0),
             "planned_minutes": int(getattr(r, "planned_minutes", 0) or 0),
             "course": getattr(r, "course", "") or "",
@@ -417,6 +418,7 @@ def _feedback_rows(user_id: int) -> list[dict]:
         return []
     zone, offset = scheduler_clock.timezone_for(user_id)
     return [{
+        "source_session_id": r.source_session_id,
         "actual": int(r.actual_time or 0),
         "estimated": int(r.estimated_time or 0),
         "course": r.course or "",

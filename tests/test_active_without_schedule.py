@@ -143,8 +143,39 @@ def test_completed_session_feedback_uses_student_wall_clock(client, student, mon
             feedback = App.TaskFeedback.query.filter_by(user_id=student, title='Synthetic task').one()
             assert (feedback.day_of_week, feedback.time_of_day) == (day, slot)
             assert feedback.completed_at == ended
+            assert feedback.source_session_id == 1
         finally:
             App.TaskFeedback.query.filter_by(user_id=student, title='Synthetic task').delete()
+            db.session.commit()
+
+
+def test_completed_session_is_not_double_counted_by_learning_models(client, student, monkeypatch):
+    from time_utils import utcnow
+    from intelliplan.intelligence.estimation import build_estimation_model
+    from intelliplan.intelligence.behavior import build_behavior_model
+    import active_glue
+    import next_action_glue
+
+    now = utcnow()
+    with App.app.app_context():
+        session = App.ActiveSession(user_id=student, title='Synthetic provenance', state='completed',
+                                    completed_work=True, started_at=now, ended_at=now,
+                                    active_seconds=1800, planned_minutes=30)
+        db.session.add(session)
+        db.session.commit()
+        try:
+            active_glue._mirror_task_feedback(session)
+            feedback = App._planner_feedback_rows(student, None)
+            sessions = App._planner_session_rows(student, None)
+            model = build_estimation_model(feedback, sessions, now=now)
+            assert model.global_level.weight == pytest.approx(1)
+            monkeypatch.setattr(next_action_glue, '_student_profile', lambda uid: ('', True))
+            behavior = build_behavior_model(next_action_glue._session_rows(student),
+                                            next_action_glue._feedback_rows(student), now=now)
+            assert behavior.total_weight == pytest.approx(1)
+        finally:
+            App.TaskFeedback.query.filter_by(user_id=student, title='Synthetic provenance').delete()
+            App.ActiveSession.query.filter_by(id=session.id).delete()
             db.session.commit()
 
 
