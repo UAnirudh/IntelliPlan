@@ -676,7 +676,7 @@
   function resourceAddress(value) {
     try {
       var url = new URL(value);
-      return url.protocol === 'https:' && !url.username && !url.password ? url.origin + url.pathname : null;
+      return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
     } catch (_) { return null; }
   }
 
