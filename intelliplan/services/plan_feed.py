@@ -35,6 +35,8 @@ from datetime import date, datetime, time, timedelta
 from typing import Any, Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from intelliplan.domain.timetable import parse_clock
+
 __all__ = ["build_plan_calendar", "ics_escape", "fold_line", "content_etag"]
 
 CAL_NAME = "IntelliPlan study plan"
@@ -105,16 +107,6 @@ def _fmt_dt(local: datetime, zone: ZoneInfo | None) -> str:
     return utc.strftime("%Y%m%dT%H%M%SZ")
 
 
-def _parse_12h(raw: str) -> time | None:
-    cleaned = str(raw or "").strip().upper().replace(".", "")
-    for fmt in ("%I:%M %p", "%I %p"):
-        try:
-            return datetime.strptime(cleaned, fmt).time()
-        except ValueError:
-            continue
-    return None
-
-
 def _block_times(day: date, block: Mapping[str, Any]) -> tuple[datetime, datetime] | None:
     """Clock times for a block, re-anchored on its day.
 
@@ -123,6 +115,7 @@ def _block_times(day: date, block: Mapping[str, Any]) -> tuple[datetime, datetim
     plan was generated), with time_slot as the fallback.
     """
     start_t = end_t = None
+    start_day_offset = end_day_offset = 0
     for key in ("start_iso", "end_iso"):
         value = block.get(key)
         if not value:
@@ -136,15 +129,22 @@ def _block_times(day: date, block: Mapping[str, Any]) -> tuple[datetime, datetim
         else:
             end_t = parsed
     if start_t is None and block.get("time_slot"):
-        parts = str(block["time_slot"]).split("-")
-        start_t = _parse_12h(parts[0]) if parts else None
+        parts = str(block["time_slot"]).replace("–", "-").split("-")
+        start_minutes = parse_clock(parts[0]) if parts else None
+        if start_minutes is not None:
+            start_day_offset, minute = divmod(start_minutes, 24 * 60)
+            start_t = time(minute // 60, minute % 60)
         if len(parts) > 1:
-            end_t = _parse_12h(parts[1])
+            end_minutes = parse_clock(parts[1])
+            end_t = None
+            if end_minutes is not None:
+                end_day_offset, minute = divmod(end_minutes, 24 * 60)
+                end_t = time(minute // 60, minute % 60)
     if start_t is None:
         return None
-    start = datetime.combine(day, start_t)
+    start = datetime.combine(day, start_t) + timedelta(days=start_day_offset)
     if end_t is not None:
-        end = datetime.combine(day, end_t)
+        end = datetime.combine(day, end_t) + timedelta(days=end_day_offset)
         if end <= start:
             end += timedelta(days=1)
     else:

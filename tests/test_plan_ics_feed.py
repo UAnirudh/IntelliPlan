@@ -80,6 +80,31 @@ def test_floating_wall_clock_when_no_timezone_is_recorded():
     assert "Z\r\nDTEND" not in ics
 
 
+@pytest.mark.parametrize('slot', [
+    '4:00 PM – 4:45 PM',
+    '16:00 - 16:45',
+    '16:00–16:45',
+    '4:00 p.m. - 4:45 p.m.',
+])
+def test_calendar_accepts_the_same_clock_formats_as_the_timeline(slot):
+    from intelliplan.services.timeline import _block_minutes
+
+    block = {'block_id': 'synthetic', 'assignment': 'Practice', 'time_slot': slot}
+    assert _block_minutes(block) == (16 * 60, 16 * 60 + 45)
+    data = {'schedule': [{'date': '2026-10-01', 'blocks': [block]}]}
+    ics = plan_feed.build_plan_calendar(data, now=NOW)
+    assert 'DTSTART:20261001T160000\r\n' in ics
+    assert 'DTEND:20261001T164500\r\n' in ics
+
+
+def test_calendar_24_hour_midnight_is_the_next_day():
+    data = {'schedule': [{'date': '2026-10-01', 'blocks': [
+        {'block_id': 'synthetic', 'assignment': 'Practice', 'time_slot': '23:30–24:00'}]}]}
+    ics = plan_feed.build_plan_calendar(data, now=NOW)
+    assert 'DTSTART:20261001T233000\r\n' in ics
+    assert 'DTEND:20261002T000000\r\n' in ics
+
+
 def test_text_is_escaped():
     ics = unfold(plan_feed.build_plan_calendar(plan(), now=NOW))
     assert "SUMMARY:Essay\\; draft\\, v2\\nnotes (English)" in ics
