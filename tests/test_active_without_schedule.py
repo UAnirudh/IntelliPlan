@@ -239,6 +239,43 @@ def test_finishing_a_session_merges_concurrent_plan_progress(client, student, mo
         assert len(raced) == 1
 
 
+@pytest.mark.parametrize('invalid', ['not-json', '[]', 'null'])
+def test_finishing_preserves_unreadable_saved_progress(client, student, invalid):
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+    import active_glue
+
+    save_plan(client, [{'date': '2026-11-28', 'blocks': [block(block_id='first', task_id='a')]}])
+    with App.app.app_context():
+        row = SavedSchedule.query.filter_by(user_id=student, is_active=True).one()
+        row.progress_json = invalid
+        db.session.commit()
+        active_glue._complete_saved_plan_block(SimpleNamespace(
+            completed_work=True, block_id='first', task_id='a', title='Read Ch. 4',
+            user_id=student, guest_session_id=None, started_at=datetime.utcnow() + timedelta(seconds=1)))
+        db.session.refresh(row)
+        assert row.progress_json == invalid
+
+
+def test_finishing_merges_native_mapping_progress(client, student, monkeypatch):
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+    import active_glue
+
+    plan = {'schedule': [{'date': '2026-11-28', 'blocks': [block(block_id='first', task_id='a')]}]}
+    row = SimpleNamespace(created_at=datetime.utcnow() - timedelta(minutes=1), schedule_data=plan,
+                          progress_json={'second': {'done': True}})
+    updates = []
+    repository = SimpleNamespace(active=lambda uid: row,
+        replace_progress=lambda uid, expected, progress: updates.append(json.loads(progress)) or True)
+    monkeypatch.setitem(App.app.extensions, 'schedule_plan_repository', repository)
+    with App.app.app_context():
+        active_glue._complete_saved_plan_block(SimpleNamespace(
+            completed_work=True, block_id='first', task_id='a', title='Read Ch. 4',
+            user_id=student, guest_session_id=None, started_at=datetime.utcnow()))
+    assert updates == [{'first': {'done': True}, 'second': {'done': True}}]
+
+
 def test_finishing_does_not_mark_a_replaced_block_during_a_race(client, student, monkeypatch):
     from datetime import datetime, timedelta
     from types import SimpleNamespace

@@ -162,16 +162,18 @@ def _complete_saved_plan_block(session: Any) -> None:
     """Record explicit completion only for the same block in the original plan."""
     if not session.completed_work or not session.block_id:
         return
-    import json
-
-    from App import SavedSchedule, db, safe_json_load
+    from App import SavedSchedule, db
     from flask import current_app
+    from intelliplan.persistence.json_values import dumps_exact, loads_exact
     from intelliplan.services.timeline import block_key
 
     def completed_progress(row):
         if not row or row.created_at > session.started_at:
             return None
-        plan = safe_json_load(row.schedule_data, {})
+        try:
+            plan = loads_exact(row.schedule_data) if isinstance(row.schedule_data, str) else row.schedule_data
+        except (TypeError, ValueError):
+            return None
         if not isinstance(plan, dict):
             return None
         matches = [
@@ -184,12 +186,19 @@ def _complete_saved_plan_block(session: Any) -> None:
         ]
         if len(matches) != 1:
             return None
-        progress = safe_json_load(row.progress_json, {})
+        try:
+            raw_progress = row.progress_json
+            progress = {} if raw_progress is None or raw_progress == '' else (
+                loads_exact(raw_progress) if isinstance(raw_progress, str) else raw_progress)
+        except (TypeError, ValueError):
+            logger.warning('Could not update saved block progress: invalid progress')
+            return None
         if not isinstance(progress, dict):
-            progress = {}
+            logger.warning('Could not update saved block progress: invalid progress')
+            return None
         current = progress.get(session.block_id)
         progress[session.block_id] = {**(current if isinstance(current, dict) else {}), "done": True}
-        return json.dumps(progress)
+        return dumps_exact(progress)
 
     if session.user_id and (current_app.extensions.get('mongo_store') is not None
                             or current_app.extensions.get('schedule_plan_repository') is not None):
