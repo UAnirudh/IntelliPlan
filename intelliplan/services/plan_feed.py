@@ -51,6 +51,10 @@ DUE_LOOKAHEAD_DAYS = 180
 DUE_LOOKBACK_DAYS = 14
 
 
+class InvalidCalendarTimeError(ValueError):
+    """A plan contains a local time that cannot represent a calendar event."""
+
+
 def ics_escape(text: Any) -> str:
     """RFC 5545 TEXT escaping: backslash, semicolon, comma, newline."""
     return (
@@ -104,6 +108,8 @@ def _fmt_dt(local: datetime, zone: ZoneInfo | None) -> str:
     if zone is None:
         return local.strftime("%Y%m%dT%H%M%S")
     utc = local.replace(tzinfo=zone, fold=0).astimezone(ZoneInfo("UTC"))
+    if utc.astimezone(zone).replace(tzinfo=None) != local:
+        raise InvalidCalendarTimeError('A scheduled time does not exist in the selected timezone')
     return utc.strftime("%Y%m%dT%H%M%SZ")
 
 
@@ -179,6 +185,9 @@ def _plan_events(schedule_data: Mapping[str, Any], zone, private: bool, link: st
             if times is None:
                 continue
             start, end = times
+            start_text, end_text = _fmt_dt(start, zone), _fmt_dt(end, zone)
+            if end_text <= start_text:
+                raise InvalidCalendarTimeError('A scheduled event has an invalid time range')
             summary = "Study block" if private else _label(block.get("assignment"), block.get("course"))
             block_id = block.get("block_id")
             if block_id:
@@ -197,8 +206,8 @@ def _plan_events(schedule_data: Mapping[str, Any], zone, private: bool, link: st
             events.append([
                 "BEGIN:VEVENT",
                 f"UID:{uid}",
-                f"DTSTART:{_fmt_dt(start, zone)}",
-                f"DTEND:{_fmt_dt(end, zone)}",
+                f"DTSTART:{start_text}",
+                f"DTEND:{end_text}",
                 f"SUMMARY:{ics_escape(summary)}",
                 f"DESCRIPTION:{ics_escape(desc)}",
                 f"STATUS:{status}",

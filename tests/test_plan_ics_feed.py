@@ -74,6 +74,30 @@ def test_times_are_utc_when_the_timezone_is_known():
     assert "DTSTART:20261002T020000Z" in ics
 
 
+@pytest.mark.parametrize('slot', ['2:30 AM - 3:00 AM', '1:30 AM - 2:30 AM'])
+def test_spring_forward_gap_is_not_published_as_an_invalid_event(slot):
+    data = {'schedule': [{'date': '2026-03-08', 'blocks': [
+        {'block_id': 'synthetic', 'assignment': 'Practice', 'time_slot': slot}]}]}
+    with pytest.raises(plan_feed.InvalidCalendarTimeError):
+        plan_feed.build_plan_calendar(data, tz_name='America/Los_Angeles', now=NOW)
+
+
+def test_valid_session_across_spring_forward_remains_publishable():
+    data = {'schedule': [{'date': '2026-03-08', 'blocks': [
+        {'block_id': 'synthetic', 'assignment': 'Practice', 'time_slot': '1:30 AM - 3:30 AM'}]}]}
+    ics = plan_feed.build_plan_calendar(data, tz_name='America/Los_Angeles', now=NOW)
+    assert 'DTSTART:20260308T093000Z' in ics
+    assert 'DTEND:20260308T103000Z' in ics
+
+
+def test_repeated_fall_time_uses_first_occurrence_consistently():
+    data = {'schedule': [{'date': '2026-11-01', 'blocks': [
+        {'block_id': 'synthetic', 'assignment': 'Practice', 'time_slot': '1:00 AM - 1:30 AM'}]}]}
+    ics = plan_feed.build_plan_calendar(data, tz_name='America/Los_Angeles', now=NOW)
+    assert 'DTSTART:20261101T080000Z' in ics
+    assert 'DTEND:20261101T083000Z' in ics
+
+
 def test_floating_wall_clock_when_no_timezone_is_recorded():
     ics = plan_feed.build_plan_calendar(plan(), tz_name="", now=NOW)
     assert "DTSTART:20261001T160000\r\n" in ics
@@ -471,6 +495,29 @@ def test_calendar_store_failure_is_not_an_empty_success(client, user_id, monkeyp
     assert 'no-store' in response.headers['Cache-Control']
     assert 'BEGIN:VCALENDAR' not in response.get_data(as_text=True)
     assert 'synthetic private diagnostic' not in response.get_data(as_text=True)
+
+
+def test_calendar_rejects_skipped_local_time_and_recovers(client, user_id, monkeypatch):
+    import calendar_feed_glue
+    import notifications_glue
+
+    data = {'schedule': [{'date': '2026-03-08', 'blocks': [
+        {'block_id': 'synthetic', 'assignment': 'Practice', 'time_slot': '1:30 AM - 3:30 AM'}]}]}
+    monkeypatch.setattr(calendar_feed_glue, '_calendar_plan', lambda uid: data)
+    monkeypatch.setattr(notifications_glue, '_timezone_for', lambda uid: 'America/Los_Angeles')
+    login(client, user_id)
+    path = feed_path(create(client)['urls'])
+    before = client.get(path)
+    assert before.status_code == 200
+    data['schedule'][0]['blocks'][0]['time_slot'] = '2:30 AM - 3:00 AM'
+    failed = client.get(path, headers={'If-None-Match': before.headers['ETag']})
+    assert failed.status_code == 503
+    assert 'no-store' in failed.headers['Cache-Control']
+    assert 'BEGIN:VCALENDAR' not in failed.get_data(as_text=True)
+    data['schedule'][0]['blocks'][0]['time_slot'] = '3:30 AM - 4:00 AM'
+    recovered = client.get(path)
+    assert recovered.status_code == 200
+    assert 'DTSTART:20260308T103000Z' in recovered.get_data(as_text=True)
 
 
 @pytest.mark.parametrize('failure', ['unavailable', 'invalid_plan', 'invalid_progress'])

@@ -190,15 +190,21 @@ def plan_feed_ics(token: str):
         return Response('Calendar temporarily unavailable\n', status=503,
                         mimetype='text/plain', headers={'Cache-Control': 'no-store'})
     now = utcnow()
-    body = plan_feed.build_plan_calendar(
-        plan,
-        due_items,
-        tz_name=notifications_glue._timezone_for(row.user_id),
-        detail=row.detail or "full",
-        now=now,
-        link=f"{_base_url()}/scheduler",
-        calendar_id=row.token_hash,
-    )
+    try:
+        body = plan_feed.build_plan_calendar(
+            plan,
+            due_items,
+            tz_name=notifications_glue._timezone_for(row.user_id),
+            detail=row.detail or "full",
+            now=now,
+            link=f"{_base_url()}/scheduler",
+            calendar_id=row.token_hash,
+        )
+    except plan_feed.InvalidCalendarTimeError:
+        # Do not publish a partial feed: subscribers may discard events.
+        logger.warning('calendar contains an invalid local time')
+        return Response('Calendar temporarily unavailable\n', status=503,
+                        mimetype='text/plain', headers={'Cache-Control': 'no-store'})
     etag = plan_feed.content_etag(body)
 
     if row.last_fetched_at is None or row.last_fetched_at < now - _TOUCH_EVERY:
