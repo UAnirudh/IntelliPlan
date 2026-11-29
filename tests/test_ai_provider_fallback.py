@@ -112,6 +112,29 @@ def test_linked_openai_failure_respects_groq_processing_policy(monkeypatch, groq
         assert calls == ['openai']
 
 
+def test_processing_denial_stops_retries_and_fallback(monkeypatch):
+    calls = []
+    monkeypatch.setattr(ai_provider, '_linked_steps', lambda tier: [
+        ('openai', 'synthetic-openai', 'synthetic-key')])
+    monkeypatch.setattr(ai_provider, 'model_chain', lambda tier, plan: [('groq', 'synthetic-groq')])
+    monkeypatch.setattr(ai_provider, '_apply_account_hooks', lambda plan: 'free')
+
+    def denied(*args, **kwargs):
+        calls.append('openai')
+        raise ai_provider.AIProcessingDenied('503: institutional policy denied processing')
+
+    def fallback(*args, **kwargs):
+        calls.append('groq')
+        return 'synthetic answer'
+
+    monkeypatch.setattr(ai_provider, '_openai_chat', denied)
+    monkeypatch.setattr(ai_provider, '_groq_chat', fallback)
+    monkeypatch.setattr(ai_provider.time, 'sleep', lambda seconds: None)
+    with pytest.raises(ai_provider.AIProcessingDenied):
+        ai_provider.chat(MSGS, prefer_linked_openai=True)
+    assert calls == ['openai']
+
+
 def test_openai_limit_preserves_status_without_logging_the_error_body(monkeypatch):
     import requests
 

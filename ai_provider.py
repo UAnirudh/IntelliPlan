@@ -749,6 +749,8 @@ def chat(
         try:
             try:
                 return fn(messages, tier, temperature, max_tokens, **kwargs)
+            except AIProcessingDenied:
+                raise
             except Exception as exc:
                 # A 503 under load clears in seconds. One quick retry on the
                 # same model beats stepping down to a weaker one.
@@ -758,6 +760,8 @@ def chat(
                 logger.info("%s/%s transient error (%s), retrying once", provider, model, exc)
                 time.sleep(1.5)
                 return fn(messages, tier, temperature, max_tokens, **kwargs)
+        except AIProcessingDenied:
+            raise
         except Exception as exc:
             errors.append(f"{provider}/{model}: {exc}")
             if isinstance(exc, AITruncatedError):
