@@ -59,7 +59,7 @@ with sync_playwright() as playwright:
             return handler.fulfill(status=404)
         response = active.open(parsed.path + ('?' + parsed.query if parsed.query else ''),
             method=req.method, data=req.post_data, content_type=req.headers.get('content-type'),
-            follow_redirects=not (parsed.path == '/onboarding' and req.method == 'POST'))
+            follow_redirects=not (req.method == 'POST'))
         target = response.headers.get('Location')
         if target and response.status_code in (301,302,303,307,308):
             # Playwright calls a route handler only for the first URL of a

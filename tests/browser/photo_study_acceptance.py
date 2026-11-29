@@ -9,7 +9,7 @@ import mimetypes
 import os
 from pathlib import Path
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -130,7 +130,16 @@ with sync_playwright() as playwright:
         response = client.open(parsed.path + ('?' + parsed.query if parsed.query else ''),
             method=request.method,
             data=request.post_data_buffer, content_type=request.headers.get('content-type'),
-            follow_redirects=True)
+            follow_redirects=not (request.method == 'POST'))
+        target = response.headers.get('Location')
+        if target and response.status_code in (301, 302, 303, 307, 308):
+            # Playwright calls this handler only for the first URL of a redirect
+            # chain, so a redirect answered here can never be followed: the browser
+            # would resolve the mock host itself and fail with ERR_NAME_NOT_RESOLVED.
+            # Navigate to the app's own target instead -- a fresh request, which
+            # comes back through this handler like any other page.
+            return handler.fulfill(status=200, headers={'Content-Type': 'text/html; charset=utf-8'},
+                body=f'<script>location.replace({json.dumps(urljoin(request.url, target))})</script>'.encode())
         headers = {key: value for key, value in response.headers.items()
                    if key.lower() not in {'set-cookie', 'content-length', 'content-encoding'}}
         return handler.fulfill(status=response.status_code, headers=headers, body=response.data)
