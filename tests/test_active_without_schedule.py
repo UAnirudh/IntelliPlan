@@ -144,6 +144,69 @@ def test_today_completion_is_shared_with_active_study(client, student, monkeypat
     assert client.get("/api/active/next?date=2026-11-28").get_json()["next"]["block_id"] == "tomorrow"
 
 
+def test_finishing_a_session_merges_concurrent_plan_progress(client, student, monkeypatch):
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+    from sqlalchemy.orm import Query
+    import active_glue
+
+    save_plan(client, [{"date": "2026-11-28", "blocks": [
+        block(block_id="first", task_id="a"), block(block_id="second", task_id="b"),
+    ]}])
+    original_update = Query.update
+    raced = []
+
+    def update_with_concurrent_progress(query, values, **kwargs):
+        if not raced:
+            raced.append(True)
+            # Simulate a different request committing after the initial read
+            # but before this request's conditional update.
+            original_update(SavedSchedule.query.filter_by(user_id=student, is_active=True),
+                            {"progress_json": json.dumps({"second": {"done": True}})},
+                            synchronize_session=False)
+            db.session.commit()
+        return original_update(query, values, **kwargs)
+
+    monkeypatch.setattr(Query, 'update', update_with_concurrent_progress)
+    with App.app.app_context():
+        active_glue._complete_saved_plan_block(SimpleNamespace(
+            completed_work=True, block_id='first', task_id='a', title='Read Ch. 4',
+            user_id=student, guest_session_id=None, started_at=datetime.utcnow() + timedelta(seconds=1)))
+        row = SavedSchedule.query.filter_by(user_id=student, is_active=True).one()
+        assert json.loads(row.progress_json) == {'first': {'done': True}, 'second': {'done': True}}
+        assert len(raced) == 1
+
+
+def test_finishing_does_not_mark_a_replaced_block_during_a_race(client, student, monkeypatch):
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+    from sqlalchemy.orm import Query
+    import active_glue
+
+    save_plan(client, [{"date": "2026-11-28", "blocks": [block(block_id="first", task_id="a")]}])
+    original_update = Query.update
+    raced = []
+
+    def replace_block_first(query, values, **kwargs):
+        if not raced:
+            raced.append(True)
+            replacement = {"schedule": [{"date": "2026-11-28", "blocks": [
+                block(block_id="first", task_id="different", assignment="Different work")]}]}
+            original_update(SavedSchedule.query.filter_by(user_id=student, is_active=True),
+                            {"schedule_data": json.dumps(replacement)}, synchronize_session=False)
+            db.session.commit()
+        return original_update(query, values, **kwargs)
+
+    monkeypatch.setattr(Query, 'update', replace_block_first)
+    with App.app.app_context():
+        active_glue._complete_saved_plan_block(SimpleNamespace(
+            completed_work=True, block_id='first', task_id='a', title='Read Ch. 4',
+            user_id=student, guest_session_id=None, started_at=datetime.utcnow() + timedelta(seconds=1)))
+        row = SavedSchedule.query.filter_by(user_id=student, is_active=True).one()
+        assert not json.loads(row.progress_json or '{}').get('first', {}).get('done')
+        assert len(raced) == 1
+
+
 def test_with_no_plan_at_all(client, student):
     body = client.get("/api/active/next").get_json()
     assert body["next"] is None

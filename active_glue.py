@@ -172,29 +172,37 @@ def _complete_saved_plan_block(session: Any) -> None:
         is_active=True,
     )
     try:
-        row = query.order_by(SavedSchedule.created_at.desc(), SavedSchedule.id.desc()).first()
-        if not row or row.created_at > session.started_at:
-            return
-        plan = safe_json_load(row.schedule_data, {})
-        matches = [
-            block for day in plan.get("schedule") or []
-            for index, block in enumerate(day.get("blocks") or [])
-            if not block.get("is_break") and not block.get("unplaced") and
-            block_key(block, index) == session.block_id and
-            str(block.get("parent_title") or block.get("assignment") or "")[:512] == session.title and
-            str(block.get("task_id") or "") == str(session.task_id or "")
-        ]
-        if len(matches) != 1:
-            return
-        progress = safe_json_load(row.progress_json, {})
-        if not isinstance(progress, dict):
-            progress = {}
-        current = progress.get(session.block_id)
-        progress[session.block_id] = {**(current if isinstance(current, dict) else {}), "done": True}
-        query.filter_by(id=row.id, progress_json=row.progress_json).update(
-            {"progress_json": json.dumps(progress)}, synchronize_session=False,
-        )
-        db.session.commit()
+        for _ in range(3):
+            # Refresh after a conflicting writer, and re-check the active plan
+            # and block identity on every attempt before merging progress.
+            row = query.order_by(SavedSchedule.created_at.desc(), SavedSchedule.id.desc()).populate_existing().first()
+            if not row or row.created_at > session.started_at:
+                return
+            plan = safe_json_load(row.schedule_data, {})
+            matches = [
+                block for day in plan.get("schedule") or []
+                for index, block in enumerate(day.get("blocks") or [])
+                if not block.get("is_break") and not block.get("unplaced") and
+                block_key(block, index) == session.block_id and
+                str(block.get("parent_title") or block.get("assignment") or "")[:512] == session.title and
+                str(block.get("task_id") or "") == str(session.task_id or "")
+            ]
+            if len(matches) != 1:
+                return
+            progress = safe_json_load(row.progress_json, {})
+            if not isinstance(progress, dict):
+                progress = {}
+            current = progress.get(session.block_id)
+            progress[session.block_id] = {**(current if isinstance(current, dict) else {}), "done": True}
+            updated = query.filter_by(id=row.id, progress_json=row.progress_json,
+                                      schedule_data=row.schedule_data).update(
+                {"progress_json": json.dumps(progress)}, synchronize_session=False,
+            )
+            if updated:
+                db.session.commit()
+                return
+            db.session.rollback()
+        logger.warning("Could not update saved block progress after concurrent changes")
     except Exception:
         db.session.rollback()
         logger.warning("Could not update saved block progress", exc_info=True)
