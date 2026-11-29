@@ -71,6 +71,47 @@ def test_command_center_uses_linked_openai_then_allowed_groq(monkeypatch, linked
     assert calls == (["openai", "groq"] if linked_openai else ["claude"])
 
 
+@pytest.mark.parametrize('groq_allowed', [True, False])
+def test_linked_openai_failure_respects_groq_processing_policy(monkeypatch, groq_allowed):
+    """A configured fallback is not permission to send a student's request."""
+    from types import SimpleNamespace
+    from intelliplan.learning import enforcement
+    from intelliplan.learning import courses
+    import school_pilot
+
+    calls = []
+    monkeypatch.setattr(ai_provider, '_byok_steps', lambda tier: [
+        ('openai', 'synthetic-openai', 'synthetic-key')])
+    monkeypatch.setattr(enforcement, 'permitted_processing', lambda provider: provider == 'openai')
+    monkeypatch.setattr(school_pilot, 'provider_allowed', lambda provider: True)
+    monkeypatch.setattr(courses, 'provider_user', SimpleNamespace(
+        get=lambda: SimpleNamespace(is_authenticated=True)))
+    monkeypatch.setattr(enforcement.policy, 'permitted_providers',
+                        lambda user: {'groq'} if groq_allowed else set())
+    monkeypatch.setattr(ai_provider, '_apply_account_hooks', lambda plan: 'free')
+    monkeypatch.setattr(ai_provider, 'groq_api_key', lambda: 'synthetic-groq-key')
+    monkeypatch.setattr(ai_provider, 'gemini_available', lambda: False)
+    monkeypatch.setattr(ai_provider, 'anthropic_api_key', lambda: None)
+
+    def failed_openai(*args, **kwargs):
+        calls.append('openai')
+        raise ai_provider.AITruncatedError('synthetic incomplete answer')
+
+    def groq(*args, **kwargs):
+        calls.append('groq')
+        return 'synthetic answer'
+
+    monkeypatch.setattr(ai_provider, '_openai_chat', failed_openai)
+    monkeypatch.setattr(ai_provider, '_groq_chat', groq)
+    if groq_allowed:
+        assert ai_provider.chat(MSGS, prefer_linked_openai=True) == 'synthetic answer'
+        assert calls == ['openai', 'groq']
+    else:
+        with pytest.raises(ai_provider.AIUnavailable):
+            ai_provider.chat(MSGS, prefer_linked_openai=True)
+        assert calls == ['openai']
+
+
 def test_openai_limit_preserves_status_without_logging_the_error_body(monkeypatch):
     import requests
 
