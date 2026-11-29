@@ -367,6 +367,65 @@ def test_timeline_move_reaches_subscribed_feed_with_same_uid(client, user_id, mo
     assert client.get(path, headers={'If-None-Match': after.headers['ETag']}).status_code == 304
 
 
+def test_calendar_feed_follows_the_configured_mongo_plan_repository(client, user_id, monkeypatch):
+    import mongomock
+    import App
+    import notifications_glue
+    from intelliplan.persistence.codec import pack_document
+    from intelliplan.persistence.mongo import MongoStore
+    from intelliplan.persistence.mongo_schedule_plans import MongoPlans
+
+    mongo_client = mongomock.MongoClient()
+    store = MongoStore('mongodb://test', 'calendar_test', client_factory=lambda *args, **kwargs: mongo_client)
+    store.transaction = lambda work: work(store.database, None)
+    store.database.users.insert_one({'id': user_id})
+    day = date.today().isoformat()
+    data = {'schedule': [{'date': day, 'blocks': [{
+        'block_id': 'mongo-block', 'id': 'legacy', 'assignment': 'Synthetic Mongo work', 'course': 'Math',
+        'duration_minutes': 45, 'start_iso': day + 'T16:00:00', 'end_iso': day + 'T16:45:00',
+    }]}]}
+    store.database.saved_schedules.insert_one(pack_document({
+        'id': 101, 'user_id': user_id, 'is_active': True, 'created_at': '2026-01-01T00:00:00',
+        'schedule_data': json.dumps(data), 'progress_json': json.dumps({'legacy': {'done': True}}),
+    }))
+    monkeypatch.setitem(App.app.extensions, 'schedule_plan_repository', MongoPlans(store))
+    monkeypatch.setattr(App, '_calendar_busy_by_date', lambda *args, **kwargs: {})
+    monkeypatch.setattr(notifications_glue, '_timezone_for', lambda uid: '')
+    login(client, user_id)
+    path = feed_path(create(client)['urls'])
+    before = client.get(path)
+    assert 'SUMMARY:✓ Synthetic Mongo work' in unfold(before.get_data(as_text=True))
+    assert 'Bio reading' not in before.get_data(as_text=True)  # stale SQL fixture
+    original = next(event for event in events(before.get_data(as_text=True)) if 'Synthetic Mongo work' in event)
+    uid = re.search(r'^UID:(.*)\r$', original, re.M)[1]
+
+    moved = client.post('/api/today/timeline/move', json={
+        'block_id': 'mongo-block', 'date': day, 'start': '18:00', 'preview': False})
+    assert moved.status_code == 200 and moved.get_json()['saved'] is True
+    after = client.get(path, headers={'If-None-Match': before.headers['ETag']})
+    assert after.status_code == 200
+    event = next(event for event in events(after.get_data(as_text=True)) if 'Synthetic Mongo work' in event)
+    assert re.search(r'^UID:(.*)\r$', event, re.M)[1] == uid
+    assert f"DTSTART:{day.replace('-', '')}T180000" in event
+
+
+def test_calendar_store_failure_is_not_an_empty_success(client, user_id, monkeypatch):
+    import App
+
+    class UnavailablePlans:
+        def active(self, uid):
+            raise RuntimeError('synthetic private diagnostic')
+
+    monkeypatch.setitem(App.app.extensions, 'schedule_plan_repository', UnavailablePlans())
+    login(client, user_id)
+    path = feed_path(create(client)['urls'])
+    response = client.get(path)
+    assert response.status_code == 503
+    assert 'no-store' in response.headers['Cache-Control']
+    assert 'BEGIN:VCALENDAR' not in response.get_data(as_text=True)
+    assert 'synthetic private diagnostic' not in response.get_data(as_text=True)
+
+
 @pytest.mark.parametrize("token", [
     "A" * 43,                       # well formed, never issued
     "short",                        # malformed

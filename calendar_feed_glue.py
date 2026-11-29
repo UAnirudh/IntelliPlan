@@ -33,7 +33,7 @@ from datetime import timedelta, timezone
 from typing import Any
 from urllib.parse import quote
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, current_app, jsonify, request
 from flask_login import current_user
 
 from time_utils import utcnow
@@ -119,6 +119,28 @@ def _not_found() -> Response:
     return resp
 
 
+def _calendar_plan(user_id: int) -> dict:
+    """Read from the same configured plan repository as timeline moves."""
+    if (current_app.extensions.get('schedule_plan_repository') is None
+            and current_app.extensions.get('mongo_store') is None):
+        # Preserve the existing fingerprinted SQL path in normal deployments.
+        import notifications_glue
+        return notifications_glue._plan_for(user_id) or {}
+
+    from active_glue import _mark_done_blocks
+    from intelliplan.persistence.json_values import loads_exact
+    from intelliplan.persistence.schedule_plans import plans
+
+    row = plans().active(user_id)
+    if row is None:
+        return {}
+    data = loads_exact(row.schedule_data) if isinstance(row.schedule_data, str) else row.schedule_data
+    if not isinstance(data, dict):
+        raise ValueError('Invalid saved schedule')
+    _mark_done_blocks(data, row.progress_json)
+    return data
+
+
 def _due_items(user_id: int) -> list[dict[str, str]]:
     """Due dates the server already holds, without calling an LMS.
 
@@ -159,7 +181,14 @@ def plan_feed_ics(token: str):
 
     import notifications_glue
 
-    plan = notifications_glue._plan_for(row.user_id) or {}
+    try:
+        plan = _calendar_plan(row.user_id)
+    except Exception as exc:
+        # An empty successful calendar can cause subscribers to discard their
+        # events. Report a transient failure when the configured store fails.
+        logger.warning('calendar plan unavailable: %s', type(exc).__name__)
+        return Response('Calendar temporarily unavailable\n', status=503,
+                        mimetype='text/plain', headers={'Cache-Control': 'no-store'})
     now = utcnow()
     body = plan_feed.build_plan_calendar(
         plan,
