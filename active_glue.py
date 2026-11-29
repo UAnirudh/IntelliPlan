@@ -16,6 +16,7 @@ finishes, three things happen:
 
 from __future__ import annotations
 
+from copy import deepcopy
 import logging
 from typing import Any
 
@@ -107,7 +108,7 @@ def _get_plan() -> dict[str, Any] | None:
             return None
         if row is None:
             return None
-        data = loads_exact(row.schedule_data) if isinstance(row.schedule_data, str) else row.schedule_data
+        data = loads_exact(row.schedule_data) if isinstance(row.schedule_data, str) else deepcopy(row.schedule_data)
         if not isinstance(data, dict):
             return None
         _mark_done_blocks(data, row.progress_json)

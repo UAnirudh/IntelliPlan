@@ -206,6 +206,20 @@ def test_today_completion_is_shared_with_active_study(client, student, monkeypat
     assert client.get("/api/active/next?date=2026-11-28").get_json()["next"]["block_id"] == "tomorrow"
 
 
+def test_native_plan_reads_do_not_mutate_reused_schedule(client, student, monkeypatch):
+    from types import SimpleNamespace
+
+    plan = {'schedule': [{'date': '2026-11-28', 'blocks': [block(block_id='first')]}]}
+    row = SimpleNamespace(schedule_data=plan, progress_json={'first': {'done': True}})
+    monkeypatch.setitem(App.app.extensions, 'schedule_plan_repository', SimpleNamespace(active=lambda uid: row))
+    first = client.get('/api/active/next?date=2026-11-28').get_json()
+    assert first['next'] is None
+    assert 'done' not in plan['schedule'][0]['blocks'][0]
+    row.progress_json = {}
+    second = client.get('/api/active/next?date=2026-11-28').get_json()
+    assert second['next']['block_id'] == 'first'
+
+
 def test_unchecked_progress_overrides_original_done_state(client, student):
     save_plan(client, [{'date': '2026-11-28', 'blocks': [
         block(block_id='first', done=True)]}])

@@ -25,6 +25,7 @@ tokens once existed, and a calendar client does nothing different with a
 
 from __future__ import annotations
 
+from copy import deepcopy
 import hashlib
 import logging
 import re
@@ -151,7 +152,7 @@ def _calendar_plan(user_id: int) -> dict:
     row = plans().active(user_id)
     if row is None:
         return {}
-    data = loads_exact(row.schedule_data) if isinstance(row.schedule_data, str) else row.schedule_data
+    data = loads_exact(row.schedule_data) if isinstance(row.schedule_data, str) else deepcopy(row.schedule_data)
     if not isinstance(data, dict):
         raise ValueError('Invalid saved schedule')
     progress = row.progress_json

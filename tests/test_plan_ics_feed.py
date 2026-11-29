@@ -359,6 +359,22 @@ def test_feed_uses_current_progress_or_legacy_fallback(client, user_id, progress
     assert ('SUMMARY:✓ Bio reading (Biology)' in text) is completed
 
 
+def test_calendar_does_not_mutate_reused_native_plan(client, user_id, monkeypatch):
+    from types import SimpleNamespace
+    import App
+
+    plan = {'schedule': [{'date': '2026-10-01', 'blocks': [
+        {'block_id': 'first', 'assignment': 'Practice', 'time_slot': '4:00 PM - 4:30 PM'}]}]}
+    row = SimpleNamespace(schedule_data=plan, progress_json={'first': {'done': True}})
+    monkeypatch.setitem(App.app.extensions, 'schedule_plan_repository', SimpleNamespace(active=lambda uid: row))
+    login(client, user_id)
+    path = feed_path(create(client)['urls'])
+    assert 'SUMMARY:✓ Practice' in unfold(client.get(path).get_data(as_text=True))
+    assert 'done' not in plan['schedule'][0]['blocks'][0]
+    row.progress_json = {}
+    assert 'SUMMARY:Practice' in unfold(client.get(path).get_data(as_text=True))
+
+
 def test_calendar_shows_unchecked_block_as_unfinished(client, user_id):
     from App import SavedSchedule, app, db
 
