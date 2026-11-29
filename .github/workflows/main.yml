@@ -74,6 +74,15 @@ jobs:
           python scripts/verify_signup_workspace_browser.py
           python scripts/verify_ai_connection_browser.py
 
+      # These three scripts existed but no workflow step ran them, so a
+      # regression in onboarding recovery, the tool hub or the workspace shell
+      # could never fail a build.
+      - name: Onboarding recovery, tool hub and workspace shell workflows
+        run: |
+          python scripts/verify_onboarding_recovery_browser.py
+          python scripts/verify_tool_routes_browser.py
+          python scripts/verify_workspace_v2_browser.py
+
       - name: Tutor SVG, quiz and untrusted-content workflows
         env:
           TUTOR_BROWSER_OUTPUT: ${{ runner.temp }}/tutor-browser-proof
