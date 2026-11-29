@@ -862,6 +862,9 @@
     </div>
     <div id="calFeedOn" hidden>
       <p id="calFeedLastCheck" style="font-size:0.84rem;color:var(--text-secondary);margin:0 0 12px;"></p>
+      <p id="calFeedIssue" role="status" hidden style="font-size:0.86rem;color:var(--high);margin:0 0 12px;">
+        <span id="calFeedIssueText"></span> <a id="calFeedIssueLink" href="/scheduler">Open your schedule</a>
+      </p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:0.75rem;">
         <a class="btn-primary" id="calFeedApple" href="#" style="padding:9px 16px;text-decoration:none;">Add to Apple Calendar</a>
         <a class="btn-secondary" id="calFeedGoogle" href="#" target="_blank" rel="noopener noreferrer"
@@ -2038,6 +2041,21 @@ function calFeedRender(d) {
   lastCheck.textContent = stamp && Number.isFinite(stamp.getTime())
     ? 'Last recorded calendar check: ' + stamp.toLocaleString()
     : 'Waiting for a calendar app to check this subscription.';
+  const issue = d.issue || null;
+  const warning = document.getElementById('calFeedIssue');
+  const warningText = document.getElementById('calFeedIssueText');
+  const warningLink = document.getElementById('calFeedIssueLink');
+  if (warning && warningText && warningLink) {
+    warning.hidden = !issue;
+    warningLink.hidden = !issue || issue.code !== 'invalid_local_time';
+    if (issue && issue.code === 'invalid_local_time') {
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(issue.date || '') ? ' on ' + issue.date : '';
+      warningText.textContent = 'Your calendar cannot update: a study session' + day +
+        ' uses a time skipped by a clock change. Move it to a valid time.';
+    } else if (issue) {
+      warningText.textContent = 'Calendar status is temporarily unavailable. Try again later.';
+    }
+  }
 }
 function calFeedSay(text, ok) {
   const status = document.getElementById('calFeedStatus');

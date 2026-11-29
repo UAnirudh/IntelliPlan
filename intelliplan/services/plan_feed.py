@@ -54,6 +54,10 @@ DUE_LOOKBACK_DAYS = 14
 class InvalidCalendarTimeError(ValueError):
     """A plan contains a local time that cannot represent a calendar event."""
 
+    def __init__(self, message: str, day: date):
+        super().__init__(message)
+        self.day = day
+
 
 def ics_escape(text: Any) -> str:
     """RFC 5545 TEXT escaping: backslash, semicolon, comma, newline."""
@@ -109,7 +113,7 @@ def _fmt_dt(local: datetime, zone: ZoneInfo | None) -> str:
         return local.strftime("%Y%m%dT%H%M%S")
     utc = local.replace(tzinfo=zone, fold=0).astimezone(ZoneInfo("UTC"))
     if utc.astimezone(zone).replace(tzinfo=None) != local:
-        raise InvalidCalendarTimeError('A scheduled time does not exist in the selected timezone')
+        raise InvalidCalendarTimeError('A scheduled time does not exist in the selected timezone', local.date())
     return utc.strftime("%Y%m%dT%H%M%SZ")
 
 
@@ -187,7 +191,7 @@ def _plan_events(schedule_data: Mapping[str, Any], zone, private: bool, link: st
             start, end = times
             start_text, end_text = _fmt_dt(start, zone), _fmt_dt(end, zone)
             if end_text <= start_text:
-                raise InvalidCalendarTimeError('A scheduled event has an invalid time range')
+                raise InvalidCalendarTimeError('A scheduled event has an invalid time range', start.date())
             summary = "Study block" if private else _label(block.get("assignment"), block.get("course"))
             block_id = block.get("block_id")
             if block_id:

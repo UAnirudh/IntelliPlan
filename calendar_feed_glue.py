@@ -107,7 +107,24 @@ def _status(row: Any) -> dict[str, Any]:
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "last_fetched_at": row.last_fetched_at.replace(tzinfo=timezone.utc).isoformat() if row.last_fetched_at else None,
         "urls": feed_urls(row.token),
+        "issue": _feed_issue(row.user_id),
     }
+
+
+def _feed_issue(user_id: int) -> dict[str, str] | None:
+    """Give the account owner an actionable status without exposing titles."""
+    import notifications_glue
+
+    try:
+        plan_feed.build_plan_calendar(
+            _calendar_plan(user_id), _due_items(user_id),
+            tz_name=notifications_glue._timezone_for(user_id), detail='private', now=utcnow())
+    except plan_feed.InvalidCalendarTimeError as exc:
+        return {'code': 'invalid_local_time', 'date': exc.day.isoformat()}
+    except Exception as exc:
+        logger.warning('calendar status unavailable: %s', type(exc).__name__)
+        return {'code': 'unavailable'}
+    return None
 
 
 # ── The feed ──────────────────────────────────────────────────────────

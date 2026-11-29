@@ -514,10 +514,29 @@ def test_calendar_rejects_skipped_local_time_and_recovers(client, user_id, monke
     assert failed.status_code == 503
     assert 'no-store' in failed.headers['Cache-Control']
     assert 'BEGIN:VCALENDAR' not in failed.get_data(as_text=True)
+    status = client.get('/api/calendar/feed').get_json()
+    assert status['issue'] == {'code': 'invalid_local_time', 'date': '2026-03-08'}
     data['schedule'][0]['blocks'][0]['time_slot'] = '3:30 AM - 4:00 AM'
     recovered = client.get(path)
     assert recovered.status_code == 200
     assert 'DTSTART:20260308T103000Z' in recovered.get_data(as_text=True)
+    assert client.get('/api/calendar/feed').get_json()['issue'] is None
+
+
+def test_calendar_settings_reports_unavailable_data_without_private_diagnostics(client, user_id, monkeypatch):
+    import calendar_feed_glue
+
+    login(client, user_id)
+    create(client)
+    def unavailable(uid):
+        raise RuntimeError('synthetic private diagnostic')
+    monkeypatch.setattr(calendar_feed_glue, '_calendar_plan', unavailable)
+    response = client.get('/api/calendar/feed')
+    assert response.status_code == 200
+    assert response.json['active'] is True
+    assert response.json['issue'] == {'code': 'unavailable'}
+    assert 'no-store' in response.headers['Cache-Control']
+    assert 'synthetic private diagnostic' not in response.get_data(as_text=True)
 
 
 @pytest.mark.parametrize('failure', ['unavailable', 'invalid_plan', 'invalid_progress'])
