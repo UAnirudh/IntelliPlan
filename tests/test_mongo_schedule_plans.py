@@ -82,6 +82,95 @@ def test_plan_replace_preserves_unknown_fields_and_clears_compression_metadata(e
     assert unpack_document(raw)['schedule_data'] == '{"schedule":[]}'
 
 
+def test_finished_active_session_updates_the_native_plan(environment):
+    from datetime import datetime
+    from types import SimpleNamespace
+    from active_glue import _complete_saved_plan_block
+
+    browser, store, repo = environment
+    seed(store)
+    session = SimpleNamespace(user_id=1, guest_session_id=None, completed_work=True,
+                              block_id='synthetic-block', task_id=None, title='Math',
+                              started_at=datetime(2026, 9, 29))
+    with browser.application.app_context():
+        _complete_saved_plan_block(session)
+    assert json.loads(repo.active(1).progress_json)['synthetic-block']['done'] is True
+    assert repo.active(2) is None
+
+
+def test_native_progress_write_checks_owner_and_both_plan_fields(environment):
+    from intelliplan.persistence.codec import update_fields
+
+    browser, store, repo = environment
+    seed(store)
+    original = repo.active(1)
+    assert not repo.replace_progress(2, original, '{"other":true}')
+    store.database.saved_schedules.update_one({'id': 100}, {'$set': {'progress_json': '{"other":true}'}})
+    assert not repo.replace_progress(1, original, '{"done":true}')
+    current = repo.active(1)
+    store.database.saved_schedules.update_one({'id': 100}, update_fields({'schedule_data': '{"schedule":[]}'}))
+    assert not repo.replace_progress(1, current, '{"done":true}')
+    assert repo.active(1).progress_json == '{"other":true}'
+
+
+def test_native_completion_retries_without_losing_other_progress(environment, monkeypatch):
+    from datetime import datetime
+    from types import SimpleNamespace
+    from active_glue import _complete_saved_plan_block
+
+    browser, store, repo = environment
+    seed(store)
+    original = MongoPlans.replace_progress
+    raced = []
+
+    def concurrent_progress(repository, uid, expected, serialized):
+        if not raced:
+            raced.append(True)
+            store.database.saved_schedules.update_one({'id': 100},
+                {'$set': {'progress_json': '{"other":{"done":true}}'}})
+        return original(repository, uid, expected, serialized)
+
+    monkeypatch.setattr(MongoPlans, 'replace_progress', concurrent_progress)
+    session = SimpleNamespace(user_id=1, guest_session_id=None, completed_work=True,
+                              block_id='synthetic-block', task_id=None, title='Math',
+                              started_at=datetime(2026, 9, 29))
+    with browser.application.app_context():
+        _complete_saved_plan_block(session)
+    assert json.loads(repo.active(1).progress_json) == {
+        'other': {'done': True}, 'synthetic-block': {'done': True}}
+    assert len(raced) == 1
+
+
+def test_native_completion_does_not_mark_replaced_block(environment, monkeypatch):
+    from datetime import datetime
+    from types import SimpleNamespace
+    from active_glue import _complete_saved_plan_block
+    from intelliplan.persistence.codec import update_fields
+
+    browser, store, repo = environment
+    seed(store)
+    original = MongoPlans.replace_progress
+    raced = []
+
+    def replace_block(repository, uid, expected, serialized):
+        if not raced:
+            raced.append(True)
+            plan = json.loads(expected.schedule_data)
+            plan['schedule'][0]['blocks'][0]['assignment'] = 'Different work'
+            store.database.saved_schedules.update_one({'id': 100},
+                update_fields({'schedule_data': json.dumps(plan)}))
+        return original(repository, uid, expected, serialized)
+
+    monkeypatch.setattr(MongoPlans, 'replace_progress', replace_block)
+    session = SimpleNamespace(user_id=1, guest_session_id=None, completed_work=True,
+                              block_id='synthetic-block', task_id=None, title='Math',
+                              started_at=datetime(2026, 9, 29))
+    with browser.application.app_context():
+        _complete_saved_plan_block(session)
+    assert json.loads(repo.active(1).progress_json) == {}
+    assert len(raced) == 1
+
+
 def test_native_timeline_preview_commit_and_class_conflict(environment):
     browser, store, repo = environment
     seed(store)

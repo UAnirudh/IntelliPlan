@@ -17,6 +17,12 @@ class MongoPlans:
         return Plan(raw) if raw else None
 
     def replace(self, uid, expected, serialized):
+        return self._replace_field(uid, expected, serialized, 'schedule_data')
+
+    def replace_progress(self, uid, expected, serialized):
+        return self._replace_field(uid, expected, serialized, 'progress_json')
+
+    def _replace_field(self, uid, expected, serialized, field):
         if not isinstance(serialized, str):
             raise ValueError('A serialized plan is required')
         if expected is None or expected.user_id != int(uid):
@@ -30,6 +36,6 @@ class MongoPlans:
             decoded = unpack_document(raw)
             if any(decoded.get(key) != getattr(expected, key) for key in ('schedule_data', 'progress_json')):
                 return False
-            db.saved_schedules.update_one({'_id': raw['_id']}, update_fields({'schedule_data': serialized}), session=active)
+            db.saved_schedules.update_one({'_id': raw['_id']}, update_fields({field: serialized}), session=active)
             return True
         return self.store.transaction(write)

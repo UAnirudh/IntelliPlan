@@ -165,7 +165,48 @@ def _complete_saved_plan_block(session: Any) -> None:
     import json
 
     from App import SavedSchedule, db, safe_json_load
+    from flask import current_app
     from intelliplan.services.timeline import block_key
+
+    def completed_progress(row):
+        if not row or row.created_at > session.started_at:
+            return None
+        plan = safe_json_load(row.schedule_data, {})
+        if not isinstance(plan, dict):
+            return None
+        matches = [
+            block for day in plan.get("schedule") or []
+            for index, block in enumerate(day.get("blocks") or [])
+            if not block.get("is_break") and not block.get("unplaced") and
+            block_key(block, index) == session.block_id and
+            str(block.get("parent_title") or block.get("assignment") or "")[:512] == session.title and
+            str(block.get("task_id") or "") == str(session.task_id or "")
+        ]
+        if len(matches) != 1:
+            return None
+        progress = safe_json_load(row.progress_json, {})
+        if not isinstance(progress, dict):
+            progress = {}
+        current = progress.get(session.block_id)
+        progress[session.block_id] = {**(current if isinstance(current, dict) else {}), "done": True}
+        return json.dumps(progress)
+
+    if session.user_id and (current_app.extensions.get('mongo_store') is not None
+                            or current_app.extensions.get('schedule_plan_repository') is not None):
+        from intelliplan.persistence.schedule_plans import plans
+        try:
+            repository = plans()
+            for _ in range(3):
+                row = repository.active(session.user_id)
+                progress = completed_progress(row)
+                if progress is None:
+                    return
+                if repository.replace_progress(session.user_id, row, progress):
+                    return
+            logger.warning("Could not update saved block progress after concurrent changes")
+        except Exception:
+            logger.warning("Could not update saved block progress", exc_info=True)
+        return
 
     query = SavedSchedule.query.filter_by(
         user_id=session.user_id, guest_session_id=None if session.user_id else session.guest_session_id,
@@ -176,27 +217,12 @@ def _complete_saved_plan_block(session: Any) -> None:
             # Refresh after a conflicting writer, and re-check the active plan
             # and block identity on every attempt before merging progress.
             row = query.order_by(SavedSchedule.created_at.desc(), SavedSchedule.id.desc()).populate_existing().first()
-            if not row or row.created_at > session.started_at:
+            progress = completed_progress(row)
+            if progress is None:
                 return
-            plan = safe_json_load(row.schedule_data, {})
-            matches = [
-                block for day in plan.get("schedule") or []
-                for index, block in enumerate(day.get("blocks") or [])
-                if not block.get("is_break") and not block.get("unplaced") and
-                block_key(block, index) == session.block_id and
-                str(block.get("parent_title") or block.get("assignment") or "")[:512] == session.title and
-                str(block.get("task_id") or "") == str(session.task_id or "")
-            ]
-            if len(matches) != 1:
-                return
-            progress = safe_json_load(row.progress_json, {})
-            if not isinstance(progress, dict):
-                progress = {}
-            current = progress.get(session.block_id)
-            progress[session.block_id] = {**(current if isinstance(current, dict) else {}), "done": True}
             updated = query.filter_by(id=row.id, progress_json=row.progress_json,
                                       schedule_data=row.schedule_data).update(
-                {"progress_json": json.dumps(progress)}, synchronize_session=False,
+                {"progress_json": progress}, synchronize_session=False,
             )
             if updated:
                 db.session.commit()

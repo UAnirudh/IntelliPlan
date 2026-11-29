@@ -38,6 +38,12 @@ class SQLPlans:
         return Plan({column.name: getattr(row, column.name) for column in row.__table__.columns}) if row else None
 
     def replace(self, uid, expected, serialized):
+        return self._replace_field(uid, expected, serialized, 'schedule_data')
+
+    def replace_progress(self, uid, expected, serialized):
+        return self._replace_field(uid, expected, serialized, 'progress_json')
+
+    def _replace_field(self, uid, expected, serialized, field):
         if not isinstance(serialized, str):
             raise ValueError('A serialized plan is required')
         if expected is None or expected.user_id != int(uid):
@@ -48,7 +54,7 @@ class SQLPlans:
                 return False
             changed = self.model.query.filter_by(user_id=int(uid), id=expected.id, is_active=True,
                 schedule_data=expected.schedule_data, progress_json=expected.progress_json).update(
-                    {'schedule_data': serialized}, synchronize_session=False)
+                    {field: serialized}, synchronize_session=False)
             self.db.session.commit()
             return bool(changed)
         except Exception:
