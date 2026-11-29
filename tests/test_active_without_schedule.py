@@ -119,6 +119,56 @@ def test_active_assignments_use_linked_canvas_and_manual_work(client, student, m
     App.invalidate_lms_cache_for_user(student)
 
 
+
+def test_active_canvas_partial_sync_is_reported_and_retried(client, student, monkeypatch):
+    from types import SimpleNamespace
+    import canvas_helper
+    import grade_pulse_glue
+
+    with App.app.app_context():
+        App.linked_accounts_repository().create_active(
+            student, "Test course", "canvas",
+            {"canvas_url": "https://canvas.example.test", "canvas_token": "synthetic"},
+        )
+        db.session.add(App.ManualTask(user_id=student, title="Personal reading"))
+        db.session.commit()
+    monkeypatch.setattr(canvas_helper, "planner_completed_assignments", lambda *args: set())
+    observations = []
+    monkeypatch.setattr(grade_pulse_glue, "observe_assignments", lambda *args: observations.append(args))
+    state = {"fail": True}
+
+    def canvas_get(url, **kwargs):
+        if "/courses?" in url:
+            data = [{"id": 7, "name": "Geometry"}, {"id": 8, "name": "Algebra"}]
+        elif "/courses/8/" in url and state["fail"]:
+            raise OSError("synthetic outage")
+        elif "/courses/8/" in url:
+            data = [{"id": 12, "name": "Recovered assignment"}]
+        else:
+            data = [{"id": 11, "name": "Available assignment"}]
+        return SimpleNamespace(json=lambda: data, links={}, ok=True)
+
+    monkeypatch.setattr(App.requests, "get", canvas_get)
+    App.invalidate_lms_cache_for_user(student)
+    response = client.get("/api/active/assignments")
+    assert response.headers["X-IntelliPlan-Canvas-Sync"] == "incomplete"
+    assert {row["title"] for row in response.get_json()} >= {"Available assignment", "Personal reading"}
+    assert "Recovered assignment" not in {row["title"] for row in response.get_json()}
+    assert App._lms_cache_get(student) is None
+    assert not observations
+
+    state["fail"] = False
+    response = client.get("/api/active/assignments")
+    assert "X-IntelliPlan-Canvas-Sync" not in response.headers
+    assert "Recovered assignment" in {row["title"] for row in response.get_json()}
+    assert observations
+    with App.app.app_context():
+        App.ManualTask.query.filter_by(user_id=student).delete()
+        App.LinkedAccount.query.filter_by(user_id=student).delete()
+        db.session.commit()
+    App.invalidate_lms_cache_for_user(student)
+
+
 def save_plan(client, days):
     return client.post("/schedule/save",
                        json={"schedule_data": {"schedule": days}, "name": "Test"})

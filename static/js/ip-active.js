@@ -48,11 +48,12 @@
     return (m < 10 ? '0' : '') + m + ':' + (r < 10 ? '0' : '') + r;
   }
 
-  function api(path, options) {
+  function api(path, options, onResponse) {
     return fetch(path, Object.assign({
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin'
     }, options || {})).then(function (res) {
+      if (onResponse) onResponse(res);
       if (!res.ok) {
         return res.json().catch(function () { return {}; }).then(function (body) {
           var err = new Error(body.error || ('Request failed (' + res.status + ')'));
@@ -223,7 +224,10 @@
     var select = $('ipaAssignmentSelect');
     if (!select) return;
     var signedIn = Boolean(document.body.dataset.userId);
-    api(signedIn ? '/api/active/assignments' : '/tasks/unified').then(function (data) {
+    var canvasIncomplete = false;
+    api(signedIn ? '/api/active/assignments' : '/tasks/unified', null, function (res) {
+      canvasIncomplete = signedIn && res.headers.get('X-IntelliPlan-Canvas-Sync') === 'incomplete';
+    }).then(function (data) {
       var rows = Array.isArray(data) ? data : data?.overdue?.concat(data.today || [], data.upcoming || []);
       if (!Array.isArray(rows)) throw new Error('Invalid assignments');
       assignmentChoices = rows.filter(function (row) { return row.title && row.requires_action !== false; });
@@ -233,8 +237,9 @@
         option.textContent = row.title + (row.course ? ' · ' + row.course : '');
         select.insertBefore(option, select.lastElementChild);
       });
-      $('ipaAssignmentStatus').textContent = assignmentChoices.length
-        ? 'Pick the work you want to focus on.'
+      $('ipaAssignmentStatus').textContent = canvasIncomplete
+        ? 'Some Canvas assignments may be missing. Refresh this page to try again.'
+        : assignmentChoices.length ? 'Pick the work you want to focus on.'
         : 'You can study with a session of your own.';
       paintCanvasTools();
       paintInstructions();

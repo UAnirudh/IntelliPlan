@@ -13799,9 +13799,9 @@ def scheduler_assignments():
     return _no_store(jsonify(rows))
 
 
-def _scheduler_assignments_for_user(user_id, *, include_waiting=False, use_cache=False, include_tests=False):
+def _scheduler_assignments_for_user(user_id, *, include_waiting=False, use_cache=False, include_tests=False, sync_status=None):
     excluded_tests = () if include_tests else get_test_titles()
-    rows = [row for row in collect_lms_assignments_for_user(user_id, use_cache=use_cache, include_waiting=include_waiting)
+    rows = [row for row in collect_lms_assignments_for_user(user_id, use_cache=use_cache, include_waiting=include_waiting, sync_status=sync_status)
             if row.get('title') not in excluded_tests]
     prefs = _lms_preferences_payload(current_user.lms_preferences, allow_empty=True)
     if 'manual' in prefs['assignment_sources']:
@@ -13818,7 +13818,7 @@ def _scheduler_assignments_for_user(user_id, *, include_waiting=False, use_cache
     return rows
 
 
-def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, include_waiting: bool = False) -> list[dict]:
+def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, include_waiting: bool = False, sync_status=None) -> list[dict]:
     """Return canonical LMS-source task dicts for the given user.
 
     Pulls live data from Canvas / StudentVue / Schoology / Classroom /
@@ -13867,6 +13867,7 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
             return _assignment_display_rows(cached, include_waiting=include_waiting, user_id=user_id)
 
     tasks: list[dict] = []
+    canvas_complete = True
     today = date_type.today()
     try:
         dismissed = _DismissedSet(d.title for d in DismissedAssignment.query.filter_by(user_id=user_id).all())
@@ -13944,7 +13945,7 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                         )
                         return course_id, assignments
                     except Exception:
-                        return course_id, []
+                        return course_id, None
 
                 with ThreadPoolExecutor(max_workers=8) as pool:
                     futures = [pool.submit(_fetch_course, cid) for cid in course_map]
@@ -13952,8 +13953,10 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                         try:
                             course_id, data = fut.result()
                         except Exception:
+                            canvas_complete = False
                             continue
                         if not isinstance(data, list):
+                            canvas_complete = False
                             continue
                         for a in data:
                             if not isinstance(a, dict) or not a.get("id"):
@@ -13988,7 +13991,8 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                                 "difficulty": infer_task_difficulty(points, priority, due_str),
                             })
             except Exception as e:
-                print(f"[lms-collect] canvas err: {e}")
+                canvas_complete = False
+                app.logger.warning("Canvas assignment sync unavailable (%s)", type(e).__name__)
         elif login_type == "schoology":
             try:
                 from schoology_helper import get_schoology_assignments
@@ -14090,13 +14094,18 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
         return []
     # Partially fetched data must not poison the unrestricted cache after
     # a policy change enables a previously omitted source.
-    if use_cache and all(permissions.values()) and all(latest.values()):
+    if not canvas_complete:
+        invalidate_lms_cache_for_user(user_id)
+        if sync_status is not None:
+            sync_status["canvas_incomplete"] = True
+    if use_cache and canvas_complete and all(permissions.values()) and all(latest.values()):
         _lms_cache_put(user_id, deduped)
     # A fresh fetch (a cache hit returned above) is a sync Grade Pulse should
     # see. This is also the path its background pull uses.
     try:
         import grade_pulse_glue
-        grade_pulse_glue.observe_assignments(user_id, _assignment_display_rows(deduped, user_id=user_id))
+        if canvas_complete:
+            grade_pulse_glue.observe_assignments(user_id, _assignment_display_rows(deduped, user_id=user_id))
     except Exception as e:
         print(f"[grade-pulse] assignment observe failed: {e}")
     return _assignment_display_rows(deduped, include_waiting=include_waiting, user_id=user_id)
@@ -14111,13 +14120,17 @@ def active_assignments():
     allowed, _ = policy.decision(current_user, "study")
     if not allowed:
         return _no_store(flask.make_response(jsonify([])))
-    rows = _scheduler_assignments_for_user(current_user.id, use_cache=True, include_tests=True)
+    sync_status = {}
+    rows = _scheduler_assignments_for_user(current_user.id, use_cache=True, include_tests=True, sync_status=sync_status)
     fields = ("id", "task_id", "title", "course", "source", "due_date", "estimated_time",
               "difficulty", "kind", "description", "assignment_url", "study_medium")
-    return _no_store(flask.make_response(jsonify([
+    response = _no_store(flask.make_response(jsonify([
         {key: row[key] for key in fields if key in row}
         for row in rows if row.get("title") and row.get("requires_action") is not False
     ])))
+    if sync_status.get("canvas_incomplete"):
+        response.headers["X-IntelliPlan-Canvas-Sync"] = "incomplete"
+    return response
 
 
 @app.route("/tasks/unified")
