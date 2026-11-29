@@ -224,16 +224,17 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
         # student opted into summaries during this session, not a live-camera
         # indicator; switching the camera off stops collection on the client.
         focus_allowed = deps.focus_allowed()
-        if body.get('enable_focus') is True and focus_allowed:
-            row.focus_enabled = True
-        repo.update_progress(
+        row = repo.update_progress(
             row,
             active_seconds=_clamp_elapsed(row, body.get("active_seconds")),
             paused_seconds=_int_or_none(body.get("paused_seconds")),
             pause_count=_int_or_none(body.get("pause_count")),
             progress_percent=_int_or_none(body.get("progress_percent")),
             state=state if state in ("running", "paused") else None,
+            enable_focus=body.get('enable_focus') is True and focus_allowed,
         )
+        if row is None:
+            return jsonify({"error": "Session already ended."}), 409
 
         focus_allowed = focus_allowed and deps.focus_allowed()
         focus = body.get("focus")

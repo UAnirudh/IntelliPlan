@@ -92,6 +92,8 @@ class FakeRepo:
         return 0
 
     def update_progress(self, row, **kw):
+        if kw.get('enable_focus'):
+            row.focus_enabled = True
         if kw.get("active_seconds") is not None:
             row.active_seconds = max(row.active_seconds, kw["active_seconds"])
         if kw.get("pause_count") is not None:

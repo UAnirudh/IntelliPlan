@@ -72,6 +72,43 @@ def summary(samples, present, away=0):
             'distraction_events': 1, 'longest_streak_seconds': 20}
 
 
+def test_delayed_heartbeat_cannot_reopen_a_finished_session(study, monkeypatch):
+    from intelliplan.repositories.active_sessions import ActiveSessionRepository
+
+    client, sid = study
+    original = ActiveSessionRepository.update_progress
+
+    def finish_before_heartbeat(repo, row, **kwargs):
+        # Simulate a finish committing after the endpoint read the row.
+        App.db.session.query(App.ActiveSession).filter_by(id=sid).update(
+            {'state': 'completed', 'completed_work': True}, synchronize_session=False)
+        App.db.session.commit()
+        return original(repo, row, **kwargs)
+
+    monkeypatch.setattr(ActiveSessionRepository, 'update_progress', finish_before_heartbeat)
+    response = client.post(f'/api/active/{sid}/heartbeat', json={'state': 'running'})
+    assert response.status_code == 409
+    with App.app.app_context():
+        row = App.db.session.get(App.ActiveSession, sid)
+        assert row.state == 'completed' and row.completed_work is True
+
+
+def test_concurrent_heartbeat_snapshots_cannot_reduce_recorded_time(study):
+    from sqlalchemy.orm import Session
+    from intelliplan.repositories.active_sessions import ActiveSessionRepository
+
+    _, sid = study
+    with App.app.app_context(), Session(App.db.engine) as first, Session(App.db.engine) as second:
+        stale = first.get(App.ActiveSession, sid)
+        newer = second.get(App.ActiveSession, sid)
+        repo_first = ActiveSessionRepository(App.ActiveSession, App.ActiveFocusSample, first)
+        repo_second = ActiveSessionRepository(App.ActiveSession, App.ActiveFocusSample, second)
+        repo_second.update_progress(newer, active_seconds=120, paused_seconds=30, pause_count=2)
+        repo_first.update_progress(stale, active_seconds=60, paused_seconds=10, pause_count=1)
+        first.refresh(stale)
+        assert (stale.active_seconds, stale.paused_seconds, stale.pause_count) == (120, 30, 2)
+
+
 def test_late_opt_in_pause_resume_and_delayed_packets_preserve_saved_counts(study):
     client, sid = study
     path = f'/api/active/{sid}/heartbeat'

@@ -128,6 +128,7 @@ class ActiveSessionRepository:
         pause_count: int | None = None,
         progress_percent: int | None = None,
         state: str | None = None,
+        enable_focus: bool = False,
     ) -> Any:
         """Apply a heartbeat.
 
@@ -135,18 +136,29 @@ class ActiveSessionRepository:
         clock jumped, must not be able to reduce recorded effort — so
         counters take the maximum of old and new rather than the new value.
         """
-        if active_seconds is not None:
-            row.active_seconds = max(int(row.active_seconds or 0), max(0, int(active_seconds)))
-        if paused_seconds is not None:
-            row.paused_seconds = max(int(row.paused_seconds or 0), max(0, int(paused_seconds)))
-        if pause_count is not None:
-            row.pause_count = max(int(row.pause_count or 0), max(0, int(pause_count)))
+        from sqlalchemy import case, func
+
+        updates = {'updated_at': utcnow()}
+        for name, value in (('active_seconds', active_seconds), ('paused_seconds', paused_seconds),
+                            ('pause_count', pause_count)):
+            if value is not None:
+                value = max(0, int(value))
+                previous = func.coalesce(getattr(self._model, name), 0)
+                updates[name] = case((previous < value, value), else_=previous)
         if progress_percent is not None:
-            row.progress_percent = max(0, min(100, int(progress_percent)))
+            updates['progress_percent'] = max(0, min(100, int(progress_percent)))
         if state in ("running", "paused"):
-            row.state = state
-        row.updated_at = utcnow()
+            updates['state'] = state
+        if enable_focus:
+            updates['focus_enabled'] = True
+        changed = self._session.query(self._model).filter(
+            self._model.id == row.id, self._model.state.in_(("running", "paused"))
+        ).update(updates, synchronize_session=False)
+        if not changed:
+            self._session.rollback()
+            return None
         self._session.commit()
+        self._session.refresh(row)
         return row
 
     def record_forfeit(self, row: Any, sparks: int) -> Any:
