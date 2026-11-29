@@ -154,7 +154,14 @@ def _calendar_plan(user_id: int) -> dict:
     data = loads_exact(row.schedule_data) if isinstance(row.schedule_data, str) else row.schedule_data
     if not isinstance(data, dict):
         raise ValueError('Invalid saved schedule')
-    _mark_done_blocks(data, row.progress_json)
+    progress = row.progress_json
+    if progress is None or progress == '':
+        progress = {}
+    elif isinstance(progress, str):
+        progress = loads_exact(progress)
+    if not isinstance(progress, dict):
+        raise ValueError('Invalid schedule progress')
+    _mark_done_blocks(data, progress)
     return data
 
 

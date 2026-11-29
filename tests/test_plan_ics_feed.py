@@ -505,6 +505,31 @@ def test_calendar_store_failure_is_not_an_empty_success(client, user_id, monkeyp
     assert 'synthetic private diagnostic' not in response.get_data(as_text=True)
 
 
+@pytest.mark.parametrize('invalid', ['not-json', '[]', [], 7])
+def test_configured_plan_store_rejects_invalid_progress_and_recovers(client, user_id, monkeypatch, invalid):
+    from types import SimpleNamespace
+    import App
+
+    row = SimpleNamespace(schedule_data={'schedule': [{'date': '2026-10-01', 'blocks': [
+        {'block_id': 'synthetic', 'assignment': 'Practice', 'time_slot': '4:00 PM - 4:30 PM'}]}]},
+        progress_json='{"synthetic":{"done":true}}')
+    monkeypatch.setitem(App.app.extensions, 'schedule_plan_repository',
+                        SimpleNamespace(active=lambda uid: row))
+    login(client, user_id)
+    path = feed_path(create(client)['urls'])
+    before = client.get(path)
+    assert before.status_code == 200
+    assert 'SUMMARY:✓ Practice' in unfold(before.get_data(as_text=True))
+    row.progress_json = invalid
+    failed = client.get(path, headers={'If-None-Match': before.headers['ETag']})
+    assert failed.status_code == 503
+    assert 'no-store' in failed.headers['Cache-Control']
+    assert 'BEGIN:VCALENDAR' not in failed.get_data(as_text=True)
+    assert client.get('/api/calendar/feed').json['issue'] == {'code': 'unavailable'}
+    row.progress_json = {'synthetic': {'done': True}}
+    assert 'SUMMARY:✓ Practice' in unfold(client.get(path).get_data(as_text=True))
+
+
 def test_calendar_rejects_skipped_local_time_and_recovers(client, user_id, monkeypatch):
     import calendar_feed_glue
     import notifications_glue
