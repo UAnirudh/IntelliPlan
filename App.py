@@ -13928,23 +13928,21 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                 token = acct_dict["canvas_token"]
                 base = f"{acct_dict['canvas_url']}/api/v1"
                 headers = {"Authorization": f"Bearer {token}"}
-                # Single 6s budget for the courses list — anything slower
-                # means Canvas is degraded and we'd rather show stale data
-                from canvas_helper import planner_completed_assignments
+                # Read every course page, with a 6s timeout per request.
+                from canvas_helper import _get_list, planner_completed_assignments
                 planner_checked = planner_completed_assignments(base, headers)
-                course_response = requests.get(f"{base}/courses", headers=headers, timeout=6)
-                courses = course_response.json()
+                courses = _get_list(f"{base}/courses", headers, timeout=6, require_complete=True)
                 course_map = {c["id"]: c.get("name", "Unknown") for c in courses if isinstance(c, dict) and "id" in c}
 
                 # Fan out per-course requests in parallel — 8 concurrent
                 # cuts a 10-course pull from ~50s sequential to ~6s.
                 def _fetch_course(course_id):
                     try:
-                        r = requests.get(
-                            f"{base}/courses/{course_id}/assignments?per_page=100&include[]=submission",
-                            headers=headers, timeout=6,
+                        assignments = _get_list(
+                            f"{base}/courses/{course_id}/assignments?include[]=submission",
+                            headers, timeout=6, require_complete=True,
                         )
-                        return course_id, r.json()
+                        return course_id, assignments
                     except Exception:
                         return course_id, []
 

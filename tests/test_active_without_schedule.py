@@ -74,14 +74,26 @@ def test_active_assignments_use_linked_canvas_and_manual_work(client, student, m
 
     def canvas_get(url, **kwargs):
         assert url.startswith("https://canvas.example.test/api/v1/")
-        if url.endswith("/courses"):
-            return SimpleNamespace(json=lambda: [{"id": 7, "name": "Geometry"}])
-        return SimpleNamespace(json=lambda: [
-            {"id": 11, "name": "Write a proof", "due_at": None,
-             "description": "<p>Explain your proof.</p>", "submission_types": ["online_text_entry"]},
-            {"id": 12, "name": "Worksheet", "due_at": None, "submission_types": ["on_paper"]},
-            {"id": 13, "name": "Quiz", "due_at": None, "submission_types": ["online_quiz"]},
-        ])
+        links = {}
+        if "/courses?" in url:
+            if "page=2" in url:
+                data = [{"id": 8, "name": "Algebra"}]
+            else:
+                data = [{"id": 7, "name": "Geometry"}]
+                links = {"next": {"url": "https://canvas.example.test/api/v1/courses?page=2"}}
+        elif "/courses/8/assignments" in url:
+            data = [{"id": 14, "name": "Second course", "due_at": None}]
+        elif "page=2" in url:
+            data = [{"id": 15, "name": "Second page", "due_at": None}]
+        else:
+            data = [
+                {"id": 11, "name": "Write a proof", "due_at": None,
+                 "description": "<p>Explain your proof.</p>", "submission_types": ["online_text_entry"]},
+                {"id": 12, "name": "Worksheet", "due_at": None, "submission_types": ["on_paper"]},
+                {"id": 13, "name": "Quiz", "due_at": None, "submission_types": ["online_quiz"]},
+            ]
+            links = {"next": {"url": "https://canvas.example.test/api/v1/courses/7/assignments?page=2"}}
+        return SimpleNamespace(json=lambda: data, links=links, ok=True)
 
     monkeypatch.setattr(App.requests, "get", canvas_get)
     App.invalidate_lms_cache_for_user(student)
@@ -89,6 +101,8 @@ def test_active_assignments_use_linked_canvas_and_manual_work(client, student, m
     assert response.status_code == 200
     assert "no-store" in response.headers["Cache-Control"]
     rows = {row["title"]: row for row in response.get_json()}
+    assert rows["Second course"]["course"] == "Algebra"
+    assert rows["Second page"]["course"] == "Geometry"
     proof = rows["Write a proof"]
     assert proof["description"] == "Explain your proof."
     assert proof["assignment_url"] == "https://canvas.example.test/courses/7/assignments/11"

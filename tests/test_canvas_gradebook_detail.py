@@ -240,6 +240,23 @@ def test_get_list_stops_rather_than_looping_on_a_self_referential_link(monkeypat
     assert canvas_helper._get_list("https://x/api/v1/courses", {}) == [{"id": 1}]
 
 
+def test_complete_list_rejects_cross_origin_next_link(monkeypatch):
+    """Never send the Canvas bearer token to a pagination link on another host."""
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        response = _Resp([{"id": 1}], {"next": {"url": "https://other.example/steal"}})
+        response.ok = True
+        return response
+
+    monkeypatch.setattr(canvas_helper, "requests", types.SimpleNamespace(get=get))
+    with pytest.raises(canvas_helper.CanvasListUnavailable):
+        canvas_helper._get_list("https://x/api/v1/courses", {"Authorization": "Bearer synthetic"},
+                                require_complete=True)
+    assert len(calls) == 1
+
+
 def test_get_list_is_bounded_by_a_page_cap(monkeypatch):
     """A server that always advertises another page must not hang the sync."""
     seen = {"n": 0}
