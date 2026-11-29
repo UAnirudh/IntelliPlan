@@ -125,6 +125,8 @@ def test_hint_marks_answer_assisted_and_wrong_answer_prompts_repair(client):
     challenge = client.post('/api/tutor/adaptive/check', json={'area': 'math'}).json
     hint = client.post('/api/tutor/adaptive/check/hint', json={'token': challenge['token']})
     assert hint.status_code == 200 and hint.json['hint']
+    repeated_hint = client.post('/api/tutor/adaptive/check/hint', json={'token': challenge['token']})
+    assert repeated_hint.status_code == 200 and repeated_hint.json['hint'] == hint.json['hint']
     item = get_item(challenge['item']['id'])
     answer = client.post('/api/tutor/adaptive/check/answer', json={
         'token': challenge['token'], 'answer': item.answer})

@@ -15,7 +15,7 @@ from typing import Any
 from flask import current_app
 from itsdangerous import URLSafeTimedSerializer
 from sqlalchemy import (Boolean, Column, DateTime, Integer, MetaData, String,
-                        Table, UniqueConstraint, and_, case, func, select)
+                        Table, UniqueConstraint, and_, case, func, select, text)
 from sqlalchemy.exc import IntegrityError
 
 from adaptive_tutor.evidence import summarize
@@ -51,6 +51,7 @@ HINT = Table(
     Column('created_at', DateTime, nullable=False),
     UniqueConstraint('owner_id', 'skill_id', 'sequence', name='uq_tutor_hint_sequence'),
 )
+CHECK_LOCK = Table('tutor_check_lock', _META, Column('owner_id', Integer, primary_key=True))
 DOMAINS = {'math': 'Arithmetic', 'reading': 'Reading', 'writing': 'Writing'}
 
 
@@ -235,26 +236,39 @@ def hinted(owner_id: int, skill_id: str, sequence: int) -> bool:
         HINT.c.sequence == sequence)).first())
 
 
+def _lock_check_owner(owner_id: int) -> None:
+    """Serialize a student's hint and answer transactions before either reads."""
+    db = _db()
+    # This table is independent of the account store, which can be MongoDB.
+    # The insert takes SQLite's write lock; PostgreSQL then locks the row.
+    db.session.execute(text('INSERT INTO tutor_check_lock (owner_id) VALUES (:owner) '
+                            'ON CONFLICT (owner_id) DO NOTHING'), {'owner': owner_id})
+    db.session.execute(select(CHECK_LOCK.c.owner_id).where(CHECK_LOCK.c.owner_id == owner_id)
+                       .with_for_update()).scalar_one()
+
+
 def reveal_hint(owner_id: int, challenge: dict[str, Any]) -> str:
     ensure_tables()
     nonce = challenge['nonce']
-    if _db().session.execute(select(ATTEMPT.c.id).where(
-            ATTEMPT.c.owner_id == owner_id,
-            ATTEMPT.c.skill_id == challenge['skill_id'],
-            ATTEMPT.c.sequence == challenge['sequence'])).first():
-        raise ValueError('This check has already been answered.')
     item = get_item(challenge['item_id'])
     if not item or item.skill_id != challenge['skill_id']:
         raise ValueError('This check is unavailable.')
     try:
-        _db().session.execute(HINT.insert().values(
-            owner_id=owner_id, nonce=nonce, skill_id=challenge['skill_id'],
-            sequence=challenge['sequence'], created_at=utcnow()))
-        _db().session.commit()
-    except IntegrityError:
-        _db().session.rollback()
+        _lock_check_owner(owner_id)
+        if _db().session.execute(select(ATTEMPT.c.id).where(
+                ATTEMPT.c.owner_id == owner_id,
+                ATTEMPT.c.skill_id == challenge['skill_id'],
+                ATTEMPT.c.sequence == challenge['sequence'])).first():
+            raise ValueError('This check has already been answered.')
         if not hinted(owner_id, challenge['skill_id'], challenge['sequence']):
-            raise
+            _db().session.execute(HINT.insert().values(
+                owner_id=owner_id, nonce=nonce, skill_id=challenge['skill_id'],
+                sequence=challenge['sequence'], created_at=utcnow()))
+        _db().session.execute(CHECK_LOCK.delete().where(CHECK_LOCK.c.owner_id == owner_id))
+        _db().session.commit()
+    except Exception:
+        _db().session.rollback()
+        raise
     return item.hint
 
 
@@ -267,17 +281,22 @@ def answer(owner_id: int, challenge: dict[str, Any], response: str) -> dict[str,
     if not skill or skill.grade not in (challenge['grade'], max(0, challenge['grade'] - 1)):
         raise ValueError('This check is unavailable.')
     correct, feedback = grade_item(item, response)
-    assisted = hinted(owner_id, challenge['skill_id'], challenge['sequence'])
     try:
+        _lock_check_owner(owner_id)
+        assisted = hinted(owner_id, challenge['skill_id'], challenge['sequence'])
         _db().session.execute(ATTEMPT.insert().values(
             owner_id=owner_id, nonce=challenge['nonce'], grade=challenge['grade'],
             skill_id=item.skill_id, sequence=challenge['sequence'],
             item_id=item.id, correct=correct,
             assisted=assisted, created_at=utcnow()))
+        _db().session.execute(CHECK_LOCK.delete().where(CHECK_LOCK.c.owner_id == owner_id))
         _db().session.commit()
     except IntegrityError:
         _db().session.rollback()
         raise ValueError('This check was already answered.') from None
+    except Exception:
+        _db().session.rollback()
+        raise
     learning = _practice_evidence(owner_id)[item.skill_id]
     counts = {key: learning[key] for key in ('attempts', 'correct', 'independent_correct')}
     return {'correct': correct, 'assisted': assisted, 'feedback': feedback,
