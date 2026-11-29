@@ -529,6 +529,7 @@
 
   function sendHeartbeat(forcedState, enableFocus) {
     if (!IPA.session) return Promise.resolve();
+    var sessionId = IPA.session.id;
     var body = {
       active_seconds: elapsedSeconds(),
       paused_seconds: IPA.pausedTotal,
@@ -537,12 +538,20 @@
     };
     if (enableFocus === true) body.enable_focus = true;
     if (IPA.tracker) body.focus = { summary: IPA.tracker.snapshot() };
-    return api('/api/active/' + IPA.session.id + '/heartbeat', {
+    return api('/api/active/' + sessionId + '/heartbeat', {
       method: 'POST', body: JSON.stringify(body)
     }).then(function (data) {
       if (data.focus_allowed === false) denyCameraCheckIn(data.focus_reason);
       return data;
-    }).catch(function () {
+    }).catch(function (err) {
+      if (err.status === 409 && IPA.session && IPA.session.id === sessionId) {
+        stopTicking();
+        stopScreen();
+        stopTracker();
+        setControls('none');
+        status('This session has ended. Reload this page to continue.', true);
+        return;
+      }
       // A dropped heartbeat is not worth interrupting anyone over; the next
       // one carries the same monotonic total, and finish() sends it again.
     });
