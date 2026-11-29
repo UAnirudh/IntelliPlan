@@ -280,6 +280,28 @@ def test_the_feed_follows_plan_changes(client, user_id):
     assert "Bio quiz prep" in second.get_data(as_text=True)
 
 
+@pytest.mark.parametrize(('progress', 'completed'), [
+    ({'legacy': {'done': True}}, True),
+    ({'current': {'done': False}, 'legacy': {'done': True}}, False),
+    ({'current': {'done': True}, 'legacy': {'done': False}}, True),
+])
+def test_feed_uses_current_progress_or_legacy_fallback(client, user_id, progress, completed):
+    from App import SavedSchedule, app, db
+
+    with app.app_context():
+        row = SavedSchedule.query.filter_by(user_id=user_id, is_active=True).one()
+        data = json.loads(row.schedule_data)
+        data['schedule'][0]['blocks'][0].update(block_id='current', id='legacy')
+        row.schedule_data = json.dumps(data)
+        row.progress_json = json.dumps(progress)
+        db.session.commit()
+    login(client, user_id)
+    response = client.get(feed_path(create(client)['urls']))
+    assert response.status_code == 200
+    text = unfold(response.get_data(as_text=True))
+    assert ('SUMMARY:✓ Bio reading (Biology)' in text) is completed
+
+
 def test_private_subscription_revalidates_a_moved_study_session(client, user_id, monkeypatch):
     from App import SavedSchedule, app
     import notifications_glue
