@@ -104,6 +104,21 @@ def test_scored_check_updates_tutor_from_independent_answer_only(client):
     assert store.list_mastery(store.get_or_create_profile()['id']) == []
 
 
+def test_correct_dollar_format_is_recorded_as_independent_practice(client):
+    _sign_in(client)
+    _grade(client, 'Grade 7')
+    challenge = client.post('/api/tutor/adaptive/check', json={
+        'area': 'math', 'skill_id': 'g6m0'})
+    assert challenge.status_code == 200
+    item = get_item(challenge.json['item']['id'])
+    response = client.post('/api/tutor/adaptive/check/answer', json={
+        'token': challenge.json['token'], 'answer': '$' + item.answer + '.00'})
+    assert response.status_code == 200
+    assert response.json['correct'] is True
+    assert response.json['assisted'] is False
+    assert response.json['practice']['independent_correct'] == 1
+
+
 def test_hint_marks_answer_assisted_and_wrong_answer_prompts_repair(client):
     _sign_in(client)
     _grade(client, 'Grade 9')

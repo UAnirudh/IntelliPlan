@@ -2,6 +2,7 @@
 
 from primer.models import Item, Skill
 from fractions import Fraction
+import re
 
 
 WORLDS = {
@@ -100,8 +101,14 @@ def grade_item(item: Item, response: str) -> tuple[bool, str]:
             return False, f'Check the ending mark. This sentence ends with {expected[-1]}'
         return False, item.hint
     if item.skill_id.startswith('g') and 'm' in item.skill_id[:4]:
+        # These two reviewed skills ask for a dollar amount. Accept a dollar
+        # sign and conventional digit grouping without changing other answers.
+        numeric_text = text
+        if item.skill_id in {'g6m0', 'g13m1'} and re.fullmatch(
+                r'\$\s*(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?', text):
+            numeric_text = text[1:].strip().replace(',', '')
         try:
-            correct = Fraction(text) == Fraction(expected)
+            correct = Fraction(numeric_text) == Fraction(expected)
         except (ValueError, ZeroDivisionError):
             correct = normalize_answer(text) == normalize_answer(expected)
         return correct, item.explanation if correct else item.hint

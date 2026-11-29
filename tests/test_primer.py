@@ -390,6 +390,18 @@ def test_writing_grading_checks_the_skill_it_teaches():
     assert grade_item(ITEM_BY_ID['sound_m'], ' MOON ')[0] is True
 
 
+def test_dollar_questions_accept_equivalent_currency_notation():
+    from primer.advanced import advanced_item_for_skill
+
+    price = advanced_item_for_skill('g13m1', 106)  # $30 increased by 7% = $32.10
+    rate = item_for_skill('g6m0', 99)  # $100 per ticket
+    assert grade_item(price, '$32.10')[0] is True
+    assert grade_item(rate, '$100.00')[0] is True
+    assert grade_item(price, '$32.11')[0] is False
+    assert grade_item(price, '$3,2.10')[0] is False
+    assert grade_item(item_for_skill('g7m0', 0), '$1')[0] is False
+
+
 def test_reviewed_content_has_complete_branches_and_answer_keys():
     assert len(ITEMS) == len(ITEM_BY_ID) == 36
     assert all(len(ITEMS_BY_SKILL[skill.id]) == 4 for skill in LEGACY_SKILLS)
