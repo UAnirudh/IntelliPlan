@@ -293,7 +293,7 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
         if isinstance(focus, dict) and row.focus_enabled and deps.focus_allowed():
             _record_focus(repo, row, focus)
 
-        repo.finish(
+        finished = repo.finish(
             row,
             completed=completed,
             active_seconds=_clamp_elapsed(row, body.get("active_seconds")),
@@ -301,6 +301,10 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
             perceived_difficulty=_int_or_none(body.get("perceived_difficulty")),
             notes=_short(body.get("notes"), 2000),
         )
+        if finished is None:
+            # Another request already closed it; do not replay the hooks.
+            return jsonify({"session": _session_or_404(session_id).to_dict()})
+        row = finished
         # The scheduler wants to know immediately — this is the whole point
         # of the feedback loop, and a nightly batch would make the plan
         # stale for a day after every session.
@@ -472,6 +476,9 @@ def _learned(repo: Any, row: Any) -> dict[str, Any]:
     actual = row.active_minutes
     if not planned or not actual:
         return {}
+    if not row.completed_work:
+        return {"planned_minutes": planned, "actual_minutes": actual,
+                "message": f"You logged {actual} min. This task isn't marked complete yet."}
     delta = actual - planned
     if abs(delta) < max(3, planned * 0.1):
         message = f"Right on your estimate ({actual} min planned {planned})."

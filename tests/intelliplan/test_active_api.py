@@ -344,6 +344,17 @@ def test_finish_reports_what_the_model_learned(ctx):
     assert "faster" in body["learned"]["message"]
 
 
+def test_stopped_early_feedback_does_not_claim_the_task_was_finished(ctx):
+    sid = ctx.client.post(
+        "/api/active/start", json=start_body(planned_minutes=60)
+    ).get_json()["session"]["id"]
+    ctx.repo.rows[sid].active_seconds = 20 * 60
+    body = ctx.client.post(f"/api/active/{sid}/finish", json={"completed": False}).get_json()
+    message = body["learned"]["message"]
+    assert '20' in message
+    assert 'Finished' not in message and 'faster' not in message
+
+
 # ── Next / current ────────────────────────────────────────────────────
 
 

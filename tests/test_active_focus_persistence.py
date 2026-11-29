@@ -109,6 +109,62 @@ def test_concurrent_heartbeat_snapshots_cannot_reduce_recorded_time(study):
         assert (stale.active_seconds, stale.paused_seconds, stale.pause_count) == (120, 30, 2)
 
 
+def test_overlapping_finish_does_not_overwrite_or_replay_feedback(study, monkeypatch):
+    from unittest.mock import Mock
+    from intelliplan.repositories.active_sessions import ActiveSessionRepository
+
+    client, sid = study
+    original = ActiveSessionRepository.finish
+    mirror = Mock()
+    monkeypatch.setattr(active_glue, '_mirror_task_feedback', mirror)
+
+    def another_finish_wins(repo, row, **kwargs):
+        App.db.session.query(App.ActiveSession).filter_by(id=sid).update(
+            {'state': 'completed', 'completed_work': True}, synchronize_session=False)
+        App.db.session.commit()
+        return original(repo, row, **kwargs)
+
+    monkeypatch.setattr(ActiveSessionRepository, 'finish', another_finish_wins)
+    response = client.post(f'/api/active/{sid}/finish', json={'completed': False})
+    assert response.status_code == 200
+    assert response.json['session']['state'] == 'completed'
+    assert response.json['session']['completed_work'] is True
+    mirror.assert_not_called()
+
+
+def test_stale_session_sweep_cannot_expire_a_finished_session(study, monkeypatch):
+    from intelliplan.repositories.active_sessions import ActiveSessionRepository
+
+    _, sid = study
+    with App.app.app_context():
+        repo = ActiveSessionRepository(App.ActiveSession, App.ActiveFocusSample, App.db.session)
+        row = App.db.session.get(App.ActiveSession, sid)
+        original_scope = repo._scope
+
+        class RacingQuery:
+            def __init__(self, query):
+                self.query = query
+
+            def finish_elsewhere(self):
+                App.db.session.query(App.ActiveSession).filter_by(id=sid).update(
+                    {'state': 'completed', 'completed_work': True}, synchronize_session=False)
+                App.db.session.commit()
+
+            def all(self):
+                rows = self.query.all()
+                self.finish_elsewhere()
+                return rows
+
+            def update(self, *args, **kwargs):
+                self.finish_elsewhere()
+                return self.query.update(*args, **kwargs)
+
+        monkeypatch.setattr(repo, '_scope', lambda query, uid, gid: RacingQuery(original_scope(query, uid, gid)))
+        assert repo.expire_stale(user_id=row.user_id, guest_id=None, force=True) == 0
+        App.db.session.refresh(row)
+        assert row.state == 'completed' and row.completed_work is True
+
+
 def test_late_opt_in_pause_resume_and_delayed_packets_preserve_saved_counts(study):
     client, sid = study
     path = f'/api/active/{sid}/heartbeat'

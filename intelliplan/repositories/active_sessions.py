@@ -191,21 +191,32 @@ class ActiveSessionRepository:
         completed it, and someone who runs the timer for the full 45 and
         gets nowhere has not.
         """
+        from sqlalchemy import case, func
+
+        now = utcnow()
+        updates = {'completed_work': bool(completed),
+                   'state': 'completed' if completed else 'abandoned',
+                   'ended_at': now, 'updated_at': now}
         if active_seconds is not None:
-            row.active_seconds = max(int(row.active_seconds or 0), max(0, int(active_seconds)))
-        row.completed_work = bool(completed)
-        row.state = "completed" if completed else "abandoned"
-        row.ended_at = utcnow()
+            value = max(0, int(active_seconds))
+            previous = func.coalesce(self._model.active_seconds, 0)
+            updates['active_seconds'] = case((previous < value, value), else_=previous)
         if progress_percent is not None:
-            row.progress_percent = max(0, min(100, int(progress_percent)))
+            updates['progress_percent'] = max(0, min(100, int(progress_percent)))
         elif completed:
-            row.progress_percent = 100
+            updates['progress_percent'] = 100
         if perceived_difficulty is not None:
-            row.perceived_difficulty = max(1, min(5, int(perceived_difficulty)))
+            updates['perceived_difficulty'] = max(1, min(5, int(perceived_difficulty)))
         if notes is not None:
-            row.notes = notes[:2000]
-        row.updated_at = utcnow()
+            updates['notes'] = notes[:2000]
+        changed = self._session.query(self._model).filter(
+            self._model.id == row.id, self._model.state.in_(("running", "paused"))
+        ).update(updates, synchronize_session=False)
+        if not changed:
+            self._session.rollback()
+            return None
         self._session.commit()
+        self._session.refresh(row)
         return row
 
     def expire_stale(
@@ -221,7 +232,10 @@ class ActiveSessionRepository:
         time was real — but are never marked completed, because we do not
         know that the work got done.
         """
-        cutoff = utcnow() - timedelta(minutes=STALE_SESSION_MINUTES)
+        from sqlalchemy import func
+
+        now = utcnow()
+        cutoff = now - timedelta(minutes=STALE_SESSION_MINUTES)
         query = self._scope(
             self._model.query.filter(self._model.state.in_(("running", "paused"))),
             user_id,
@@ -229,13 +243,12 @@ class ActiveSessionRepository:
         )
         if not force:
             query = query.filter(self._model.updated_at < cutoff)
-        rows = query.all()
-        for row in rows:
-            row.state = "expired"
-            row.ended_at = row.updated_at or utcnow()
-        if rows:
+        count = query.update({'state': 'expired',
+                              'ended_at': func.coalesce(self._model.updated_at, now)},
+                             synchronize_session=False)
+        if count:
             self._session.commit()
-        return len(rows)
+        return count
 
     def record_focus_bucket(
         self,
