@@ -104,6 +104,15 @@ def grade_item(item: Item, response: str) -> tuple[bool, str]:
         # These two reviewed skills ask for a dollar amount. Accept a dollar
         # sign and conventional digit grouping without changing other answers.
         numeric_text = text
+        if item.skill_id == 'g5m2':
+            # The reviewed volume prompt explicitly asks for cubic centimeters.
+            # Accept common equivalent units, but never strip an arbitrary unit.
+            match = re.fullmatch(
+                r'(.+?)\s*(?:cm\s*(?:\^\s*3|³|3)|cubic\s+(?:cm|centimet(?:er|re)s?)|centimet(?:er|re)s?\s+cubed|cc)',
+                text, flags=re.IGNORECASE,
+            )
+            if match:
+                numeric_text = match.group(1).strip()
         if item.skill_id in {'g6m0', 'g13m1'} and re.fullmatch(
                 r'\$\s*(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?', text):
             numeric_text = text[1:].strip().replace(',', '')

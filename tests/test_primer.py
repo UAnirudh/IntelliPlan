@@ -402,6 +402,22 @@ def test_dollar_questions_accept_equivalent_currency_notation():
     assert grade_item(item_for_skill('g7m0', 0), '$1')[0] is False
 
 
+
+@pytest.mark.parametrize('suffix', ['cm³', 'cm^3', 'cm3', 'cubic cm', 'cubic centimeters',
+                                    'cubic centimetres', 'centimeters cubed', 'cc'])
+def test_volume_answers_accept_correct_cubic_centimeter_units(suffix):
+    item = item_for_skill('g5m2', 203)
+    assert grade_item(item, f'{item.answer} {suffix}')[0] is True
+
+
+@pytest.mark.parametrize('suffix', ['cm', 'cm²', 'cm^2', 'm³', 'liters', 'cm³ extra'])
+def test_volume_answers_reject_wrong_or_extra_units(suffix):
+    item = item_for_skill('g5m2', 203)
+    assert grade_item(item, f'{item.answer} {suffix}')[0] is False
+    assert grade_item(item, f'{int(item.answer) + 1} cm³')[0] is False
+    assert grade_item(item_for_skill('g7m0', 0), '1 cm³')[0] is False
+
+
 def test_reviewed_content_has_complete_branches_and_answer_keys():
     assert len(ITEMS) == len(ITEM_BY_ID) == 36
     assert all(len(ITEMS_BY_SKILL[skill.id]) == 4 for skill in LEGACY_SKILLS)

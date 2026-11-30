@@ -148,6 +148,19 @@ def test_correct_dollar_format_is_recorded_as_independent_practice(client):
 
 
 
+
+def test_scored_volume_check_accepts_cubic_centimeter_unit(client):
+    _sign_in(client, age=20)
+    _grade(client, 'Grade 5')
+    challenge = client.post('/api/tutor/adaptive/check', json={'area': 'math', 'skill_id': 'g5m2'}).json
+    item = get_item(challenge['item']['id'])
+    answer = client.post('/api/tutor/adaptive/check/answer', json={
+        'token': challenge['token'], 'answer': item.answer + ' cm³'})
+    assert answer.status_code == 200
+    assert answer.json['correct'] is True
+    assert answer.json['practice']['independent_correct'] == 1
+
+
 def test_planner_uses_only_permitted_owner_scored_practice(client, monkeypatch):
     from flask_login import login_user
     from intelliplan.learning import policy
