@@ -805,23 +805,30 @@
   }
 
   function currentStudyMedium() {
-    return IPA.plan?.study_medium || linkedAssignment(IPA.plan)?.study_medium || 'unspecified';
+    var row = linkedAssignment(IPA.plan);
+    if (IPA.plan?.study_medium) return IPA.plan.study_medium;
+    if (row) return row.study_medium || 'unspecified';
+    // A resumed assignment can render before its Canvas details arrive (or
+    // they may fail to load). Don't offer camera check-in until its medium is
+    // known. Ad-hoc sessions have no task ID and remain available as usual.
+    return IPA.plan?.task_id ? 'unknown-assignment' : 'unspecified';
   }
 
   function paintCanvasTools() {
     var medium = currentStudyMedium();
     var panel = $('ipaFocusPanel');
     var timerOnly = medium === 'assessment';
-    var hideCamera = timerOnly || medium === 'online';
+    var hideCamera = timerOnly || medium === 'online' || medium === 'unknown-assignment';
     if (panel) panel.hidden = hideCamera;
     if (hideCamera && $('ipaFocusToggle').checked) {
       $('ipaFocusToggle').checked = false;
       stopTracker();
     }
     var url = canvasLink();
-    var canShare = Boolean(mediaAllowed && url && navigator.mediaDevices?.getDisplayMedia);
+    var canShare = Boolean(mediaAllowed && url && medium !== 'unknown-assignment' && navigator.mediaDevices?.getDisplayMedia);
     var note = $('ipaAssignmentMedia');
-    if (note) note.textContent = !IPA.plan ? '' : timerOnly
+    if (note) note.textContent = !IPA.plan ? '' : medium === 'unknown-assignment'
+      ? 'Assignment details are unavailable. The study timer works without camera access.' : timerOnly
       ? 'Quiz session. The timer works without camera or tab access.' : medium === 'online'
       ? (canShare ? 'Online assignment. You can share a browser tab after starting the timer.'
         : 'Online assignment. The study timer needs no camera or tab access.')
@@ -862,7 +869,7 @@
 
   async function shareCanvas() {
     if (sharedScreen) { stopScreen('Tab sharing stopped. Your timer is still running.'); return; }
-    if (!mediaAllowed || !IPA.running || !canvasLink() || ['paper', 'assessment'].includes(currentStudyMedium())) return;
+    if (!mediaAllowed || !IPA.running || !canvasLink() || ['paper', 'assessment', 'unknown-assignment'].includes(currentStudyMedium())) return;
     var request = ++screenRequest;
     var button = $('ipaScreenShare');
     button.disabled = true;
@@ -1081,7 +1088,7 @@
   }
 
   function startTracker() {
-    if (['online', 'assessment'].includes(currentStudyMedium())) return;
+    if (['online', 'assessment', 'unknown-assignment'].includes(currentStudyMedium())) return;
     var generation = ++cameraPolicyGeneration;
     var focusState = $('ipaFocusState');
     if (focusState) focusState.hidden = false;
