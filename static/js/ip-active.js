@@ -224,9 +224,9 @@
     var select = $('ipaAssignmentSelect');
     if (!select) return;
     var signedIn = Boolean(document.body.dataset.userId);
-    var canvasIncomplete = false;
+    var canvasSync = '';
     api(signedIn ? '/api/active/assignments' : '/tasks/unified', null, function (res) {
-      canvasIncomplete = signedIn && res.headers.get('X-IntelliPlan-Canvas-Sync') === 'incomplete';
+      canvasSync = signedIn ? res.headers.get('X-IntelliPlan-Canvas-Sync') || '' : '';
     }).then(function (data) {
       var rows = Array.isArray(data) ? data : data?.overdue?.concat(data.today || [], data.upcoming || []);
       if (!Array.isArray(rows)) throw new Error('Invalid assignments');
@@ -237,7 +237,11 @@
         option.textContent = row.title + (row.course ? ' · ' + row.course : '');
         select.insertBefore(option, select.lastElementChild);
       });
-      $('ipaAssignmentStatus').textContent = canvasIncomplete
+      $('ipaAssignmentStatus').textContent = canvasSync === 'incomplete-and-checklist'
+        ? 'Some Canvas assignments may be missing, and checked-off work may appear. Refresh to try again.'
+        : canvasSync === 'checklist-unavailable'
+        ? 'Canvas checklist status is unavailable; checked-off work may appear. Refresh to try again.'
+        : canvasSync === 'incomplete'
         ? 'Some Canvas assignments may be missing. Refresh this page to try again.'
         : assignmentChoices.length ? 'Pick the work you want to focus on.'
         : 'You can study with a session of your own.';

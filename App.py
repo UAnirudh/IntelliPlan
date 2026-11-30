@@ -13868,6 +13868,7 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
 
     tasks: list[dict] = []
     canvas_complete = True
+    canvas_checklist_incomplete = False
     today = date_type.today()
     try:
         dismissed = _DismissedSet(d.title for d in DismissedAssignment.query.filter_by(user_id=user_id).all())
@@ -13930,7 +13931,12 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                 headers = {"Authorization": f"Bearer {token}"}
                 # Read every course page, with a 6s timeout per request.
                 from canvas_helper import _get_list, fetch_course_assignment_lists, planner_completed_assignments
-                planner_checked = planner_completed_assignments(base, headers)
+                try:
+                    planner_checked = planner_completed_assignments(base, headers, require_complete=True)
+                except Exception as exc:
+                    canvas_checklist_incomplete = True
+                    planner_checked = set()
+                    app.logger.warning("Canvas checklist sync unavailable (%s)", type(exc).__name__)
                 courses = _get_list(f"{base}/courses", headers, timeout=6, require_complete=True)
                 course_map = {c["id"]: c.get("name", "Unknown") for c in courses if isinstance(c, dict) and "id" in c}
 
@@ -14072,17 +14078,18 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
         return []
     # Partially fetched data must not poison the unrestricted cache after
     # a policy change enables a previously omitted source.
-    if not canvas_complete:
+    if not canvas_complete or canvas_checklist_incomplete:
         invalidate_lms_cache_for_user(user_id)
         if sync_status is not None:
-            sync_status["canvas_incomplete"] = True
-    if use_cache and canvas_complete and all(permissions.values()) and all(latest.values()):
+            sync_status["canvas_incomplete"] = not canvas_complete
+            sync_status["canvas_checklist_incomplete"] = canvas_checklist_incomplete
+    if use_cache and canvas_complete and not canvas_checklist_incomplete and all(permissions.values()) and all(latest.values()):
         _lms_cache_put(user_id, deduped)
     # A fresh fetch (a cache hit returned above) is a sync Grade Pulse should
     # see. This is also the path its background pull uses.
     try:
         import grade_pulse_glue
-        if canvas_complete:
+        if canvas_complete and not canvas_checklist_incomplete:
             grade_pulse_glue.observe_assignments(user_id, _assignment_display_rows(deduped, user_id=user_id))
     except Exception as e:
         print(f"[grade-pulse] assignment observe failed: {e}")
@@ -14106,8 +14113,12 @@ def active_assignments():
         {key: row[key] for key in fields if key in row}
         for row in rows if row.get("title") and row.get("requires_action") is not False
     ])))
-    if sync_status.get("canvas_incomplete"):
+    if sync_status.get("canvas_incomplete") and sync_status.get("canvas_checklist_incomplete"):
+        response.headers["X-IntelliPlan-Canvas-Sync"] = "incomplete-and-checklist"
+    elif sync_status.get("canvas_incomplete"):
         response.headers["X-IntelliPlan-Canvas-Sync"] = "incomplete"
+    elif sync_status.get("canvas_checklist_incomplete"):
+        response.headers["X-IntelliPlan-Canvas-Sync"] = "checklist-unavailable"
     return response
 
 

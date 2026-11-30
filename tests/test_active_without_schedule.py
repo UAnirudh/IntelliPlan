@@ -70,7 +70,7 @@ def test_active_assignments_use_linked_canvas_and_manual_work(client, student, m
         db.session.add(App.ManualTask(user_id=student, title="Personal reading", notes="Read chapter two."))
         db.session.commit()
     import canvas_helper
-    monkeypatch.setattr(canvas_helper, "planner_completed_assignments", lambda *args: set())
+    monkeypatch.setattr(canvas_helper, "planner_completed_assignments", lambda *args, **kwargs: set())
 
     def canvas_get(url, **kwargs):
         assert url.startswith("https://canvas.example.test/api/v1/")
@@ -132,7 +132,7 @@ def test_active_canvas_partial_sync_is_reported_and_retried(client, student, mon
         )
         db.session.add(App.ManualTask(user_id=student, title="Personal reading"))
         db.session.commit()
-    monkeypatch.setattr(canvas_helper, "planner_completed_assignments", lambda *args: set())
+    monkeypatch.setattr(canvas_helper, "planner_completed_assignments", lambda *args, **kwargs: set())
     observations = []
     monkeypatch.setattr(grade_pulse_glue, "observe_assignments", lambda *args: observations.append(args))
     state = {"fail": True}
@@ -164,6 +164,50 @@ def test_active_canvas_partial_sync_is_reported_and_retried(client, student, mon
     assert observations
     with App.app.app_context():
         App.ManualTask.query.filter_by(user_id=student).delete()
+        App.LinkedAccount.query.filter_by(user_id=student).delete()
+        db.session.commit()
+    App.invalidate_lms_cache_for_user(student)
+
+
+
+def test_active_canvas_checklist_failure_is_reported_and_retried(client, student, monkeypatch):
+    from types import SimpleNamespace
+    import grade_pulse_glue
+
+    with App.app.app_context():
+        App.linked_accounts_repository().create_active(
+            student, "Test course", "canvas",
+            {"canvas_url": "https://canvas.example.test", "canvas_token": "synthetic"},
+        )
+    state = {"fail": True}
+    observations = []
+    monkeypatch.setattr(grade_pulse_glue, "observe_assignments", lambda *args: observations.append(args))
+
+    def canvas_get(url, **kwargs):
+        if "/planner/overrides" in url:
+            if state["fail"]:
+                raise OSError("synthetic outage")
+            data = [{"plannable_type": "assignment", "plannable_id": 11, "marked_complete": True}]
+        elif "/courses?" in url:
+            data = [{"id": 7, "name": "Geometry"}]
+        else:
+            data = [{"id": 11, "name": "Checked task"}, {"id": 12, "name": "Available task"}]
+        return SimpleNamespace(json=lambda: data, links={}, ok=True)
+
+    monkeypatch.setattr(App.requests, "get", canvas_get)
+    App.invalidate_lms_cache_for_user(student)
+    response = client.get("/api/active/assignments")
+    assert response.headers["X-IntelliPlan-Canvas-Sync"] == "checklist-unavailable"
+    assert {row["title"] for row in response.get_json()} >= {"Checked task", "Available task"}
+    assert App._lms_cache_get(student) is None
+    assert not observations
+
+    state["fail"] = False
+    response = client.get("/api/active/assignments")
+    assert "X-IntelliPlan-Canvas-Sync" not in response.headers
+    assert {row["title"] for row in response.get_json()} == {"Available task"}
+    assert observations
+    with App.app.app_context():
         App.LinkedAccount.query.filter_by(user_id=student).delete()
         db.session.commit()
     App.invalidate_lms_cache_for_user(student)
