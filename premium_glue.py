@@ -417,9 +417,10 @@ def _classifier(user_id: int | None):
 
 
 class BudgetExhausted(RuntimeError):
-    def __init__(self, message: str, *, linked_attempted: bool = False):
+    def __init__(self, message: str, *, linked_attempted: bool = False, openai_attempted: bool = False):
         super().__init__(message)
         self.linked_attempted = linked_attempted
+        self.openai_attempted = openai_attempted
 
 
 def wants_premium_tutor(user: Any) -> bool:
@@ -531,7 +532,11 @@ def _tutor_turn(user: Any, *, stable_system: str, dynamic_system: list[str],
     if plan is None and not linked:
         return None
 
-    classification = router.classify(question, context, classifier=_classifier(user.id))
+    # When an OpenAI key is linked, route locally so a separate hosted
+    # model is not called just to choose a tier.
+    # Safety moderation remains independent and keeps its existing policy.
+    classifier = None if any(row.provider == byok.OPENAI for row in linked) else _classifier(user.id)
+    classification = router.classify(question, context, classifier=classifier)
     clarify_ok = bool(getattr(user, "premium_clarify", True)) and not force_answer \
         and not router.last_turn_was_clarification(context)
     if clarify_ok and classification.needs_clarification:
@@ -549,6 +554,7 @@ def _tutor_turn(user: Any, *, stable_system: str, dynamic_system: list[str],
 
     # 1. The student's own key, if they linked one. Unmetered.
     linked_attempted = False
+    openai_attempted = False
     for row in linked:
         if not _provider_allowed(row.provider):
             continue
@@ -556,6 +562,7 @@ def _tutor_turn(user: Any, *, stable_system: str, dynamic_system: list[str],
                               input_tokens=input_tokens)
         try:
             linked_attempted = True
+            openai_attempted = openai_attempted or row.provider == byok.OPENAI
             result = byok.chat(row.provider, row.api_key, tier=route.tier, messages=messages,
                                stable_system=stable_system, dynamic_system=dynamic_system,
                                max_tokens=route.max_tokens, effort=route.effort,
@@ -575,19 +582,20 @@ def _tutor_turn(user: Any, *, stable_system: str, dynamic_system: list[str],
     # 2. Claude on IntelliPlan's key, within the budget.
     key = _platform_claude_key()
     if plan is None or not key or not _provider_allowed('claude'):
-        return {'kind': 'fallback', 'skip_linked': True} if linked_attempted else None
+        return {'kind': 'fallback', 'skip_linked': True, 'prefer_groq': openai_attempted} if linked_attempted else None
     state = budget_state(user)
     route = router.decide(classification, preference=preference,
                           remaining_micro=state["remaining_micro"], input_tokens=input_tokens)
     if route is None:
-        raise BudgetExhausted("This month's AI budget is used up.", linked_attempted=linked_attempted)
+        raise BudgetExhausted("This month's AI budget is used up.", linked_attempted=linked_attempted,
+                              openai_attempted=openai_attempted)
     try:
         result = claude_tutor.answer(api_key=key, model=route.model, effort=route.effort,
                                      max_tokens=route.max_tokens, messages=messages,
                                      dynamic_system=dynamic_system, stable_system=stable_system)
     except claude_tutor.TutorError:
         if linked_attempted:
-            return {'kind': 'fallback', 'skip_linked': True}
+            return {'kind': 'fallback', 'skip_linked': True, 'prefer_groq': openai_attempted}
         raise
     cost = record_spend(user.id, provider="anthropic", model=result.model, usage=result.usage,
                         source=SOURCE_PLATFORM, purpose="tutor", tier=route.tier)

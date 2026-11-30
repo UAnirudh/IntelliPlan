@@ -706,6 +706,7 @@ def chat(
     single_attempt: bool = False,
     prefer_linked_openai: bool = False,
     include_linked: bool = True,
+    prefer_platform_groq: bool = False,
 ) -> str:
     """Chat completion, walking this tier's model chain until one answers.
 
@@ -731,6 +732,9 @@ def chat(
         # the linked OpenAI key. Stable sort keeps each provider's tier order.
         order = {"openai": 0, "groq": 1}
         chain.sort(key=lambda step: order.get(step[0], 2))
+    if prefer_platform_groq:
+        # Reorder only providers already allowed by model_chain; never add one.
+        chain.sort(key=lambda step: 0 if step[0] == 'groq' and not step[2] else 1)
     if single_attempt:
         chain = chain[:1]
     if not chain:

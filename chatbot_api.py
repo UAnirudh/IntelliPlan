@@ -100,7 +100,7 @@ def _model_tier(model: str) -> str:
 
 
 def _llm_chat(model, messages, temperature=0.7, max_tokens=512, response_format=None,
-              plan='free', skip_linked=False):
+              plan='free', skip_linked=False, prefer_platform_groq=False):
     """Route a chat completion to Ollama (if configured) or Gemini/Groq.
 
     Returns the plain string reply. Raises if the backing call fails so callers
@@ -124,6 +124,7 @@ def _llm_chat(model, messages, temperature=0.7, max_tokens=512, response_format=
         response_format=response_format,
         plan=plan,
         **linked_options,
+        **({'prefer_platform_groq': True} if prefer_platform_groq else {}),
     )
 
 chatbot_bp = Blueprint('chatbot', __name__)
@@ -1608,7 +1609,8 @@ def _premium_tutor_turn(system_messages, recent, skip_clarify):
         return premium_glue.tutor_turn(current_user, stable_system=stable, dynamic_system=dynamic,
                                        messages=recent, force_answer=skip_clarify)
     except premium_glue.BudgetExhausted as exc:
-        return {'kind': 'fallback', 'budget_exhausted': True, 'skip_linked': exc.linked_attempted}
+        return {'kind': 'fallback', 'budget_exhausted': True, 'skip_linked': exc.linked_attempted,
+                'prefer_groq': exc.openai_attempted}
     except premium_glue.TutorPolicyChanged:
         raise
     except claude_tutor.TutorError as exc:
@@ -1765,6 +1767,7 @@ def tutor():
                 max_tokens=min(wanted, decision.max_output_tokens),
                 plan=decision.plan,
                 **({'skip_linked': True} if premium and premium.get('skip_linked') else {}),
+                **({'prefer_platform_groq': True} if premium and premium.get('prefer_groq') else {}),
             ).strip()
         if not reply:
             raise AIUnavailable('Tutor generation returned an empty reply.')

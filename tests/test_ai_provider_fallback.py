@@ -71,6 +71,19 @@ def test_command_center_uses_linked_openai_then_allowed_groq(monkeypatch, linked
     assert calls == (["openai", "groq"] if linked_openai else ["claude"])
 
 
+
+def test_prefer_platform_groq_does_not_add_an_unavailable_provider(monkeypatch):
+    calls = []
+    monkeypatch.setattr(ai_provider, '_linked_steps', lambda tier: pytest.fail('Linked keys were excluded'))
+    monkeypatch.setattr(ai_provider, '_apply_account_hooks', lambda plan: 'free')
+    monkeypatch.setattr(ai_provider, 'model_chain', lambda tier, plan: [('gemini', 'synthetic-model')])
+    monkeypatch.setattr(ai_provider, '_provider_still_allowed', lambda provider: True)
+    monkeypatch.setattr(ai_provider, '_gemini_chat', lambda *a, **k: calls.append('gemini') or 'answer')
+    monkeypatch.setattr(ai_provider, '_groq_chat', lambda *a, **k: pytest.fail('Groq is not available'))
+    assert ai_provider.chat(MSGS, include_linked=False, prefer_platform_groq=True) == 'answer'
+    assert calls == ['gemini']
+
+
 @pytest.mark.parametrize('groq_allowed', [True, False])
 def test_linked_openai_failure_respects_groq_processing_policy(monkeypatch, groq_allowed):
     """A configured fallback is not permission to send a student's request."""

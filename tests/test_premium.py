@@ -471,10 +471,12 @@ def test_failed_linked_key_is_not_retried_before_platform_fallback(client, tutor
     monkeypatch.setattr(chatbot_api, "_llm_chat", tutor_env["real_llm_chat"])
     monkeypatch.setattr(chatbot_api, "_use_ollama", lambda: False)
     monkeypatch.setattr(ai_provider, "_linked_steps", lambda tier: [("openai", "synthetic", "synthetic-key")])
-    monkeypatch.setattr(ai_provider, "model_chain", lambda tier, plan: [("groq", "synthetic-groq")])
+    monkeypatch.setattr(ai_provider, "model_chain", lambda tier, plan: [
+        ("gemini", "synthetic-gemini"), ("groq", "synthetic-groq")])
     monkeypatch.setattr(ai_provider, "_provider_still_allowed", lambda provider: groq_allowed)
     monkeypatch.setattr(ai_provider, "_apply_account_hooks", lambda plan: "free")
     monkeypatch.setattr(ai_provider, "_openai_chat", duplicate)
+    monkeypatch.setattr(ai_provider, "_gemini_chat", lambda *a, **k: calls.append('gemini') or 'unexpected')
     monkeypatch.setattr(ai_provider, "_groq_chat", groq)
 
     response = ask(client, "Explain the water cycle in simple terms.")
@@ -492,6 +494,43 @@ def test_failed_linked_key_is_not_retried_before_platform_fallback(client, tutor
         assert calls == ["linked-openai"]
     with App.app.app_context():
         assert LinkedAIAccount.query.filter_by(user_id=uid).one().status == "active"
+
+
+
+def test_linked_openai_uses_local_routing_before_answering(client, tutor_env, monkeypatch):
+    monkeypatch.setenv('BYOK_ENABLED', '1')
+    uid = _user(client, tier=None)
+    with App.app.app_context():
+        db.session.add(LinkedAIAccount(user_id=uid, provider='openai', api_key='synthetic-key'))
+        db.session.commit()
+    monkeypatch.setattr(premium_glue, '_classifier', lambda uid: pytest.fail('Hosted routing must not run'))
+    calls = []
+    monkeypatch.setattr(byok, 'chat', lambda provider, *a, **k: calls.append(provider) or byok.ByokResult(
+        'Synthetic answer.', 'synthetic-openai', pricing.Usage(input_tokens=10, output_tokens=10)))
+    response = ask(client, 'Explain the water cycle in simple terms.')
+    assert response.status_code == 200
+    assert response.json['reply'] == 'Synthetic answer.'
+    assert response.json['premium']['provider'] == 'openai'
+    assert calls == ['openai']
+
+
+def test_other_linked_providers_keep_the_existing_classifier(client, tutor_env, monkeypatch):
+    monkeypatch.setenv('BYOK_ENABLED', '1')
+    uid = _user(client, tier=None)
+    with App.app.app_context():
+        db.session.add(LinkedAIAccount(user_id=uid, provider='groq', api_key='synthetic-key'))
+        db.session.commit()
+    calls = []
+    def classifier(messages):
+        calls.append('classifier')
+        return json.dumps({'tier': 'quick', 'difficulty': 1, 'needs_clarification': False})
+    monkeypatch.setattr(premium_glue, '_classifier', lambda uid: classifier)
+    monkeypatch.setattr(byok, 'chat', lambda *a, **k: byok.ByokResult(
+        'Synthetic answer.', 'synthetic-groq', pricing.Usage(input_tokens=10, output_tokens=10)))
+    response = ask(client, 'Explain the water cycle in simple terms.')
+    assert response.status_code == 200
+    assert response.json['reply'] == 'Synthetic answer.'
+    assert calls == ['classifier']
 
 
 def test_a_linked_key_answers_without_touching_the_budget(client, tutor_env, monkeypatch):
