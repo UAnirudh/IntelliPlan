@@ -110,8 +110,10 @@ def verify(provider: str, key: str, *, session: Any = None) -> Check:
     except requests.RequestException as exc:
         logger.info("byok verify for %s could not connect: %s", provider, type(exc).__name__)
         return Check(False, "Couldn't reach the provider. Try again in a minute.")
-    if r.status_code in (401, 403):
+    if r.status_code == 401:
         return Check(False, "The provider rejected that key.", key_invalid=True)
+    if r.status_code == 403:
+        return Check(False, "The provider denied access. Check the key's permissions and account settings.")
     if r.status_code == 429:
         # A rate-limited key is a real key.
         return Check(True, "Linked. The provider says this key is rate limited right now.")
@@ -177,8 +179,12 @@ def chat(provider: str, key: str, *, tier: str, messages: list[dict],
     except requests.RequestException as exc:
         raise claude_tutor.TutorError(f"could not reach {provider}") from exc
 
-    if r.status_code in (401, 403):
+    if r.status_code == 401:
         raise claude_tutor.TutorError(f"{provider} rejected the key", key_invalid=True)
+    if r.status_code == 403:
+        # A valid key can lack access to a particular model or resource.
+        # Do not disable the whole linked account on a permission failure.
+        raise claude_tutor.TutorError(f"{provider} denied access to this request")
     if r.status_code >= 400:
         raise claude_tutor.TutorError(f"{provider} returned {r.status_code}")
     try:

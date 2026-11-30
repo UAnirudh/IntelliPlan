@@ -228,6 +228,12 @@ def test_a_rejected_key_is_reported_as_invalid():
     assert not check.ok and check.key_invalid
 
 
+def test_key_verification_reports_forbidden_as_an_access_problem():
+    check = byok.verify('openai', 'sk-' + 'a' * 40, session=_Http(403))
+    assert not check.ok and not check.key_invalid
+    assert 'permissions' in check.message
+
+
 def test_a_working_key_verifies_without_spending_tokens():
     http = _Http(200)
     assert byok.verify("groq", "gsk_" + "a" * 40, session=http).ok
@@ -466,6 +472,33 @@ def test_malformed_openai_json_falls_back_without_duplicate_request(client, tuto
     response = ask(client, 'Explain the water cycle in simple terms.')
     assert response.status_code == 200
     assert response.json['reply'] == 'Fallback answer.'
+    assert calls == ['openai', 'groq']
+    with App.app.app_context():
+        assert LinkedAIAccount.query.filter_by(user_id=uid).one().status == 'active'
+
+
+def test_model_permission_failure_keeps_linked_key_and_uses_allowed_fallback(client, tutor_env, monkeypatch):
+    import ai_provider
+    monkeypatch.setenv('BYOK_ENABLED', '1')
+    uid = _user(client, tier=None)
+    with App.app.app_context():
+        db.session.add(LinkedAIAccount(user_id=uid, provider='openai', api_key='synthetic-key'))
+        db.session.commit()
+    calls = []
+
+    def forbidden(*args, **kwargs):
+        calls.append('openai')
+        return SimpleNamespace(status_code=403)
+
+    monkeypatch.setattr(byok.requests, 'post', forbidden)
+    monkeypatch.setattr(chatbot_api, '_llm_chat', tutor_env['real_llm_chat'])
+    monkeypatch.setattr(chatbot_api, '_use_ollama', lambda: False)
+    monkeypatch.setattr(ai_provider, '_apply_account_hooks', lambda plan: 'free')
+    monkeypatch.setattr(ai_provider, 'model_chain', lambda tier, plan: [('groq', 'synthetic')])
+    monkeypatch.setattr(ai_provider, '_provider_still_allowed', lambda provider: True)
+    monkeypatch.setattr(ai_provider, '_groq_chat', lambda *a, **k: calls.append('groq') or 'Fallback answer.')
+    response = ask(client, 'Explain the water cycle in simple terms.')
+    assert response.status_code == 200 and response.json['reply'] == 'Fallback answer.'
     assert calls == ['openai', 'groq']
     with App.app.app_context():
         assert LinkedAIAccount.query.filter_by(user_id=uid).one().status == 'active'
