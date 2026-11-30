@@ -51,6 +51,34 @@ def test_grade_parser_uses_an_explicit_k_to_college_level(raw, expected):
     assert checks.parse_grade(raw) == expected
 
 
+
+def test_review_policy_blocks_practice_and_preissued_check_mutations(client, monkeypatch):
+    from intelliplan.learning import policy
+
+    uid = _sign_in(client, age=20)
+    _grade(client, 'Grade 7')
+    issued = client.post('/api/tutor/adaptive/check', json={'area': 'math'})
+    assert issued.status_code == 200
+    challenge = issued.json
+    original = policy.decision
+    monkeypatch.setattr(policy, 'decision', lambda user, key: (
+        (False, 'institution_policy') if key == 'review' else original(user, key)))
+
+    for method, path, data in [
+        ('post', '/api/tutor/adaptive/check', {'area': 'math'}),
+        ('get', '/api/tutor/adaptive/check/path', None),
+        ('post', '/api/tutor/adaptive/check/hint', {'token': challenge['token']}),
+        ('post', '/api/tutor/adaptive/check/answer', {
+            'token': challenge['token'], 'answer': get_item(challenge['item']['id']).answer}),
+    ]:
+        response = getattr(client, method)(path, **({'json': data} if data is not None else {}))
+        assert response.status_code == 403
+        assert response.json['feature'] == 'review'
+    with App.app.app_context():
+        assert checks._counts(uid) == {}
+        assert db.session.execute(checks.HINT.select().where(checks.HINT.c.owner_id == uid)).first() is None
+
+
 def test_check_requires_signed_in_age_and_parent_consent(client):
     request = {'area': 'math'}
     assert client.post('/api/tutor/adaptive/check', json=request).status_code == 401

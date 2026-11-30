@@ -685,6 +685,10 @@ def test_beta_policy_overrides_platform_admin(client, monkeypatch):
     ('pet', '/api/pet/care', 'post'),
     ('balance', '/api/balance/prefs', 'post'),
     ('command_center', '/api/plani/agent', 'post'),
+    ('review', '/api/tutor/adaptive/check', 'post'),
+    ('review', '/api/tutor/adaptive/check/path', 'get'),
+    ('review', '/api/tutor/adaptive/check/hint', 'post'),
+    ('review', '/api/tutor/adaptive/check/answer', 'post'),
 ])
 def test_individual_district_tool_denial_blocks_direct_requests(client, monkeypatch, feature, path, method):
     uid = user(client, monkeypatch)

@@ -18,7 +18,7 @@ SURFACES = {
     'command_center': ('/command-center', '/api/plani/agent'),
     'tutor': ('/tutor', '/api/tutor', '/api/chatbot', '/api/plani', '/api/onboarding/chat', '/writing', '/math', '/api/writing', '/api/math', '/api/media', '/extractor', '/api/extractor', '/api/tasks/extract', '/tools/text-dissector', '/api/text-dissector'),
     'study': ('/study', '/api/study-hub', '/api/deepstudy', '/api/active', '/active', '/foundations', '/api/primer', '/api/lessons', '/lessons', '/api/breakdown/start'),
-    'review': ('/learn', '/api/flashcards', '/flashcards'),
+    'review': ('/learn', '/api/flashcards', '/flashcards', '/api/tutor/adaptive/check'),
     'focus': ('/focus', '/api/focus', '/api/focus-shield', '/extension/focus', '/uploads/focus-alarm'),
     'scheduler': ('/scheduler', '/schedule', '/generate_schedule', '/api/scheduler', '/api/schedule', '/api/today', '/api/next-action', '/api/adjust', '/api/v1/schedule', '/extension/schedule', '/api/followthrough'),
     'canvas': ('/login/canvas', '/oauth/canvas', '/api/canvas'),
