@@ -531,6 +531,43 @@ def test_a_session_can_be_started_with_no_schedule_whatsoever(client, student):
     assert session["planned_minutes"] == 25
 
 
+
+def test_late_heartbeats_cannot_reverse_pause_or_resume(client, student):
+    started = client.post('/api/active/start', json={'title': 'Synthetic task', 'planned_minutes': 25})
+    assert started.status_code == 201
+    session_id = started.json['session']['id']
+    from datetime import timedelta
+    with App.app.app_context():
+        row = db.session.get(App.ActiveSession, session_id)
+        row.started_at = row.started_at - timedelta(minutes=1)
+        db.session.commit()
+    path = f'/api/active/{session_id}/heartbeat'
+
+    def heartbeat(state, count, active):
+        response = client.post(path, json={'state': state, 'pause_count': count, 'active_seconds': active})
+        assert response.status_code == 200
+        return response.json['session']
+
+    assert heartbeat('paused', 1, 10)['state'] == 'paused'
+    late_running = heartbeat('running', 0, 8)
+    assert late_running['state'] == 'paused' and late_running['active_seconds'] == 10
+    assert heartbeat('running', 1, 15)['state'] == 'running'
+    late_paused = heartbeat('paused', 1, 10)
+    assert late_paused['state'] == 'running' and late_paused['active_seconds'] == 15
+    assert heartbeat('paused', 2, 20)['state'] == 'paused'
+    assert heartbeat('running', 1, 15)['state'] == 'paused'
+    current = client.get('/api/active/current').json['session']
+    assert current['state'] == 'paused' and current['pause_count'] == 2
+
+
+
+def test_legacy_heartbeat_without_pause_count_can_pause_and_resume(client, student):
+    started = client.post('/api/active/start', json={'title': 'Synthetic task', 'planned_minutes': 25})
+    path = f"/api/active/{started.json['session']['id']}/heartbeat"
+    assert client.post(path, json={'state': 'paused'}).json['session']['state'] == 'paused'
+    assert client.post(path, json={'state': 'running'}).json['session']['state'] == 'running'
+
+
 def test_the_ad_hoc_session_becomes_the_current_one(client, student):
     client.post("/api/active/start",
                 json={"title": "Chemistry problems", "planned_minutes": 45})

@@ -148,7 +148,18 @@ class ActiveSessionRepository:
         if progress_percent is not None:
             updates['progress_percent'] = max(0, min(100, int(progress_percent)))
         if state in ("running", "paused"):
-            updates['state'] = state
+            if pause_count is None:
+                # Compatibility with older clients that do not send a count.
+                updates['state'] = state
+            else:
+                # Each pause increments the counter; resume keeps that count.
+                # This produces running(0), paused(1), running(1), paused(2), ...
+                # in strictly increasing order, even if requests arrive late.
+                current_count = func.coalesce(self._model.pause_count, 0)
+                current_order = current_count * 2 + case(
+                    (self._model.state == 'running', 1), else_=0)
+                incoming_order = max(0, int(pause_count)) * 2 + (1 if state == 'running' else 0)
+                updates['state'] = case((current_order <= incoming_order, state), else_=self._model.state)
         if enable_focus:
             updates['focus_enabled'] = True
         changed = self._session.query(self._model).filter(
