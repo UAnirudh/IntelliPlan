@@ -31,3 +31,16 @@ test('non-Canvas assignment links are not pulled from other sources', () => {
   assert.equal(instructions({ source: 'manual', description: 'Personal notes',
     resource_links: ['https://example.test/unexpected'] }).display, 'Personal notes');
 });
+
+test('long instructions do not hide or truncate resource links', () => {
+  const link = 'https://school.example/worksheet?signature=' + 'x'.repeat(800);
+  const text = instructions({ source: 'canvas', description: 'a'.repeat(12010), resource_links: [link] }).display;
+  assert.equal(text, 'a'.repeat(12000) + '\nLinked resources:\n' + link);
+});
+
+test('resource links stay whole and bounded even for unexpected client data', () => {
+  const first = 'https://school.example/' + 'x'.repeat(3000);
+  const second = 'https://school.example/' + 'y'.repeat(1000);
+  const text = instructions({ source: 'canvas', resource_links: [first, second] }).display;
+  assert.equal(text, 'Linked resources:\n' + first);
+});

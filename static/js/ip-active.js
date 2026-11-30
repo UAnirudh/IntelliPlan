@@ -731,13 +731,18 @@
 
   function assignmentInstructions(block) {
     var row = linkedAssignment(block);
-    var text = baseAssignmentInstructions(block);
+    var text = baseAssignmentInstructions(block).slice(0, 12000);
     var links = (row && row.source === 'canvas' && row.resource_links) || (block && block.resource_links) || [];
     if (Array.isArray(links)) {
-      links = links.filter(function (link) { return typeof link === 'string' && resourceAddress(link); });
+      var used = 0;
+      links = links.filter(function (link) {
+        if (typeof link !== 'string' || !resourceAddress(link) || used + link.length + 1 > 4000) return false;
+        used += link.length + 1;
+        return true;
+      });
       if (links.length) text += (text ? '\n' : '') + 'Linked resources:\n' + links.join('\n');
     }
-    return text.slice(0, 12000);
+    return text;
   }
 
   function paintInstructions() {
