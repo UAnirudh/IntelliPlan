@@ -106,6 +106,54 @@ def test_pagination_cannot_escape_course():
     assert len(adapter.calls) == 1
 
 
+
+def test_active_study_parallel_fetch_stays_in_the_approved_course():
+    import canvas_helper
+    from unittest.mock import patch
+
+    class CourseAdapter(Capture):
+        def send(self, request, **kwargs):
+            if request.path_url.startswith('/api/v1/courses/4716/assignments'):
+                self.payload = [{'id': 17, 'name': 'Synthetic assignment'}]
+            else:
+                self.payload = {'id': 4716, 'name': 'Synthetic course'}
+            return super().send(request, **kwargs)
+
+    adapter = CourseAdapter()
+    client = connection(adapter)
+    with patch.object(canvas_helper.requests, 'get', client.get):
+        courses, checklist = canvas_helper.fetch_assignment_overview(
+            ORIGIN + '/api/v1', {'Authorization': 'Bearer synthetic'}, budget=3)
+        assert courses == [{'id': 4716, 'name': 'Synthetic course'}]
+        assert checklist == set()
+        assignments, complete = canvas_helper.fetch_course_assignment_lists(
+            ORIGIN + '/api/v1', {'Authorization': 'Bearer synthetic'}, [4716], budget=3)
+    assert complete
+    assert assignments == {4716: [{'id': 17, 'name': 'Synthetic assignment'}]}
+    paths = [request.path_url for request in adapter.calls]
+    assert len(paths) == 2
+    assert paths[0] == '/api/v1/courses/4716'
+    assert paths[1].startswith('/api/v1/courses/4716/assignments?')
+    assert all('/planner/' not in path for path in paths)
+
+
+
+def test_active_study_rejects_paginated_escape_from_approved_course():
+    import canvas_helper
+    from unittest.mock import patch
+
+    adapter = Capture(payload=[{'id': 17, 'name': 'Synthetic assignment'}], headers={
+        'Link': f'<{ORIGIN}/api/v1/courses/999/assignments?page=2>; rel="next"'})
+    client = connection(adapter)
+    with patch.object(canvas_helper.requests, 'get', client.get):
+        assignments, complete = canvas_helper.fetch_course_assignment_lists(
+            ORIGIN + '/api/v1', {'Authorization': 'Bearer synthetic'}, [4716], budget=3)
+    assert assignments == {}
+    assert complete is False
+    assert len(adapter.calls) == 1
+    assert adapter.calls[0].path_url.startswith('/api/v1/courses/4716/assignments?')
+
+
 def test_redirect_is_not_followed():
     adapter = Capture(status=302, headers={'Location': ORIGIN + '/api/v1/courses/999'})
     with pytest.raises(pilot.PilotBlocked):
