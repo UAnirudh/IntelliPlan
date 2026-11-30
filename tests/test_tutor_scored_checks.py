@@ -119,6 +119,46 @@ def test_correct_dollar_format_is_recorded_as_independent_practice(client):
     assert response.json['practice']['independent_correct'] == 1
 
 
+
+def test_planner_uses_only_permitted_owner_scored_practice(client, monkeypatch):
+    from flask_login import login_user
+    from intelliplan.learning import policy
+
+    uid = _sign_in(client, age=20)
+    _grade(client, 'Grade 7')
+    challenge = client.post('/api/tutor/adaptive/check', json={'area': 'math'}).json
+    answer = client.post('/api/tutor/adaptive/check/answer', json={
+        'token': challenge['token'], 'answer': get_item(challenge['item']['id']).answer})
+    assert answer.status_code == 200 and answer.json['correct'] is True
+    with App.app.test_request_context():
+        user = db.session.get(User, uid)
+        user.ai_personalization_opt_in = True
+        db.session.add(App.ConceptMastery(user_id=uid, subject='Synthetic', topic='Synthetic',
+                                         concept='legacy unverified', mastery_score=1.0))
+        db.session.commit()
+        login_user(user)
+        assert policy.decision(user, 'review')[0]
+        result = App._planner_concept_mastery(uid)
+        assert challenge['skill']['title'].lower() in result
+        assert result[challenge['skill']['title'].lower()] == pytest.approx(2 / 3, abs=.002)
+        assert 'legacy unverified' not in result
+        assert App._planner_concept_mastery(uid + 1000000) == {}
+        original_evidence = checks.evidence
+        def revoke_during_read(owner_id, grade):
+            rows = original_evidence(owner_id, grade)
+            user.ai_personalization_opt_in = False
+            db.session.commit()
+            return rows
+        monkeypatch.setattr(checks, 'evidence', revoke_during_read)
+        assert App._planner_concept_mastery(uid) == {}
+        monkeypatch.setattr(checks, 'evidence', original_evidence)
+        user.ai_personalization_opt_in = False
+        assert App._planner_concept_mastery(uid) == {}
+        user.ai_personalization_opt_in = True
+        monkeypatch.setattr(policy, 'decision', lambda *args: (False, 'restricted'))
+        assert App._planner_concept_mastery(uid) == {}
+
+
 def test_hint_marks_answer_assisted_and_wrong_answer_prompts_repair(client):
     _sign_in(client)
     _grade(client, 'Grade 9')

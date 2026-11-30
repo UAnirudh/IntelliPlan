@@ -12919,20 +12919,43 @@ def _planner_session_rows(uid, gid):
 
 
 def _planner_concept_mastery(uid):
-    """``{concept: mastery}`` so shaky material gets more room."""
-    if not uid:
+    """Use permitted, server-scored practice instead of unproven legacy scores."""
+    if not uid or not flask.has_request_context():
         return {}
     try:
-        rows = ConceptMastery.query.filter(ConceptMastery.user_id == uid).limit(500).all()
+        from intelliplan.learning import policy
+        from adaptive_tutor import checks
+        from math import isfinite
+
+        if not current_user.is_authenticated or int(current_user.id) != int(uid):
+            return {}
+        if not _ai_personalization_enabled(current_user) or not policy.decision(current_user, 'review')[0]:
+            return {}
+        grade = checks.selected_grade(uid)
+        if grade is None:
+            return {}
         out = {}
-        for r in rows:
-            name = (getattr(r, "concept", "") or "").strip().lower()
-            score = getattr(r, "mastery_score", None)
-            if name and score is not None:
-                out[name] = max(0.0, min(1.0, float(score)))
+        for row in checks.evidence(uid, grade):
+            if row.get('source') != 'scored_check':
+                continue
+            name = str(row.get('topic') or '').strip().lower()
+            try:
+                score = float(row.get('mastery_score'))
+            except (TypeError, ValueError):
+                continue
+            if name and isfinite(score):
+                out[name] = max(0.0, min(1.0, score / 100.0))
+        # Do not use evidence if consent or the institution's policy changed
+        # while the practice history was being loaded.
+        policy.invalidate_cache()
+        owner = account_repository().get(uid)
+        if owner is not None and hasattr(owner, '_sa_instance_state'):
+            db.session.refresh(owner)
+        if not owner or not _ai_personalization_enabled(owner) or not policy.decision(owner, 'review')[0]:
+            return {}
         return out
-    except Exception as e:
-        print(f"[planner] concept mastery load failed: {e}")
+    except Exception as exc:
+        app.logger.warning("Planner practice evidence unavailable (%s)", type(exc).__name__)
         return {}
 
 
