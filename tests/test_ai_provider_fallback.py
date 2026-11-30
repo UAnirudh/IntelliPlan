@@ -39,6 +39,16 @@ def test_linked_gemini_key_does_not_supply_minor_contract(monkeypatch):
     monkeypatch.delenv('GEMINI_MINORS_CONTRACT_APPROVED', raising=False)
     assert ai_provider._linked_steps('fast') == []
 
+
+def test_linked_account_lookup_does_not_log_exception_contents(monkeypatch, caplog):
+    def broken_lookup(tier):
+        raise RuntimeError('synthetic-secret-in-database-error')
+
+    monkeypatch.setattr(ai_provider, '_byok_steps', broken_lookup)
+    assert ai_provider._linked_steps('fast') == []
+    assert 'RuntimeError' in caplog.text
+    assert 'synthetic-secret-in-database-error' not in caplog.text
+
 @pytest.mark.parametrize("linked_openai", [True, False])
 def test_command_center_uses_linked_openai_then_allowed_groq(monkeypatch, linked_openai):
     calls = []

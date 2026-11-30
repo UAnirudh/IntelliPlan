@@ -153,7 +153,9 @@ def _linked_steps(tier: str) -> list[tuple[str, str, str]]:
                 and (s[0] != 'gemini' or os.getenv('GEMINI_MINORS_CONTRACT_APPROVED', '').lower()
                      in {'1', 'true', 'yes'})]
     except Exception as exc:
-        logger.warning("linked-account lookup failed: %s", exc)
+        # Database and decryption errors can include bound parameters or
+        # credential material. Keep diagnostics without logging their text.
+        logger.warning("linked-account lookup failed (%s)", type(exc).__name__)
         return []
 
 
