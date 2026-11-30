@@ -16,6 +16,7 @@
   'use strict';
 
   var HEARTBEAT_MS = 15000;
+  var PAUSED_HEARTBEAT_MS = 60000;
 
   var IPA = {
     session: null,       // server row
@@ -460,6 +461,7 @@
     });
     if (session.state === 'paused') {
       IPA.running = false;
+      startPausedHeartbeat();
       setControls('paused');
       status('Paused. Picking up where you left off.');
     } else {
@@ -524,6 +526,13 @@
     if (IPA.heartbeat) { window.clearInterval(IPA.heartbeat); IPA.heartbeat = null; }
   }
 
+  function startPausedHeartbeat() {
+    if (IPA.heartbeat) window.clearInterval(IPA.heartbeat);
+    IPA.heartbeat = window.setInterval(function () {
+      if (IPA.session && !IPA.running && !IPA.saving) sendHeartbeat('paused', false, true);
+    }, PAUSED_HEARTBEAT_MS);
+  }
+
   function togglePause() {
     if (!IPA.session || IPA.saving) return;
     if (IPA.running) {
@@ -537,6 +546,7 @@
       setControls('paused');
       status('Paused.');
       sendHeartbeat('paused');
+      startPausedHeartbeat();
     } else {
       if (IPA.pausedAt) IPA.pausedTotal += Math.max(0, Math.round((Date.now() - IPA.pausedAt) / 1000));
       IPA.pausedAt = 0;
@@ -579,7 +589,7 @@
     }
   }
 
-  function sendHeartbeat(forcedState, enableFocus) {
+  function sendHeartbeat(forcedState, enableFocus, omitFocus) {
     if (!IPA.session) return Promise.resolve();
     var sessionId = IPA.session.id;
     var body = {
@@ -589,7 +599,7 @@
       state: forcedState || (IPA.running ? 'running' : 'paused')
     };
     if (enableFocus === true) body.enable_focus = true;
-    if (IPA.tracker) body.focus = { summary: IPA.tracker.snapshot() };
+    if (IPA.tracker && !omitFocus) body.focus = { summary: IPA.tracker.snapshot() };
     return api('/api/active/' + sessionId + '/heartbeat', {
       method: 'POST', body: JSON.stringify(body)
     }).then(function (data) {
@@ -1327,6 +1337,9 @@
 
     // A navigation may interrupt the ordinary pause request; save again.
     window.addEventListener('pagehide', saveOnPageHide);
+    window.addEventListener('pageshow', function (event) {
+      if (event.persisted && IPA.session && !IPA.running && !IPA.saving) startPausedHeartbeat();
+    });
 
     var params = new URLSearchParams(location.search);
     requestedStudyDate = params.get('date') || '';
