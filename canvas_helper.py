@@ -232,7 +232,7 @@ def get_courses(canvas_url, token):
     return [{"name": c.get("name", "Unknown")} for c in _fetch_courses(canvas_url, token)]
 
 
-def planner_completed_assignments(base, headers, *, require_complete=False):
+def planner_completed_assignments(base, headers, *, require_complete=False, deadline=None):
     """Read the current Canvas user's checklist marks separately from submissions."""
     from school_pilot import enabled
     if enabled():
@@ -240,10 +240,38 @@ def planner_completed_assignments(base, headers, *, require_complete=False):
         return set()
     return {
         str(row["plannable_id"]) for row in _get_list(f"{base}/planner/overrides", headers, timeout=4,
-                             require_complete=require_complete)
+                             require_complete=require_complete, deadline=deadline)
         if isinstance(row, dict) and row.get("plannable_type") == "assignment"
         and row.get("marked_complete") is True and row.get("plannable_id") is not None
     }
+
+
+def fetch_assignment_overview(base, headers, *, budget=8):
+    """Fetch complete courses and checklist marks independently within a wait budget.
+
+    None means a source did not complete. Running HTTP calls may finish after
+    return, but a shared deadline stops their pagination from starting a new page.
+    """
+    from concurrent.futures import ThreadPoolExecutor, wait
+
+    deadline = time.monotonic() + budget
+    pool = ThreadPoolExecutor(max_workers=2)
+    try:
+        course_future = pool.submit(_get_list, f"{base}/courses", headers, 6,
+                                    require_complete=True, deadline=deadline)
+        checklist_future = pool.submit(planner_completed_assignments, base, headers,
+                                       require_complete=True, deadline=deadline)
+        done, _ = wait((course_future, checklist_future), timeout=max(0, deadline - time.monotonic()))
+        def result(future):
+            if future not in done:
+                return None
+            try:
+                return future.result()
+            except Exception:
+                return None
+        return result(course_future), result(checklist_future)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def get_assignments(canvas_url, token):

@@ -13952,51 +13952,49 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                 token = acct_dict["canvas_token"]
                 base = f"{acct_dict['canvas_url']}/api/v1"
                 headers = {"Authorization": f"Bearer {token}"}
-                # Read every course page, with a 6s timeout per request.
-                from canvas_helper import _get_list, fetch_course_assignment_lists, planner_completed_assignments
-                try:
-                    planner_checked = planner_completed_assignments(base, headers, require_complete=True)
-                except Exception as exc:
+                from canvas_helper import fetch_assignment_overview, fetch_course_assignment_lists
+                courses, planner_checked = fetch_assignment_overview(base, headers)
+                if planner_checked is None:
                     canvas_checklist_incomplete = True
                     planner_checked = set()
-                    app.logger.warning("Canvas checklist sync unavailable (%s)", type(exc).__name__)
-                courses = _get_list(f"{base}/courses", headers, timeout=6, require_complete=True)
-                course_map = {c["id"]: c.get("name", "Unknown") for c in courses if isinstance(c, dict) and "id" in c}
-
-                course_lists, canvas_complete = fetch_course_assignment_lists(base, headers, course_map)
-                for course_id, data in course_lists.items():
-                    for a in data:
-                        if not isinstance(a, dict) or not a.get("id"):
-                            continue
-                        due_str = str(a.get("due_at") or "")[:10]
-                        try:
-                            days = (date_type.fromisoformat(due_str) - today).days
-                        except ValueError:
-                            days, due_str = 7, ""
-                        title = a.get("name") or ""
-                        if not title or title in dismissed:
-                            continue
-                        points = a.get('points_possible')
-                        priority = compute_priority(days, points or 0, title)
-                        est_minutes, description = _lms_row_sizing(a, points)
-                        tasks.append({
-                            "id": str(a["id"]),
-                            "submission": a.get('submission'),
-                            "canvas_planner_complete": str(a["id"]) in planner_checked,
-                            "course_id": str(a.get("course_id") or course_id),
-                            "assignment_url": canvas_assignment_url(acct_dict["canvas_url"], course_id, a["id"]),
-                            "title": title,
-                            "course": course_map.get(a.get("course_id"), course_map.get(course_id, "Unknown")),
-                            "due_date": due_str,
-                            "due_at": a.get('due_at'),
-                            "priority": priority,
-                            "points_possible": points,
-                            "source": "canvas",
-                            "study_medium": _canvas_study_medium(a),
-                            "estimated_time": est_minutes,
-                            "description": description,
-                            "difficulty": infer_task_difficulty(points, priority, due_str),
-                        })
+                if courses is None:
+                    canvas_complete = False
+                else:
+                    course_map = {c["id"]: c.get("name", "Unknown") for c in courses if isinstance(c, dict) and "id" in c}
+                    course_lists, canvas_complete = fetch_course_assignment_lists(base, headers, course_map)
+                    for course_id, data in course_lists.items():
+                        for a in data:
+                            if not isinstance(a, dict) or not a.get("id"):
+                                continue
+                            due_str = str(a.get("due_at") or "")[:10]
+                            try:
+                                days = (date_type.fromisoformat(due_str) - today).days
+                            except ValueError:
+                                days, due_str = 7, ""
+                            title = a.get("name") or ""
+                            if not title or title in dismissed:
+                                continue
+                            points = a.get('points_possible')
+                            priority = compute_priority(days, points or 0, title)
+                            est_minutes, description = _lms_row_sizing(a, points)
+                            tasks.append({
+                                "id": str(a["id"]),
+                                "submission": a.get('submission'),
+                                "canvas_planner_complete": str(a["id"]) in planner_checked,
+                                "course_id": str(a.get("course_id") or course_id),
+                                "assignment_url": canvas_assignment_url(acct_dict["canvas_url"], course_id, a["id"]),
+                                "title": title,
+                                "course": course_map.get(a.get("course_id"), course_map.get(course_id, "Unknown")),
+                                "due_date": due_str,
+                                "due_at": a.get('due_at'),
+                                "priority": priority,
+                                "points_possible": points,
+                                "source": "canvas",
+                                "study_medium": _canvas_study_medium(a),
+                                "estimated_time": est_minutes,
+                                "description": description,
+                                "difficulty": infer_task_difficulty(points, priority, due_str),
+                            })
             except Exception as e:
                 canvas_complete = False
                 app.logger.warning("Canvas assignment sync unavailable (%s)", type(e).__name__)

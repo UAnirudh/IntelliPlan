@@ -286,6 +286,54 @@ def test_list_stops_on_a_multi_page_cycle(monkeypatch):
 
 
 
+
+@pytest.mark.parametrize('blocked', ['courses', 'checklist'])
+def test_canvas_overview_returns_other_source_when_one_is_slow(monkeypatch, blocked):
+    import threading
+    import time
+
+    release = threading.Event()
+    finished = threading.Event()
+    calls = []
+
+    def get(url, **kwargs):
+        kind = 'checklist' if '/planner/overrides' in url else 'courses'
+        calls.append((kind, url))
+        if kind == blocked:
+            try:
+                assert release.wait(3)
+                next_url = 'https://x/api/v1/' + ('planner/overrides' if kind == 'checklist' else 'courses') + '?page=2'
+                response = _Resp([], {'next': {'url': next_url}})
+                response.ok = True
+                return response
+            finally:
+                finished.set()
+        data = ([{'id': 7, 'name': 'Synthetic course'}] if kind == 'courses' else
+                [{'plannable_type': 'assignment', 'plannable_id': 11, 'marked_complete': True}])
+        response = _Resp(data)
+        response.ok = True
+        return response
+
+    monkeypatch.delenv('SCHOOL_PILOT', raising=False)
+    monkeypatch.setattr(canvas_helper, 'requests', types.SimpleNamespace(get=get))
+    started = time.monotonic()
+    try:
+        courses, checklist = canvas_helper.fetch_assignment_overview('https://x/api/v1', {}, budget=0.2)
+        assert time.monotonic() - started < 1.5
+        if blocked == 'checklist':
+            assert courses == [{'id': 7, 'name': 'Synthetic course'}]
+            assert checklist is None
+        else:
+            assert courses is None
+            assert checklist == {'11'}
+    finally:
+        release.set()
+        assert finished.wait(3)
+    # The blocked request may finish, but its next page must not be requested.
+    time.sleep(0.05)
+    assert len(calls) == 2
+
+
 def test_course_fetch_returns_at_budget_and_keeps_completed_courses(monkeypatch):
     import threading
     import time
