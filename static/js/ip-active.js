@@ -548,6 +548,37 @@
     }
   }
 
+  function saveOnPageHide() {
+    stopScreen();
+    stopTracker();
+    if ($('ipaFocusToggle').checked) {
+      $('ipaFocusToggle').checked = false;
+      $('ipaFocusNote').textContent = 'Camera check-in stopped when you left. Turn it on to resume.';
+    }
+    if (!IPA.session || IPA.saving) return;
+    if (IPA.running) {
+      IPA.accrued = elapsedSeconds();
+      IPA.pausedAt = Date.now();
+      IPA.pauseCount += 1;
+      stopTicking();
+      setControls('paused');
+      status('Paused while you were away.');
+    }
+    var url = '/api/active/' + IPA.session.id + '/heartbeat';
+    var body = JSON.stringify({ active_seconds: elapsedSeconds(), paused_seconds: IPA.pausedTotal,
+      pause_count: IPA.pauseCount, state: 'paused' });
+    var sent = false;
+    try {
+      sent = navigator.sendBeacon(url, new Blob([body], { type: 'application/json' }));
+    } catch (e) { /* Try keepalive fetch below. */ }
+    if (!sent) {
+      try {
+        fetch(url, { method: 'POST', credentials: 'same-origin', keepalive: true,
+          headers: { 'Content-Type': 'application/json' }, body: body }).catch(function () {});
+      } catch (e) { /* The page is leaving; a later sync can retry. */ }
+    }
+  }
+
   function sendHeartbeat(forcedState, enableFocus) {
     if (!IPA.session) return Promise.resolve();
     var sessionId = IPA.session.id;
@@ -1294,25 +1325,8 @@
       }
     }
 
-    // Last-gasp save. `keepalive` lets the request outlive the page, which
-    // is the difference between a logged session and a phantom one when
-    // someone closes the tab mid-study.
-    window.addEventListener('pagehide', function () {
-      stopScreen();
-      stopTracker();
-      if ($('ipaFocusToggle').checked) {
-        $('ipaFocusToggle').checked = false;
-        $('ipaFocusNote').textContent = 'Camera check-in stopped when you left. Turn it on to resume.';
-      }
-      if (!IPA.session || !IPA.running) return;
-      try {
-        navigator.sendBeacon(
-          '/api/active/' + IPA.session.id + '/heartbeat',
-          new Blob([JSON.stringify({ active_seconds: elapsedSeconds(), state: 'paused' })],
-                   { type: 'application/json' })
-        );
-      } catch (e) { /* nothing useful to do here */ }
-    });
+    // A navigation may interrupt the ordinary pause request; save again.
+    window.addEventListener('pagehide', saveOnPageHide);
 
     var params = new URLSearchParams(location.search);
     requestedStudyDate = params.get('date') || '';
