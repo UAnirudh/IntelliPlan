@@ -538,7 +538,7 @@
       status('Paused.');
       sendHeartbeat('paused');
     } else {
-      if (IPA.pausedAt) IPA.pausedTotal += Math.round((Date.now() - IPA.pausedAt) / 1000);
+      if (IPA.pausedAt) IPA.pausedTotal += Math.max(0, Math.round((Date.now() - IPA.pausedAt) / 1000));
       IPA.pausedAt = 0;
       beginTicking();
       if ($('ipaFocusToggle').checked) startTracker();

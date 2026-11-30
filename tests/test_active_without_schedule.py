@@ -566,6 +566,31 @@ def test_late_heartbeats_cannot_reverse_pause_or_resume(client, student):
 
 
 
+
+def test_heartbeat_bounds_paused_time_without_losing_long_pauses(client, student):
+    from datetime import timedelta
+    started = client.post('/api/active/start', json={'title': 'Synthetic task', 'planned_minutes': 25})
+    session_id = started.json['session']['id']
+    with App.app.app_context():
+        row = db.session.get(App.ActiveSession, session_id)
+        row.started_at = row.started_at - timedelta(minutes=40)
+        db.session.commit()
+    path = f'/api/active/{session_id}/heartbeat'
+    long_pause = client.post(path, json={'state': 'running', 'pause_count': 1, 'paused_seconds': 1800})
+    assert long_pause.status_code == 200
+    assert long_pause.json['session']['paused_seconds'] == 1800
+    impossible = client.post(path, json={'state': 'running', 'pause_count': 1, 'paused_seconds': 999999})
+    assert impossible.status_code == 200
+    bounded = impossible.json['session']['paused_seconds']
+    assert 2400 <= bounded <= 2410
+    negative = client.post(path, json={'state': 'running', 'pause_count': 1, 'paused_seconds': -5})
+    assert negative.json['session']['paused_seconds'] == bounded
+    nonfinite = client.post(path, json={'state': 'running', 'pause_count': 1,
+                                        'paused_seconds': float('inf'), 'active_seconds': float('inf')})
+    assert nonfinite.status_code == 200
+    assert nonfinite.json['session']['paused_seconds'] == bounded
+
+
 def test_finishing_while_paused_records_paused_time(client, student):
     from datetime import timedelta
     started = client.post('/api/active/start', json={'title': 'Synthetic task', 'planned_minutes': 25})

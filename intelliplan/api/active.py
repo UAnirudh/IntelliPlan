@@ -113,7 +113,7 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
         """
         try:
             value = int(claimed)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
         if value < 0:
             return None
@@ -128,7 +128,7 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
         """Bound total paused time by the session's wall time, not active time."""
         try:
             value = int(claimed)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
         if value < 0:
             return None
@@ -240,7 +240,7 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
         row = repo.update_progress(
             row,
             active_seconds=_clamp_elapsed(row, body.get("active_seconds")),
-            paused_seconds=_int_or_none(body.get("paused_seconds")),
+            paused_seconds=_clamp_paused(row, body.get("paused_seconds")),
             pause_count=_int_or_none(body.get("pause_count")),
             progress_percent=_int_or_none(body.get("progress_percent")),
             state=state if state in ("running", "paused") else None,
