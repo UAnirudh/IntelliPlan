@@ -13,7 +13,8 @@ def summarize(attempts, now):
     for attempt in attempts:
         state = states.setdefault(attempt['skill_id'], {
             'attempts': 0, 'correct': 0, 'independent_correct': 0,
-            'recent': deque(maxlen=WINDOW * 2), 'stage': 0, 'due': None,
+            'recent': deque(maxlen=WINDOW * 2), 'recent_items': deque(maxlen=WINDOW),
+            'stage': 0, 'due': None,
             'delayed_successes': 0,
         })
         at = attempt['created_at']
@@ -22,6 +23,7 @@ def summarize(attempts, now):
         state['correct'] += int(bool(attempt['correct']))
         state['independent_correct'] += int(independent)
         state['recent'].append(independent)
+        state['recent_items'].append(attempt.get('item_id'))
         state['last_checked'] = at
         state['last_correct'] = bool(attempt['correct'])
         state['last_assisted'] = bool(attempt['assisted'])
@@ -53,8 +55,10 @@ def summarize(attempts, now):
             move, reason = 'independent', 'The last answer used a hint. Try a new example without the hint.'
         elif state['due'] <= now:
             move, reason = 'review', 'A spaced review is due. Try recalling this skill before looking at an example.'
-        elif len(recent) >= 3 and all(recent[-3:]):
-            move, reason = 'transfer', 'Your last three answers were independently correct. Try applying the idea in a new situation.'
+        elif (len(recent) >= 3 and all(recent[-3:])
+              and all(list(state['recent_items'])[-3:])
+              and len(set(list(state['recent_items'])[-3:])) == 3):
+            move, reason = 'transfer', 'You answered three different practice items correctly without hints. Try applying the idea in a new situation.'
         elif len(recent) >= 3 and sum(recent) / len(recent) < .6:
             move, reason = 'repair', 'Recent answers are mixed. Revisit one small step and explain why it works.'
         else:

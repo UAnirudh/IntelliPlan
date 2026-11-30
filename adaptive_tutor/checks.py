@@ -114,7 +114,7 @@ def _counts(owner_id: int) -> dict[str, dict[str, int]]:
 def _practice_evidence(owner_id: int) -> dict[str, dict[str, Any]]:
     ensure_tables()
     attempts = _db().session.execute(
-        select(ATTEMPT.c.skill_id, ATTEMPT.c.correct, ATTEMPT.c.assisted, ATTEMPT.c.created_at)
+        select(ATTEMPT.c.skill_id, ATTEMPT.c.item_id, ATTEMPT.c.correct, ATTEMPT.c.assisted, ATTEMPT.c.created_at)
         .where(ATTEMPT.c.owner_id == owner_id)
         .order_by(ATTEMPT.c.created_at, ATTEMPT.c.id)
         .execution_options(yield_per=256)

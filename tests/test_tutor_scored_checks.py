@@ -261,6 +261,28 @@ def test_assisted_success_requests_independent_check_and_does_not_leak(client):
     assert other['mode'] == 'diagnostic'
 
 
+
+def test_stored_practice_requires_distinct_items_for_transfer(client):
+    uid = _sign_in(client)
+    with App.app.app_context():
+        checks.ensure_tables()
+        now = datetime.utcnow()
+        for index in range(3):
+            db.session.execute(checks.ATTEMPT.insert().values(
+                owner_id=uid, nonce=uuid4().hex, grade=7, skill_id='g7m0',
+                sequence=index, item_id='same', correct=True, assisted=False,
+                created_at=now + timedelta(seconds=index)))
+        db.session.commit()
+        assert checks._practice_evidence(uid)['g7m0']['next_move'] == 'diagnose'
+        for index in range(3, 6):
+            db.session.execute(checks.ATTEMPT.insert().values(
+                owner_id=uid, nonce=uuid4().hex, grade=7, skill_id='g7m0',
+                sequence=index, item_id=f'item-{index}', correct=True, assisted=False,
+                created_at=now + timedelta(seconds=index)))
+        db.session.commit()
+        assert checks._practice_evidence(uid)['g7m0']['next_move'] == 'transfer'
+
+
 def test_repeating_an_answer_early_does_not_extend_the_review_interval(client, monkeypatch):
     uid = _sign_in(client)
     _grade(client, 'Grade 7')

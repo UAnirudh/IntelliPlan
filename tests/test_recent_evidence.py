@@ -7,9 +7,9 @@ from adaptive_tutor.evidence import summarize
 START = datetime(2026, 1, 1, 12)
 
 
-def attempt(day=0, correct=True, assisted=False, skill='g7m0'):
+def attempt(day=0, correct=True, assisted=False, skill='g7m0', item_id=None):
     return {'skill_id': skill, 'created_at': START + timedelta(days=day),
-            'correct': correct, 'assisted': assisted}
+            'correct': correct, 'assisted': assisted, 'item_id': item_id}
 
 
 def signal(rows, day=0):
@@ -17,13 +17,23 @@ def signal(rows, day=0):
 
 
 def test_recovery_is_not_buried_by_a_large_history_of_misses():
-    rows = [attempt(correct=False) for _ in range(100)] + [attempt() for _ in range(3)]
+    rows = [attempt(correct=False) for _ in range(100)] + [attempt(item_id=str(i)) for i in range(3)]
     result = signal(rows)
     assert result['independent_correct'] == 3 and result['attempts'] == 103
     assert result['next_move'] == 'transfer'
     assert result['recent_independent_correct'] == 3 and result['recent_attempts'] == 6
     assert result['trend'] == 'improving'
     assert result['delayed_successes'] == 0
+
+
+
+def test_transfer_requires_three_different_independent_items():
+    assert signal([attempt(item_id='same') for _ in range(3)])['next_move'] == 'diagnose'
+    assert signal([attempt() for _ in range(3)])['next_move'] == 'diagnose'
+    different = [attempt(item_id=str(i)) for i in range(3)]
+    assert signal(different)['next_move'] == 'transfer'
+    different[-1]['assisted'] = True
+    assert signal(different)['next_move'] == 'independent'
 
 
 def test_a_recent_miss_or_hint_matters_despite_older_successes():
