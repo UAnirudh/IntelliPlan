@@ -181,24 +181,28 @@ def chat(provider: str, key: str, *, tier: str, messages: list[dict],
         raise claude_tutor.TutorError(f"{provider} rejected the key", key_invalid=True)
     if r.status_code >= 400:
         raise claude_tutor.TutorError(f"{provider} returned {r.status_code}")
-    data = r.json()
-    if provider == GEMINI:
-        candidate = (data.get("candidates") or [{}])[0]
-        if candidate.get("finishReason") == "MAX_TOKENS":
-            raise claude_tutor.TutorError("The linked provider returned an incomplete answer.")
-        parts = ((candidate.get("content") or {}).get("parts") or [])
-        text = "".join(p.get("text", "") for p in parts).strip()
-        meta = data.get("usageMetadata") or {}
-        usage = Usage(input_tokens=int(meta.get("promptTokenCount") or 0),
-                      output_tokens=int(meta.get("candidatesTokenCount") or 0))
-    else:
-        choice = (data.get("choices") or [{}])[0]
-        if choice.get("finish_reason") == "length":
-            raise claude_tutor.TutorError("The linked provider returned an incomplete answer.")
-        text = ((choice.get("message") or {}).get("content") or "").strip()
-        u = data.get("usage") or {}
-        usage = Usage(input_tokens=int(u.get("prompt_tokens") or 0),
-                      output_tokens=int(u.get("completion_tokens") or 0))
+    try:
+        data = r.json()
+        if provider == GEMINI:
+            candidate = (data.get("candidates") or [{}])[0]
+            if candidate.get("finishReason") == "MAX_TOKENS":
+                raise claude_tutor.TutorError("The linked provider returned an incomplete answer.")
+            parts = ((candidate.get("content") or {}).get("parts") or [])
+            text = "".join(p.get("text", "") for p in parts).strip()
+            meta = data.get("usageMetadata") or {}
+            usage = Usage(input_tokens=int(meta.get("promptTokenCount") or 0),
+                          output_tokens=int(meta.get("candidatesTokenCount") or 0))
+        else:
+            choice = (data.get("choices") or [{}])[0]
+            if choice.get("finish_reason") == "length":
+                raise claude_tutor.TutorError("The linked provider returned an incomplete answer.")
+            text = ((choice.get("message") or {}).get("content") or "").strip()
+            u = data.get("usage") or {}
+            usage = Usage(input_tokens=int(u.get("prompt_tokens") or 0),
+                          output_tokens=int(u.get("completion_tokens") or 0))
+    except (ValueError, TypeError, AttributeError, KeyError, IndexError, OverflowError) as exc:
+        # Provider response details can contain student text; keep the error safe.
+        raise claude_tutor.TutorError('The linked provider returned an invalid response.') from exc
     if not text:
         raise claude_tutor.TutorError(f"{provider} returned an empty answer")
     return ByokResult(text, model, usage)

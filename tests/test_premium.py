@@ -419,6 +419,58 @@ def test_linked_provider_rejects_cut_off_answers(provider, truncated):
         assert byok.chat(provider, "synthetic-key", **kwargs).text == "Synthetic answer"
 
 
+
+@pytest.mark.parametrize('provider,payload', [
+    ('openai', []), ('groq', {'choices': ['invalid']}),
+    ('openai', {'choices': [{'message': {'content': ['not text']}}]}),
+    ('groq', {'choices': [{'message': {'content': 'answer'}}], 'usage': {'prompt_tokens': 'invalid'}}),
+    ('gemini', {'candidates': ['invalid']}),
+    ('gemini', {'candidates': [{'content': {'parts': [42]}}]}),
+])
+def test_malformed_linked_response_becomes_safe_tutor_error(provider, payload):
+    response = SimpleNamespace(status_code=200, json=lambda: payload)
+    session = SimpleNamespace(post=lambda *a, **k: response)
+    with pytest.raises(claude_tutor.TutorError) as error:
+        byok.chat(provider, 'synthetic-key', tier='quick',
+                  messages=[{'role': 'user', 'content': 'Synthetic question'}],
+                  dynamic_system=[], max_tokens=100, effort='low', claude_model='synthetic', session=session)
+    assert not error.value.key_invalid
+    assert 'invalid response' in str(error.value)
+
+
+def test_malformed_openai_json_falls_back_without_duplicate_request(client, tutor_env, monkeypatch):
+    import ai_provider
+    monkeypatch.setenv('BYOK_ENABLED', '1')
+    uid = _user(client, tier=None)
+    with App.app.app_context():
+        db.session.add(LinkedAIAccount(user_id=uid, provider='openai', api_key='synthetic-key'))
+        db.session.commit()
+    calls = []
+    def invalid_json():
+        raise ValueError('synthetic private text')
+    def post(*args, **kwargs):
+        calls.append('openai')
+        return SimpleNamespace(status_code=200, json=invalid_json)
+    def groq(*args, **kwargs):
+        calls.append('groq')
+        return 'Fallback answer.'
+    monkeypatch.setattr(byok.requests, 'post', post)
+    monkeypatch.setattr(chatbot_api, '_llm_chat', tutor_env['real_llm_chat'])
+    monkeypatch.setattr(chatbot_api, '_use_ollama', lambda: False)
+    monkeypatch.setattr(ai_provider, '_linked_steps', lambda tier: [('openai', 'synthetic', 'synthetic-key')])
+    monkeypatch.setattr(ai_provider, '_apply_account_hooks', lambda plan: 'free')
+    monkeypatch.setattr(ai_provider, 'model_chain', lambda tier, plan: [('groq', 'synthetic')])
+    monkeypatch.setattr(ai_provider, '_provider_still_allowed', lambda provider: True)
+    monkeypatch.setattr(ai_provider, '_openai_chat', lambda *a, **k: pytest.fail('Duplicate OpenAI request'))
+    monkeypatch.setattr(ai_provider, '_groq_chat', groq)
+    response = ask(client, 'Explain the water cycle in simple terms.')
+    assert response.status_code == 200
+    assert response.json['reply'] == 'Fallback answer.'
+    assert calls == ['openai', 'groq']
+    with App.app.app_context():
+        assert LinkedAIAccount.query.filter_by(user_id=uid).one().status == 'active'
+
+
 def test_truncated_linked_openai_answer_falls_back_without_invalidating_key(client, tutor_env, monkeypatch):
     monkeypatch.setenv("BYOK_ENABLED", "1")
     uid = _user(client, tier=None)
