@@ -36,6 +36,27 @@ STAGE_GUIDANCE = {
     "unspecified": "Begin with one brief diagnostic question before choosing difficulty; do not infer ability from age or grade alone.",
 }
 
+_COMMON_WORDS = frozenset({
+    'a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'is', 'of',
+    'on', 'or', 'the', 'to', 'using', 'with',
+})
+
+
+def _matches_focus(topic: Any, focus: str) -> bool:
+    """Conservatively match practice terms without treating substrings as topics."""
+    topic_words = re.findall(r"[a-z0-9]+", str(topic or '').casefold())
+    focus_words = re.findall(r"[a-z0-9]+", focus.casefold())
+    if not topic_words or not focus_words:
+        return False
+    # A full topic phrase is strong evidence, including a one-word topic.
+    width = len(topic_words)
+    if any(focus_words[i:i + width] == topic_words for i in range(len(focus_words) - width + 1)):
+        return True
+    # Otherwise require two substantive words; common grammar alone must not
+    # redirect the lesson to an unrelated past exercise.
+    meaningful = set(topic_words) - _COMMON_WORDS
+    return len(meaningful & set(focus_words)) >= 2
+
 
 def teaching_move(context: dict[str, Any], subject: str = "General",
                   focus_text: str = "") -> dict[str, str | None]:
@@ -49,12 +70,7 @@ def teaching_move(context: dict[str, Any], subject: str = "General",
         and str(row.get("subject") or "").strip().casefold() == requested
     ]
     if focus_text:
-        body = focus_text.casefold()
-        body_words = set(re.findall(r"[a-z0-9]+", body))
-        rows = [row for row in rows if (
-            str(row.get('topic') or '').casefold() in body
-            or len(body_words & set(re.findall(r"[a-z0-9]+", str(row.get('topic') or '').casefold()))) >= 2
-        )]
+        rows = [row for row in rows if _matches_focus(row.get('topic'), focus_text)]
     if not rows:
         return {"kind": "diagnose", "topic": None}
     row = min(rows, key=lambda item: (

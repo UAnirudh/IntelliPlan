@@ -290,6 +290,25 @@ def test_teaching_move_does_not_redirect_to_an_unrelated_checked_topic():
     assert teaching_move(context, 'Math', 'Help me with Reason with percent')['kind'] == 'repair'
 
 
+@pytest.mark.parametrize(('topic', 'question'), [
+    ('Reason with percent', 'Can you reason with me about quadratic equations?'),
+    ('Ratios', 'What are rational numbers?'),
+    ('', 'Help me solve this equation.'),
+])
+def test_teaching_move_does_not_match_common_words_or_substrings(topic, question):
+    context = {'mastery': [{'subject': 'Math', 'topic': topic, 'source': 'scored_check',
+                            'next_move': 'repair'}]}
+    assert teaching_move(context, 'Math', question) == {'kind': 'diagnose', 'topic': None}
+
+
+def test_teaching_move_matches_distinctive_words_and_single_word_topics():
+    context = {'mastery': [{'subject': 'Math', 'topic': 'Reason with percent',
+                            'source': 'scored_check', 'next_move': 'repair'}]}
+    assert teaching_move(context, 'Math', 'How can I reason about percent?')['kind'] == 'repair'
+    context['mastery'][0]['topic'] = 'Fractions'
+    assert teaching_move(context, 'Math', 'Help with fractions!')['kind'] == 'repair'
+
+
 def test_scored_checks_are_labelled_as_small_practice_samples():
     prompt = build_adaptive_prompt(_context())
     assert '1 independent correct of 3 checked attempts' in prompt
