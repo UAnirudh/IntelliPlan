@@ -764,7 +764,8 @@
     var result = $('ipaResourceResult');
     if (!url) result.textContent = 'Enter a secure https link.';
     else if (url === resourceAddress(canvasLink() || '')) result.textContent = 'This is the linked Canvas assignment.';
-    else if (references.some(link => resourceAddress(link.replace(/[).,;]+$/, '')) === url)) {
+    else if (references.some(link => resourceAddress(link) === url ||
+      resourceAddress(link.replace(/[).,;]+$/, '')) === url)) {
       result.textContent = 'This link appears in the instructions. Check the surrounding text for how it may be used.';
     } else {
       result.textContent = 'This link is not listed in the instructions. Check with your teacher before using it.';

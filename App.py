@@ -13977,12 +13977,15 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                             points = a.get('points_possible')
                             priority = compute_priority(days, points or 0, title)
                             est_minutes, description = _lms_row_sizing(a, points)
+                            from intelliplan.services.canvas_instructions import append_resource_links
+                            assignment_url = canvas_assignment_url(acct_dict["canvas_url"], course_id, a["id"])
+                            description = append_resource_links(description, a.get('description'), assignment_url)
                             tasks.append({
                                 "id": str(a["id"]),
                                 "submission": a.get('submission'),
                                 "canvas_planner_complete": str(a["id"]) in planner_checked,
                                 "course_id": str(a.get("course_id") or course_id),
-                                "assignment_url": canvas_assignment_url(acct_dict["canvas_url"], course_id, a["id"]),
+                                "assignment_url": assignment_url,
                                 "title": title,
                                 "course": course_map.get(a.get("course_id"), course_map.get(course_id, "Unknown")),
                                 "due_date": due_str,

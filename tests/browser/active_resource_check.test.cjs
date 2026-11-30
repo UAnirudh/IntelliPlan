@@ -37,3 +37,10 @@ test('resource checks refuse unsafe addresses', () => {
   assert.match(check('http://school.example/read', ''), /secure https/);
   assert.match(check('https://user:password@school.example/read', ''), /secure https/);
 });
+
+
+test('a listed URL ending in punctuation can still match exactly', () => {
+  const assigned = 'https://school.example/read/section(1)';
+  assert.match(check(assigned, `Linked resources:\n${assigned}\n`), /appears in the instructions/);
+  assert.match(check('https://school.example/read/section(2)', `Linked resources:\n${assigned}\n`), /not listed/);
+});

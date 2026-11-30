@@ -88,7 +88,8 @@ def test_active_assignments_use_linked_canvas_and_manual_work(client, student, m
         else:
             data = [
                 {"id": 11, "name": "Write a proof", "due_at": None,
-                 "description": "<p>Explain your proof.</p>", "submission_types": ["online_text_entry"]},
+                 "description": '<p>Explain your proof. <a href="/courses/7/files/3?download=1&amp;v=2">Worksheet</a></p><a href="javascript:alert(1)">Unsafe</a>',
+                 "submission_types": ["online_text_entry"]},
                 {"id": 12, "name": "Worksheet", "due_at": None, "submission_types": ["on_paper"]},
                 {"id": 13, "name": "Quiz", "due_at": None, "submission_types": ["online_quiz"]},
             ]
@@ -104,7 +105,9 @@ def test_active_assignments_use_linked_canvas_and_manual_work(client, student, m
     assert rows["Second course"]["course"] == "Algebra"
     assert rows["Second page"]["course"] == "Geometry"
     proof = rows["Write a proof"]
-    assert proof["description"] == "Explain your proof."
+    assert proof["description"].startswith("Explain your proof. Worksheet Unsafe")
+    assert "https://canvas.example.test/courses/7/files/3?download=1&v=2" in proof["description"]
+    assert "javascript:" not in proof["description"] and "<a " not in proof["description"]
     assert proof["assignment_url"] == "https://canvas.example.test/courses/7/assignments/11"
     assert proof["due_date"] == ""
     assert proof["study_medium"] == "online"
