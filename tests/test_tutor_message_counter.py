@@ -202,6 +202,22 @@ def test_successful_tutor_request_consumes_exactly_one_message(tutor_client, use
     assert _used(user_id) == 1
 
 
+
+def test_tutor_question_records_activity_without_claiming_mastery(tutor_client, user_id, monkeypatch):
+    import learning_graph_glue
+    calls = []
+    _stub_tutor_turn(monkeypatch)
+    monkeypatch.setattr(learning_graph_glue, "_learning_graph_on_tutor_interaction",
+                        lambda *args: calls.append(args))
+    response = tutor_client.post("/api/tutor", json={
+        "messages": [{"role": "user", "content": "I don't understand fractions. Please help."}],
+    })
+    assert response.status_code == 200
+    assert len(calls) == 1
+    assert calls[0][0] == user_id
+    assert calls[0][2] == []
+
+
 def test_provider_failure_releases_the_reserved_message(tutor_client, user_id, monkeypatch):
     from ai_provider import AIUnavailable
 

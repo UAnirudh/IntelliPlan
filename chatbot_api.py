@@ -1802,8 +1802,8 @@ def tutor():
             if _cu.is_authenticated:
                 from learning_graph_glue import _learning_graph_on_tutor_interaction
                 _subject = profile.get('last_subject', 'General')
-                _concepts = [{"topic": _subject, "concept": _subject, "understood": True}]
-                _learning_graph_on_tutor_interaction(int(_cu.id), _subject, _concepts)
+                # A conversation is activity, not evidence of a correct answer.
+                _learning_graph_on_tutor_interaction(int(_cu.id), _subject, [])
         except Exception:
             pass
 

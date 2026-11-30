@@ -118,6 +118,9 @@ class LearningGraphService:
             topic = c.get("topic", subject)
             concept_name = c.get("concept", topic)
             understood = c.get("understood", None)
+            # Unknown or malformed evidence must not change a mastery score.
+            if type(understood) is not bool:
+                continue
             self._concepts.upsert(
                 user_id, subject, topic, concept_name,
                 correct=understood,
