@@ -100,7 +100,7 @@ def _model_tier(model: str) -> str:
 
 
 def _llm_chat(model, messages, temperature=0.7, max_tokens=512, response_format=None,
-              plan='free'):
+              plan='free', skip_linked=False):
     """Route a chat completion to Ollama (if configured) or Gemini/Groq.
 
     Returns the plain string reply. Raises if the backing call fails so callers
@@ -113,7 +113,8 @@ def _llm_chat(model, messages, temperature=0.7, max_tokens=512, response_format=
     # Availability is plan- and tier-specific. A platform Anthropic key is
     # valid for eligible paid requests, but it must not make free requests
     # look ready when their actual model chain is empty (or vice versa).
-    if not ai_available(plan=plan, tier=_model_tier(model)):
+    linked_options = {"include_linked": False} if skip_linked else {}
+    if not ai_available(plan=plan, tier=_model_tier(model), **linked_options):
         raise AIUnavailable('No LLM backend available: set GEMINI_API_KEY, GROQ_API_KEY, or OLLAMA_BASE_URL.')
     return ai_chat(
         messages,
@@ -122,6 +123,7 @@ def _llm_chat(model, messages, temperature=0.7, max_tokens=512, response_format=
         max_tokens=max_tokens,
         response_format=response_format,
         plan=plan,
+        **linked_options,
     )
 
 chatbot_bp = Blueprint('chatbot', __name__)
@@ -1605,8 +1607,8 @@ def _premium_tutor_turn(system_messages, recent, skip_clarify):
     try:
         return premium_glue.tutor_turn(current_user, stable_system=stable, dynamic_system=dynamic,
                                        messages=recent, force_answer=skip_clarify)
-    except premium_glue.BudgetExhausted:
-        return {'kind': 'fallback', 'budget_exhausted': True}
+    except premium_glue.BudgetExhausted as exc:
+        return {'kind': 'fallback', 'budget_exhausted': True, 'skip_linked': exc.linked_attempted}
     except premium_glue.TutorPolicyChanged:
         raise
     except claude_tutor.TutorError as exc:
@@ -1762,6 +1764,7 @@ def tutor():
                 # The firewall's ceiling wins over the feature's preference.
                 max_tokens=min(wanted, decision.max_output_tokens),
                 plan=decision.plan,
+                **({'skip_linked': True} if premium and premium.get('skip_linked') else {}),
             ).strip()
         if not reply:
             raise AIUnavailable('Tutor generation returned an empty reply.')

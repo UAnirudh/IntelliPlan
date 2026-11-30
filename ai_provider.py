@@ -332,7 +332,7 @@ def groq_vision_key() -> str | None:
     return os.getenv("GROQ_VISUAL_API_KEY") or os.getenv("GROQ_API_KEY")
 
 
-def ai_available(plan: str | None = None, tier: Tier = "standard") -> bool:
+def ai_available(plan: str | None = None, tier: Tier = "standard", *, include_linked: bool = True) -> bool:
     """Report whether this request can use at least one permitted provider.
 
     Without a plan, retain the legacy process-wide readiness check for callers
@@ -345,7 +345,7 @@ def ai_available(plan: str | None = None, tier: Tier = "standard") -> bool:
     if plan is None:
         return bool(gemini_available() or groq_api_key() or anthropic_api_key())
     try:
-        if _linked_steps(tier):
+        if include_linked and _linked_steps(tier):
             return True
     except Exception as exc:
         logger.info("linked provider readiness check failed: %s", exc)
@@ -705,6 +705,7 @@ def chat(
     plan: str | None = None,
     single_attempt: bool = False,
     prefer_linked_openai: bool = False,
+    include_linked: bool = True,
 ) -> str:
     """Chat completion, walking this tier's model chain until one answers.
 
@@ -723,7 +724,7 @@ def chat(
     AIUnavailable when nothing is configured or everything failed for some
     other reason. Callers can tell the student which of the two happened.
     """
-    chain: list[tuple[str, str, str | None]] = _linked_steps(tier) + [
+    chain: list[tuple[str, str, str | None]] = (_linked_steps(tier) if include_linked else []) + [
         (p, m, None) for p, m in model_chain(tier, _apply_account_hooks(plan))]
     if prefer_linked_openai and any(provider == "openai" and key for provider, _, key in chain):
         # Preserve the permitted provider list and move Groq directly behind

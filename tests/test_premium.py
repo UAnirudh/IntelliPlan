@@ -294,7 +294,7 @@ def tutor_env(monkeypatch):
     monkeypatch.setattr(chatbot_api, "_record_adaptive_turn", lambda *a: None)
     monkeypatch.setattr(chatbot_api, "_ensure_conversation", lambda *a: {"id": 7, "title": "Chat"})
     monkeypatch.setattr(chatbot_api, "_save_conversation", lambda *a: None)
-    calls = {"claude": [], "free": []}
+    calls = {"claude": [], "free": [], "real_llm_chat": chatbot_api._llm_chat}
 
     def fake_answer(**kw):
         calls["claude"].append(kw)
@@ -431,6 +431,65 @@ def test_truncated_linked_openai_answer_falls_back_without_invalidating_key(clie
     res = ask(client, "Explain the water cycle in simple terms.")
     assert res.status_code == 200
     assert res.json["reply"] == "Free model answer."
+    with App.app.app_context():
+        assert LinkedAIAccount.query.filter_by(user_id=uid).one().status == "active"
+
+
+
+@pytest.mark.parametrize("groq_allowed,spent_budget,platform_fails", [(True, False, False), (False, False, False), (True, True, False), (True, False, True)])
+def test_failed_linked_key_is_not_retried_before_platform_fallback(client, tutor_env, monkeypatch, groq_allowed, spent_budget, platform_fails):
+    import ai_provider
+
+    monkeypatch.setenv("BYOK_ENABLED", "1")
+    uid = _user(client, tier="premium" if spent_budget or platform_fails else None)
+    with App.app.app_context():
+        db.session.add(LinkedAIAccount(user_id=uid, provider="openai", api_key="synthetic-key"))
+        db.session.commit()
+        if spent_budget:
+            premium_glue.record_spend(uid, provider="anthropic", model="claude-opus-5-5",
+                                      usage=pricing.Usage(output_tokens=1_000_000),
+                                      source="platform", purpose="tutor")
+    calls = []
+
+    def linked(*args, **kwargs):
+        calls.append("linked-openai")
+        raise claude_tutor.TutorError("synthetic provider error")
+
+    def duplicate(*args, **kwargs):
+        calls.append("duplicate-openai")
+        return "wrong answer"
+
+    def groq(*args, **kwargs):
+        calls.append("groq")
+        return "Permitted fallback answer."
+
+    monkeypatch.setattr(byok, "chat", linked)
+    if platform_fails:
+        def failed_platform(**kwargs):
+            raise claude_tutor.TutorError("synthetic platform failure")
+        monkeypatch.setattr(claude_tutor, "answer", failed_platform)
+    monkeypatch.setattr(chatbot_api, "_llm_chat", tutor_env["real_llm_chat"])
+    monkeypatch.setattr(chatbot_api, "_use_ollama", lambda: False)
+    monkeypatch.setattr(ai_provider, "_linked_steps", lambda tier: [("openai", "synthetic", "synthetic-key")])
+    monkeypatch.setattr(ai_provider, "model_chain", lambda tier, plan: [("groq", "synthetic-groq")])
+    monkeypatch.setattr(ai_provider, "_provider_still_allowed", lambda provider: groq_allowed)
+    monkeypatch.setattr(ai_provider, "_apply_account_hooks", lambda plan: "free")
+    monkeypatch.setattr(ai_provider, "_openai_chat", duplicate)
+    monkeypatch.setattr(ai_provider, "_groq_chat", groq)
+
+    response = ask(client, "Explain the water cycle in simple terms.")
+    if groq_allowed:
+        assert response.status_code == 200
+        assert response.json["reply"] == "Permitted fallback answer."
+        if spent_budget:
+            assert response.json["premium"]["budget_exhausted"] is True
+        assert calls == ["linked-openai", "groq"]
+        again = ask(client, "Explain evaporation in simple terms.")
+        assert again.status_code == 200
+        assert calls == ["linked-openai", "groq", "linked-openai", "groq"]
+    else:
+        assert response.status_code == 503
+        assert calls == ["linked-openai"]
     with App.app.app_context():
         assert LinkedAIAccount.query.filter_by(user_id=uid).one().status == "active"
 

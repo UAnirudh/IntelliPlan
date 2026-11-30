@@ -417,7 +417,9 @@ def _classifier(user_id: int | None):
 
 
 class BudgetExhausted(RuntimeError):
-    pass
+    def __init__(self, message: str, *, linked_attempted: bool = False):
+        super().__init__(message)
+        self.linked_attempted = linked_attempted
 
 
 def wants_premium_tutor(user: Any) -> bool:
@@ -546,12 +548,14 @@ def _tutor_turn(user: Any, *, stable_system: str, dynamic_system: list[str],
         stable_system + "".join(dynamic_system) + "".join(str(m.get("content", "")) for m in messages))
 
     # 1. The student's own key, if they linked one. Unmetered.
+    linked_attempted = False
     for row in linked:
         if not _provider_allowed(row.provider):
             continue
         route = router.decide(classification, preference=preference, remaining_micro=None,
                               input_tokens=input_tokens)
         try:
+            linked_attempted = True
             result = byok.chat(row.provider, row.api_key, tier=route.tier, messages=messages,
                                stable_system=stable_system, dynamic_system=dynamic_system,
                                max_tokens=route.max_tokens, effort=route.effort,
@@ -571,15 +575,20 @@ def _tutor_turn(user: Any, *, stable_system: str, dynamic_system: list[str],
     # 2. Claude on IntelliPlan's key, within the budget.
     key = _platform_claude_key()
     if plan is None or not key or not _provider_allowed('claude'):
-        return None
+        return {'kind': 'fallback', 'skip_linked': True} if linked_attempted else None
     state = budget_state(user)
     route = router.decide(classification, preference=preference,
                           remaining_micro=state["remaining_micro"], input_tokens=input_tokens)
     if route is None:
-        raise BudgetExhausted("This month's AI budget is used up.")
-    result = claude_tutor.answer(api_key=key, model=route.model, effort=route.effort,
-                                 max_tokens=route.max_tokens, messages=messages,
-                                 dynamic_system=dynamic_system, stable_system=stable_system)
+        raise BudgetExhausted("This month's AI budget is used up.", linked_attempted=linked_attempted)
+    try:
+        result = claude_tutor.answer(api_key=key, model=route.model, effort=route.effort,
+                                     max_tokens=route.max_tokens, messages=messages,
+                                     dynamic_system=dynamic_system, stable_system=stable_system)
+    except claude_tutor.TutorError:
+        if linked_attempted:
+            return {'kind': 'fallback', 'skip_linked': True}
+        raise
     cost = record_spend(user.id, provider="anthropic", model=result.model, usage=result.usage,
                         source=SOURCE_PLATFORM, purpose="tutor", tier=route.tier)
     after = budget_state(user)
