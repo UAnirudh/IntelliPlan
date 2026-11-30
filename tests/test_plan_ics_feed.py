@@ -158,6 +158,8 @@ def test_uids_are_stable_across_fetches():
     uids = lambda s: re.findall(r"^UID:(.*)\r$", s, re.M)
     assert uids(a) == uids(b) and len(set(uids(a))) == len(uids(a))
     # ...and an unchanged plan has an unchanged ETag despite the new DTSTAMP.
+    assert a != b
+    assert plan_feed.content_etag(a).startswith('W/"')
     assert plan_feed.content_etag(a) == plan_feed.content_etag(b)
     changed = plan()
     changed["schedule"][0]["blocks"][0]["start_iso"] = "2026-09-28T15:00:00"
@@ -330,6 +332,11 @@ def test_the_feed_serves_the_plan_without_a_cookie(client, user_id):
 
     again = client.get(feed_path(urls), headers={"If-None-Match": resp.headers["ETag"]})
     assert again.status_code == 304
+    # Existing clients may still have the former strong form cached. GET
+    # compares validators weakly, so both forms (and *) must revalidate.
+    old_tag = resp.headers['ETag'].removeprefix('W/')
+    assert client.get(feed_path(urls), headers={'If-None-Match': old_tag}).status_code == 304
+    assert client.get(feed_path(urls), headers={'If-None-Match': '*'}).status_code == 304
 
 
 def test_the_feed_follows_plan_changes(client, user_id):

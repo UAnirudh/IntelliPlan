@@ -250,7 +250,7 @@ def plan_feed_ics(token: str):
         "X-Robots-Tag": "noindex, nofollow",
         "Referrer-Policy": "no-referrer",
     }
-    if request.if_none_match.contains(etag.strip('"')):
+    if request.if_none_match.contains_weak(etag[3:-1]):
         return Response(status=304, headers=headers)
     return Response(body, status=200, mimetype="text/calendar",
                     headers={**headers, "Content-Type": "text/calendar; charset=utf-8"})

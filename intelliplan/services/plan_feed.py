@@ -322,10 +322,11 @@ def build_plan_calendar(
 
 
 def content_etag(ics_text: str) -> str:
-    """An ETag that ignores DTSTAMP, so an unchanged plan is a 304.
+    """A weak ETag that ignores DTSTAMP, so an unchanged plan is a 304.
 
     DTSTAMP is "when this copy was generated" and changes every request;
-    hashing it in would make every poll look like a change.
+    hashing it in would make every poll look like a change. The validator
+    must be weak because responses with different stamps are not byte-identical.
     """
     body = "\n".join(l for l in ics_text.splitlines() if not l.startswith("DTSTAMP:"))
-    return '"' + hashlib.sha256(body.encode("utf-8")).hexdigest()[:32] + '"'
+    return 'W/"' + hashlib.sha256(body.encode("utf-8")).hexdigest()[:32] + '"'
