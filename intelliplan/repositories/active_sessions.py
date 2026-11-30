@@ -136,9 +136,10 @@ class ActiveSessionRepository:
         clock jumped, must not be able to reduce recorded effort — so
         counters take the maximum of old and new rather than the new value.
         """
-        from sqlalchemy import case, func
+        from sqlalchemy import and_, case, func, or_
 
-        updates = {'updated_at': utcnow()}
+        now = utcnow()
+        updates = {'updated_at': now}
         for name, value in (('active_seconds', active_seconds), ('paused_seconds', paused_seconds),
                             ('pause_count', pause_count)):
             if value is not None:
@@ -148,18 +149,24 @@ class ActiveSessionRepository:
         if progress_percent is not None:
             updates['progress_percent'] = max(0, min(100, int(progress_percent)))
         if state in ("running", "paused"):
+            current_count = func.coalesce(self._model.pause_count, 0)
             if pause_count is None:
                 # Compatibility with older clients that do not send a count.
-                updates['state'] = state
+                accepted = True
             else:
                 # Each pause increments the counter; resume keeps that count.
-                # This produces running(0), paused(1), running(1), paused(2), ...
-                # in strictly increasing order, even if requests arrive late.
-                current_count = func.coalesce(self._model.pause_count, 0)
                 current_order = current_count * 2 + case(
                     (self._model.state == 'running', 1), else_=0)
                 incoming_order = max(0, int(pause_count)) * 2 + (1 if state == 'running' else 0)
-                updates['state'] = case((current_order <= incoming_order, state), else_=self._model.state)
+                accepted = current_order <= incoming_order
+            updates['state'] = case((accepted, state), else_=self._model.state)
+            if state == 'paused':
+                new_pause = or_(self._model.state != 'paused', self._model.paused_at.is_(None))
+                if pause_count is not None:
+                    new_pause = or_(new_pause, current_count < max(0, int(pause_count)))
+                updates['paused_at'] = case((and_(accepted, new_pause), now), else_=self._model.paused_at)
+            else:
+                updates['paused_at'] = case((accepted, None), else_=self._model.paused_at)
         if enable_focus:
             updates['focus_enabled'] = True
         changed = self._session.query(self._model).filter(
@@ -191,6 +198,7 @@ class ActiveSessionRepository:
         *,
         completed: bool,
         active_seconds: int | None = None,
+        paused_seconds: int | None = None,
         progress_percent: int | None = None,
         perceived_difficulty: int | None = None,
         notes: str | None = None,
@@ -212,6 +220,10 @@ class ActiveSessionRepository:
             value = max(0, int(active_seconds))
             previous = func.coalesce(self._model.active_seconds, 0)
             updates['active_seconds'] = case((previous < value, value), else_=previous)
+        if paused_seconds is not None:
+            value = max(0, int(paused_seconds))
+            previous = func.coalesce(self._model.paused_seconds, 0)
+            updates['paused_seconds'] = case((previous < value, value), else_=previous)
         if progress_percent is not None:
             updates['progress_percent'] = max(0, min(100, int(progress_percent)))
         elif completed:

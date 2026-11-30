@@ -88,6 +88,7 @@ def register(db: Any) -> tuple[type, type]:
         #: the number the estimator uses; elapsed clock time is not effort.
         active_seconds = db.Column(db.Integer, default=0)
         paused_seconds = db.Column(db.Integer, default=0)
+        paused_at = db.Column(db.DateTime, nullable=True)
         pause_count = db.Column(db.Integer, default=0)
         #: Student's own answer to "did you finish?" — the ground truth the
         #: timer cannot observe.
@@ -180,6 +181,7 @@ def register(db: Any) -> tuple[type, type]:
                 "ended_at": self.ended_at.isoformat() if self.ended_at else None,
                 "active_seconds": self.active_seconds or 0,
                 "paused_seconds": self.paused_seconds or 0,
+                "paused_at": self.paused_at.isoformat() + "Z" if self.paused_at else None,
                 "pause_count": self.pause_count or 0,
                 "completed_work": bool(self.completed_work),
                 "progress_percent": self.progress_percent or 0,

@@ -548,17 +548,40 @@ def test_late_heartbeats_cannot_reverse_pause_or_resume(client, student):
         assert response.status_code == 200
         return response.json['session']
 
-    assert heartbeat('paused', 1, 10)['state'] == 'paused'
+    paused = heartbeat('paused', 1, 10)
+    assert paused['state'] == 'paused' and paused['paused_at'].endswith('Z')
     late_running = heartbeat('running', 0, 8)
     assert late_running['state'] == 'paused' and late_running['active_seconds'] == 10
-    assert heartbeat('running', 1, 15)['state'] == 'running'
+    assert late_running['paused_at'] == paused['paused_at']
+    resumed = heartbeat('running', 1, 15)
+    assert resumed['state'] == 'running' and resumed['paused_at'] is None
     late_paused = heartbeat('paused', 1, 10)
     assert late_paused['state'] == 'running' and late_paused['active_seconds'] == 15
+    assert late_paused['paused_at'] is None
     assert heartbeat('paused', 2, 20)['state'] == 'paused'
     assert heartbeat('running', 1, 15)['state'] == 'paused'
     current = client.get('/api/active/current').json['session']
     assert current['state'] == 'paused' and current['pause_count'] == 2
 
+
+
+
+def test_finishing_while_paused_records_paused_time(client, student):
+    from datetime import timedelta
+    started = client.post('/api/active/start', json={'title': 'Synthetic task', 'planned_minutes': 25})
+    session_id = started.json['session']['id']
+    with App.app.app_context():
+        row = db.session.get(App.ActiveSession, session_id)
+        row.started_at = row.started_at - timedelta(minutes=20)
+        db.session.commit()
+    paused = client.post(f'/api/active/{session_id}/heartbeat', json={
+        'state': 'paused', 'pause_count': 1, 'active_seconds': 30})
+    assert paused.json['session']['paused_at']
+    result = client.post(f'/api/active/{session_id}/finish', json={
+        'completed': False, 'active_seconds': 30, 'paused_seconds': 300})
+    assert result.status_code == 200
+    with App.app.app_context():
+        assert db.session.get(App.ActiveSession, session_id).paused_seconds == 300
 
 
 def test_legacy_heartbeat_without_pause_count_can_pause_and_resume(client, student):

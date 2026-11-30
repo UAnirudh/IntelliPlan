@@ -427,6 +427,17 @@
     adhocStart: adhocStart,
   };
 
+  function pauseStartFromSession(session, now) {
+    if (session.state !== 'paused') return 0;
+    var parsed = Date.parse(session.paused_at || '');
+    return Number.isFinite(parsed) && parsed <= now ? parsed : now;
+  }
+
+  function pausedSeconds() {
+    return IPA.pausedTotal + (!IPA.running && IPA.pausedAt
+      ? Math.max(0, Math.round((Date.now() - IPA.pausedAt) / 1000)) : 0);
+  }
+
   function resume(session) {
     var planContext = IPA.plan?.block_id && IPA.plan.block_id === session.block_id ? IPA.plan : null;
     IPA.session = session;
@@ -435,6 +446,7 @@
     IPA.difficulty = null;
     IPA.pausedTotal = session.paused_seconds || 0;
     IPA.pauseCount = session.pause_count || 0;
+    IPA.pausedAt = pauseStartFromSession(session, Date.now());
     renderPlan({
       title: session.title,
       label: session.title,
@@ -595,6 +607,7 @@
       body: JSON.stringify({
         completed: !!IPA.finishing,
         active_seconds: elapsedSeconds(),
+        paused_seconds: pausedSeconds(),
         progress_percent: parseInt($('ipaProgress').value, 10),
         perceived_difficulty: IPA.difficulty,
         focus: focusSummary ? { summary: focusSummary } : undefined

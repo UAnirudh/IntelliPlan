@@ -80,6 +80,13 @@ def apply_active_session_migrations(db: Any) -> list[str]:
             db.session.execute(text(f"ALTER TABLE task_feedback ADD COLUMN {clause}source_session_id INTEGER"))
             db.session.commit()
 
+    if "active_sessions" in existing:
+        columns = {col["name"] for col in inspect(db.engine).get_columns("active_sessions")}
+        if "paused_at" not in columns:
+            clause = "IF NOT EXISTS " if db.engine.dialect.name == "postgresql" else ""
+            db.session.execute(text(f"ALTER TABLE active_sessions ADD COLUMN {clause}paused_at TIMESTAMP"))
+            db.session.commit()
+
     wanted = {
         "active_sessions": [
             ("ix_active_sessions_user_started", "active_sessions (user_id, started_at)"),

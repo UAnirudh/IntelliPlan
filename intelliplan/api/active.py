@@ -124,6 +124,19 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
             value = min(value, max(0, wall))
         return min(value, MAX_SESSION_SECONDS)
 
+    def _clamp_paused(row: Any, claimed: Any) -> int | None:
+        """Bound total paused time by the session's wall time, not active time."""
+        try:
+            value = int(claimed)
+        except (TypeError, ValueError):
+            return None
+        if value < 0:
+            return None
+        if row.started_at:
+            wall = int((utcnow() - row.started_at).total_seconds())
+            value = min(value, max(0, wall))
+        return min(value, MAX_SESSION_SECONDS)
+
     # ── page ──────────────────────────────────────────────────────────
 
     @bp.route("/active")
@@ -297,6 +310,7 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
             row,
             completed=completed,
             active_seconds=_clamp_elapsed(row, body.get("active_seconds")),
+            paused_seconds=_clamp_paused(row, body.get("paused_seconds")),
             progress_percent=_int_or_none(body.get("progress_percent")),
             perceived_difficulty=_int_or_none(body.get("perceived_difficulty")),
             notes=_short(body.get("notes"), 2000),
