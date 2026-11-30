@@ -7,6 +7,7 @@ App.py can treat both sources uniformly.
 
 import re
 import time
+from threading import BoundedSemaphore
 import requests
 from urllib.parse import urlparse
 from datetime import datetime, timezone
@@ -38,6 +39,20 @@ _MAX_PAGES = 50
 
 class CanvasListUnavailable(Exception):
     """A complete Canvas list could not be read."""
+
+
+# Timed-out requests can still have an HTTP read running. Bound these reads
+# across Active Study syncs in this process, without queueing more work.
+_active_canvas_reads = BoundedSemaphore(32)
+
+
+def _bounded_canvas_read(fn, *args, **kwargs):
+    if not _active_canvas_reads.acquire(blocking=False):
+        raise CanvasListUnavailable('Canvas sync capacity is temporarily busy.')
+    try:
+        return fn(*args, **kwargs)
+    finally:
+        _active_canvas_reads.release()
 
 
 def _get_list(url, headers, timeout=15, *, require_complete=False, deadline=None):
@@ -135,7 +150,7 @@ def fetch_course_assignment_lists(base, headers, course_ids, *, budget=15, timeo
     try:
         for course_id in ids:
             future = pool.submit(
-                _get_list, f"{base}/courses/{course_id}/assignments?include[]=submission",
+                _bounded_canvas_read, _get_list, f"{base}/courses/{course_id}/assignments?include[]=submission",
                 headers, timeout, require_complete=True, deadline=deadline,
             )
             futures[future] = course_id
@@ -257,9 +272,9 @@ def fetch_assignment_overview(base, headers, *, budget=8):
     deadline = time.monotonic() + budget
     pool = ThreadPoolExecutor(max_workers=2)
     try:
-        course_future = pool.submit(_get_list, f"{base}/courses", headers, 6,
+        course_future = pool.submit(_bounded_canvas_read, _get_list, f"{base}/courses", headers, 6,
                                     require_complete=True, deadline=deadline)
-        checklist_future = pool.submit(planner_completed_assignments, base, headers,
+        checklist_future = pool.submit(_bounded_canvas_read, planner_completed_assignments, base, headers,
                                        require_complete=True, deadline=deadline)
         done, _ = wait((course_future, checklist_future), timeout=max(0, deadline - time.monotonic()))
         def result(future):

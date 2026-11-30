@@ -287,6 +287,59 @@ def test_list_stops_on_a_multi_page_cycle(monkeypatch):
 
 
 
+
+def test_canvas_read_slots_bound_timed_out_syncs_and_recover(monkeypatch):
+    import threading
+
+    slots = threading.BoundedSemaphore(1)
+    release = threading.Event()
+    started = threading.Event()
+    finished = threading.Event()
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        started.set()
+        try:
+            assert release.wait(3)
+            response = _Resp([])
+            response.ok = True
+            return response
+        finally:
+            finished.set()
+
+    monkeypatch.delenv('SCHOOL_PILOT', raising=False)
+    monkeypatch.setattr(canvas_helper, '_active_canvas_reads', slots)
+    monkeypatch.setattr(canvas_helper, 'requests', types.SimpleNamespace(get=get))
+    try:
+        first = canvas_helper.fetch_assignment_overview('https://x/api/v1', {}, budget=0.2)
+        assert started.is_set()
+        assert first == (None, None)
+        assert canvas_helper.fetch_assignment_overview('https://x/api/v1', {}, budget=0.2) == (None, None)
+        assert canvas_helper.fetch_course_assignment_lists('https://x/api/v1', {}, [7], budget=0.2) == ({}, False)
+        assert len(calls) == 1
+    finally:
+        release.set()
+        assert finished.wait(3)
+    # Wait until the finished worker has returned its slot.
+    assert slots.acquire(timeout=3)
+    slots.release()
+    monkeypatch.setattr(canvas_helper, '_active_canvas_reads', threading.BoundedSemaphore(2))
+    courses, checked = canvas_helper.fetch_assignment_overview('https://x/api/v1', {}, budget=1)
+    assert courses == [] and checked == set()
+
+
+def test_canvas_read_slot_is_released_when_a_fetch_fails(monkeypatch):
+    import threading
+
+    monkeypatch.setattr(canvas_helper, '_active_canvas_reads', threading.BoundedSemaphore(1))
+    def fail():
+        raise OSError('synthetic failure')
+    with pytest.raises(OSError):
+        canvas_helper._bounded_canvas_read(fail)
+    assert canvas_helper._bounded_canvas_read(lambda: 'recovered') == 'recovered'
+
+
 @pytest.mark.parametrize('blocked', ['courses', 'checklist'])
 def test_canvas_overview_returns_other_source_when_one_is_slow(monkeypatch, blocked):
     import threading
