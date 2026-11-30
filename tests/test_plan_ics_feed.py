@@ -608,6 +608,32 @@ def test_calendar_rejects_skipped_local_time_and_recovers(client, user_id, monke
     assert client.get('/api/calendar/feed').get_json()['issue'] is None
 
 
+def test_unreadable_start_does_not_publish_partial_calendar(client, user_id, monkeypatch):
+    import calendar_feed_glue
+    import notifications_glue
+
+    data = {'schedule': [{'date': '2026-10-01', 'blocks': [
+        {'block_id': 'synthetic', 'assignment': 'Practice', 'time_slot': '4:00 PM - 4:30 PM'},
+        {'block_id': 'unplaced', 'assignment': 'Not scheduled', 'unplaced': True}]}]}
+    monkeypatch.setattr(calendar_feed_glue, '_calendar_plan', lambda uid: data)
+    monkeypatch.setattr(notifications_glue, '_timezone_for', lambda uid: '')
+    login(client, user_id)
+    path = feed_path(create(client)['urls'])
+    before = client.get(path)
+    assert before.status_code == 200
+    assert 'SUMMARY:Practice' in before.get_data(as_text=True)
+    data['schedule'][0]['blocks'][0]['time_slot'] = 'unreadable'
+    failed = client.get(path, headers={'If-None-Match': before.headers['ETag']})
+    assert failed.status_code == 503 and 'no-store' in failed.headers['Cache-Control']
+    assert 'BEGIN:VCALENDAR' not in failed.get_data(as_text=True)
+    assert client.get('/api/calendar/feed').json['issue'] == {
+        'code': 'invalid_schedule_time', 'date': '2026-10-01'}
+    data['schedule'][0]['blocks'][0]['time_slot'] = '5:00 PM - 5:30 PM'
+    recovered = client.get(path, headers={'If-None-Match': before.headers['ETag']})
+    assert recovered.status_code == 200 and 'DTSTART:20261001T170000' in recovered.get_data(as_text=True)
+    assert client.get('/api/calendar/feed').json['issue'] is None
+
+
 def test_calendar_settings_reports_unavailable_data_without_private_diagnostics(client, user_id, monkeypatch):
     import calendar_feed_glue
 

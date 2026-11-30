@@ -54,9 +54,10 @@ DUE_LOOKBACK_DAYS = 14
 class InvalidCalendarTimeError(ValueError):
     """A plan contains a local time that cannot represent a calendar event."""
 
-    def __init__(self, message: str, day: date):
+    def __init__(self, message: str, day: date, code: str = 'invalid_local_time'):
         super().__init__(message)
         self.day = day
+        self.code = code
 
 
 def ics_escape(text: Any) -> str:
@@ -187,7 +188,8 @@ def _plan_events(schedule_data: Mapping[str, Any], zone, private: bool, link: st
                 continue
             times = _block_times(day_date, block)
             if times is None:
-                continue
+                raise InvalidCalendarTimeError('A scheduled event has no readable start time',
+                                               day_date, 'invalid_schedule_time')
             start, end = times
             try:
                 start_text, end_text = _fmt_dt(start, zone), _fmt_dt(end, zone)

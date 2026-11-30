@@ -121,7 +121,7 @@ def _feed_issue(user_id: int) -> dict[str, str] | None:
             _calendar_plan(user_id), _due_items(user_id),
             tz_name=notifications_glue._timezone_for(user_id), detail='private', now=utcnow())
     except plan_feed.InvalidCalendarTimeError as exc:
-        return {'code': 'invalid_local_time', 'date': exc.day.isoformat()}
+        return {'code': exc.code, 'date': exc.day.isoformat()}
     except Exception as exc:
         logger.warning('calendar status unavailable: %s', type(exc).__name__)
         return {'code': 'unavailable'}

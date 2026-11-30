@@ -2047,11 +2047,15 @@ function calFeedRender(d) {
   const warningLink = document.getElementById('calFeedIssueLink');
   if (warning && warningText && warningLink) {
     warning.hidden = !issue;
-    warningLink.hidden = !issue || issue.code !== 'invalid_local_time';
+    warningLink.hidden = !issue || !['invalid_local_time', 'invalid_schedule_time'].includes(issue.code);
     if (issue && issue.code === 'invalid_local_time') {
       const day = /^\d{4}-\d{2}-\d{2}$/.test(issue.date || '') ? ' on ' + issue.date : '';
       warningText.textContent = 'Your calendar cannot update: a study session' + day +
         ' uses a time skipped by a clock change. Move it to a valid time.';
+    } else if (issue && issue.code === 'invalid_schedule_time') {
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(issue.date || '') ? ' on ' + issue.date : '';
+      warningText.textContent = 'Your calendar cannot update: a study session' + day +
+        ' has no readable start time. Move it to a valid time.';
     } else if (issue) {
       warningText.textContent = 'Calendar status is temporarily unavailable. Try again later.';
     }

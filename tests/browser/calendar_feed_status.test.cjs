@@ -24,6 +24,9 @@ test('calendar settings explain a skipped time and clear the warning after repai
   assert.equal(elements.calFeedIssue.hidden, false);
   assert.equal(elements.calFeedIssueLink.hidden, false);
   assert.match(elements.calFeedIssueText.textContent, /2026-03-08.*clock change/);
+  context.render({...status, issue: {code: 'invalid_schedule_time', date: '2026-03-09'}});
+  assert.equal(elements.calFeedIssueLink.hidden, false);
+  assert.match(elements.calFeedIssueText.textContent, /2026-03-09.*no readable start time/);
   context.render({...status, issue: {code: 'unavailable'}});
   assert.equal(elements.calFeedIssueLink.hidden, true);
   assert.match(elements.calFeedIssueText.textContent, /temporarily unavailable/);
