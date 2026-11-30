@@ -7,7 +7,7 @@ App.py can treat both sources uniformly.
 
 import re
 import time
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Event
 import requests
 from urllib.parse import urlparse
 from datetime import datetime, timezone
@@ -55,7 +55,7 @@ def _bounded_canvas_read(fn, *args, **kwargs):
         _active_canvas_reads.release()
 
 
-def _get_list(url, headers, timeout=15, *, require_complete=False, deadline=None):
+def _get_list(url, headers, timeout=15, *, require_complete=False, deadline=None, cancel_event=None):
     """GET a Canvas list endpoint and return *every* page of it.
 
     Canvas defaults to **ten** items per page. Asking for per_page=100 moves
@@ -75,6 +75,8 @@ def _get_list(url, headers, timeout=15, *, require_complete=False, deadline=None
     seen_urls = set()
 
     for _ in range(_MAX_PAGES):
+        if cancel_event is not None and cancel_event.is_set():
+            break
         remaining = deadline - time.monotonic() if deadline is not None else None
         if remaining is not None and remaining <= 0:
             break
@@ -145,13 +147,14 @@ def fetch_course_assignment_lists(base, headers, course_ids, *, budget=15, timeo
     if not ids:
         return {}, True
     deadline = time.monotonic() + budget
+    cancel_event = Event()
     pool = ThreadPoolExecutor(max_workers=max_workers)
     futures = {}
     try:
         for course_id in ids:
             future = pool.submit(
                 _bounded_canvas_read, _get_list, f"{base}/courses/{course_id}/assignments?include[]=submission",
-                headers, timeout, require_complete=True, deadline=deadline,
+                headers, timeout, require_complete=True, deadline=deadline, cancel_event=cancel_event,
             )
             futures[future] = course_id
         done, pending = wait(futures, timeout=max(0, deadline - time.monotonic()))
@@ -164,7 +167,8 @@ def fetch_course_assignment_lists(base, headers, course_ids, *, budget=15, timeo
                 complete = False
         return rows, complete
     finally:
-        # Waiting for a running request here would defeat the shared deadline.
+        # Prevent running workers from starting another page after we return.
+        cancel_event.set()
         pool.shutdown(wait=False, cancel_futures=True)
 
 
@@ -247,7 +251,7 @@ def get_courses(canvas_url, token):
     return [{"name": c.get("name", "Unknown")} for c in _fetch_courses(canvas_url, token)]
 
 
-def planner_completed_assignments(base, headers, *, require_complete=False, deadline=None):
+def planner_completed_assignments(base, headers, *, require_complete=False, deadline=None, cancel_event=None):
     """Read the current Canvas user's checklist marks separately from submissions."""
     from school_pilot import enabled
     if enabled():
@@ -255,7 +259,7 @@ def planner_completed_assignments(base, headers, *, require_complete=False, dead
         return set()
     return {
         str(row["plannable_id"]) for row in _get_list(f"{base}/planner/overrides", headers, timeout=4,
-                             require_complete=require_complete, deadline=deadline)
+                             require_complete=require_complete, deadline=deadline, cancel_event=cancel_event)
         if isinstance(row, dict) and row.get("plannable_type") == "assignment"
         and row.get("marked_complete") is True and row.get("plannable_id") is not None
     }
@@ -270,12 +274,13 @@ def fetch_assignment_overview(base, headers, *, budget=8):
     from concurrent.futures import ThreadPoolExecutor, wait
 
     deadline = time.monotonic() + budget
+    cancel_event = Event()
     pool = ThreadPoolExecutor(max_workers=2)
     try:
         course_future = pool.submit(_bounded_canvas_read, _get_list, f"{base}/courses", headers, 6,
-                                    require_complete=True, deadline=deadline)
+                                    require_complete=True, deadline=deadline, cancel_event=cancel_event)
         checklist_future = pool.submit(_bounded_canvas_read, planner_completed_assignments, base, headers,
-                                       require_complete=True, deadline=deadline)
+                                       require_complete=True, deadline=deadline, cancel_event=cancel_event)
         done, _ = wait((course_future, checklist_future), timeout=max(0, deadline - time.monotonic()))
         def result(future):
             if future not in done:
@@ -286,6 +291,7 @@ def fetch_assignment_overview(base, headers, *, budget=8):
                 return None
         return result(course_future), result(checklist_future)
     finally:
+        cancel_event.set()
         pool.shutdown(wait=False, cancel_futures=True)
 
 

@@ -288,6 +288,26 @@ def test_list_stops_on_a_multi_page_cycle(monkeypatch):
 
 
 
+
+def test_cancelled_pagination_does_not_start_another_page(monkeypatch):
+    import threading
+    import time
+
+    cancelled = threading.Event()
+    calls = []
+    def get(url, **kwargs):
+        calls.append(url)
+        cancelled.set()
+        response = _Resp([{'id': 1}], {'next': {'url': 'https://x/api/v1/courses?page=2'}})
+        response.ok = True
+        return response
+    monkeypatch.setattr(canvas_helper, 'requests', types.SimpleNamespace(get=get))
+    with pytest.raises(canvas_helper.CanvasListUnavailable):
+        canvas_helper._get_list('https://x/api/v1/courses', {}, require_complete=True,
+                                deadline=time.monotonic() + 60, cancel_event=cancelled)
+    assert len(calls) == 1
+
+
 def test_canvas_read_slots_bound_timed_out_syncs_and_recover(monkeypatch):
     import threading
 
