@@ -18,6 +18,11 @@ from adaptive_tutor.turn_signals import classify_turn
     ('Please help me get a hint.', 'hint'),
     ('Help me understand this explanation.', 'explanation'),
     ('I am stuck on this practice problem.', 'stuck'),
+    ('What is 23?', 'explanation'),
+    ('How do I solve 2 + 3?', 'explanation'),
+    ('What is the meaning of x = 4?', 'explanation'),
+    ('2 + 3 = 5', 'attempt'),
+    ('x = 4', 'attempt'),
 ])
 def test_classify_turn_uses_the_explicit_current_request(message, kind):
     assert classify_turn(message).kind == kind

@@ -35,10 +35,10 @@ _PRACTICE = re.compile(
     re.IGNORECASE,
 )
 _ATTEMPT = re.compile(
-    r"\b(?:i think|i tried|i got|i used|i calculated|i solved|my answer|because|therefore|so i)\b"
-    r"|(?:=|\d)\s*(?:[+\-*/^=]|\d)",
+    r"\b(?:i think|i tried|i got|i used|i calculated|i solved|my answer|because|therefore|so i)\b",
     re.IGNORECASE,
 )
+_WORKED_EQUATION = re.compile(r"\b(?:\d+|[a-z])\s*(?:[+\-*/^]\s*(?:\d+|[a-z])\s*)*=\s*-?\d+\b", re.IGNORECASE)
 _EXPLAIN = re.compile(r"\b(?:explain|teach|help me understand|what (?:is|does)|why (?:does|is)|how (?:do|does|can))\b", re.IGNORECASE)
 
 
@@ -94,7 +94,7 @@ def classify_turn(message: str) -> TurnSignal:
         kind = 'hint'
     elif _PRACTICE.search(text):
         kind = 'practice'
-    elif _ATTEMPT.search(text):
+    elif _ATTEMPT.search(text) or ('?' not in text and _WORKED_EQUATION.search(text)):
         kind = 'attempt'
     elif _EXPLAIN.search(text):
         kind = 'explanation'
