@@ -13822,9 +13822,10 @@ def scheduler_assignments():
     return _no_store(jsonify(rows))
 
 
-def _scheduler_assignments_for_user(user_id, *, include_waiting=False, use_cache=False, include_tests=False, sync_status=None):
+def _scheduler_assignments_for_user(user_id, *, include_waiting=False, use_cache=False, include_tests=False, sync_status=None, include_canvas_resources=False):
     excluded_tests = () if include_tests else get_test_titles()
-    rows = [row for row in collect_lms_assignments_for_user(user_id, use_cache=use_cache, include_waiting=include_waiting, sync_status=sync_status)
+    resource_option = {'include_canvas_resources': True} if include_canvas_resources else {}
+    rows = [row for row in collect_lms_assignments_for_user(user_id, use_cache=use_cache, include_waiting=include_waiting, sync_status=sync_status, **resource_option)
             if row.get('title') not in excluded_tests]
     prefs = _lms_preferences_payload(current_user.lms_preferences, allow_empty=True)
     if 'manual' in prefs['assignment_sources']:
@@ -13841,7 +13842,7 @@ def _scheduler_assignments_for_user(user_id, *, include_waiting=False, use_cache
     return rows
 
 
-def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, include_waiting: bool = False, sync_status=None) -> list[dict]:
+def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, include_waiting: bool = False, sync_status=None, include_canvas_resources: bool = False) -> list[dict]:
     """Return canonical LMS-source task dicts for the given user.
 
     Pulls live data from Canvas / StudentVue / Schoology / Classroom /
@@ -13887,7 +13888,9 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
             from intelliplan.api.todoist import filter_assignments
             cached = filter_assignments(owner, cached)
             cached = _filter_notion_planner_rows(user_id, cached)
-            return _assignment_display_rows(cached, include_waiting=include_waiting, user_id=user_id)
+            cached = _assignment_display_rows(cached, include_waiting=include_waiting, user_id=user_id)
+            return cached if include_canvas_resources else [
+                {key: value for key, value in row.items() if key != 'resource_links'} for row in cached]
 
     tasks: list[dict] = []
     canvas_complete = True
@@ -13977,15 +13980,16 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                             points = a.get('points_possible')
                             priority = compute_priority(days, points or 0, title)
                             est_minutes, description = _lms_row_sizing(a, points)
-                            from intelliplan.services.canvas_instructions import append_resource_links
+                            from intelliplan.services.canvas_instructions import resource_links
                             assignment_url = canvas_assignment_url(acct_dict["canvas_url"], course_id, a["id"])
-                            description = append_resource_links(description, a.get('description'), assignment_url)
+                            links = resource_links(a.get('description'), assignment_url)
                             tasks.append({
                                 "id": str(a["id"]),
                                 "submission": a.get('submission'),
                                 "canvas_planner_complete": str(a["id"]) in planner_checked,
                                 "course_id": str(a.get("course_id") or course_id),
                                 "assignment_url": assignment_url,
+                                "resource_links": links,
                                 "title": title,
                                 "course": course_map.get(a.get("course_id"), course_map.get(course_id, "Unknown")),
                                 "due_date": due_str,
@@ -14114,10 +14118,14 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
     try:
         import grade_pulse_glue
         if canvas_complete and not canvas_checklist_incomplete:
-            grade_pulse_glue.observe_assignments(user_id, _assignment_display_rows(deduped, user_id=user_id))
+            grade_rows = _assignment_display_rows(deduped, user_id=user_id)
+            grade_pulse_glue.observe_assignments(user_id, [
+                {key: value for key, value in row.items() if key != 'resource_links'} for row in grade_rows])
     except Exception as e:
         print(f"[grade-pulse] assignment observe failed: {e}")
-    return _assignment_display_rows(deduped, include_waiting=include_waiting, user_id=user_id)
+    displayed = _assignment_display_rows(deduped, include_waiting=include_waiting, user_id=user_id)
+    return displayed if include_canvas_resources else [
+        {key: value for key, value in row.items() if key != 'resource_links'} for row in displayed]
 
 
 @app.get("/api/active/assignments")
@@ -14130,9 +14138,10 @@ def active_assignments():
     if not allowed:
         return _no_store(flask.make_response(jsonify([])))
     sync_status = {}
-    rows = _scheduler_assignments_for_user(current_user.id, use_cache=True, include_tests=True, sync_status=sync_status)
+    rows = _scheduler_assignments_for_user(current_user.id, use_cache=True, include_tests=True, sync_status=sync_status,
+                                           include_canvas_resources=True)
     fields = ("id", "task_id", "title", "course", "source", "due_date", "estimated_time",
-              "difficulty", "kind", "description", "assignment_url", "study_medium")
+              "difficulty", "kind", "description", "assignment_url", "study_medium", "resource_links")
     response = _no_store(flask.make_response(jsonify([
         {key: row[key] for key in fields if key in row}
         for row in rows if row.get("title") and row.get("requires_action") is not False

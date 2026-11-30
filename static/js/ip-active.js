@@ -98,7 +98,7 @@
           course: block.course || '',
           due_date: block.due_date || '',
           duration_minutes: block.planned_minutes || 0,
-          description: assignmentInstructions(block),
+          description: baseAssignmentInstructions(block),
           notes: (block.reasons && block.reasons.join(' ')) || ''
         });
       };
@@ -270,6 +270,7 @@
       renderPlan({ title: row.title, course: row.course || '', task_id: row.task_id || row.id,
         kind: row.kind || 'homework', difficulty: row.difficulty || 'medium', due_date: row.due_date,
         description: row.description, study_medium: row.study_medium,
+        resource_links: row.source === 'canvas' ? row.resource_links : [],
         assignment_url: row.source === 'canvas' ? row.assignment_url : null,
         planned_minutes: Math.max(1, Math.min(300, Number(row.estimated_time || row.est_minutes) || 25)) });
       setControls('idle');
@@ -498,6 +499,7 @@
       if (String(data.session.task_id || '') === String(plan.task_id || '') && data.session.title === plan.title) {
         IPA.plan.assignment_url = plan.assignment_url;
         IPA.plan.study_medium = plan.study_medium;
+        IPA.plan.resource_links = plan.resource_links;
         IPA.plan.description = plan.description;
         paintCanvasTools();
         paintInstructions();
@@ -722,9 +724,20 @@
     return null;
   }
 
+  function baseAssignmentInstructions(block) {
+    var row = linkedAssignment(block);
+    return String((row && row.description) || (block && block.description) || '').trim();
+  }
+
   function assignmentInstructions(block) {
     var row = linkedAssignment(block);
-    return String((row && row.description) || (block && block.description) || '').trim().slice(0, 12000);
+    var text = baseAssignmentInstructions(block);
+    var links = (row && row.source === 'canvas' && row.resource_links) || (block && block.resource_links) || [];
+    if (Array.isArray(links)) {
+      links = links.filter(function (link) { return typeof link === 'string' && resourceAddress(link); });
+      if (links.length) text += (text ? '\n' : '') + 'Linked resources:\n' + links.join('\n');
+    }
+    return text.slice(0, 12000);
   }
 
   function paintInstructions() {

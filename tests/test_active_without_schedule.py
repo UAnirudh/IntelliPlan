@@ -97,7 +97,15 @@ def test_active_assignments_use_linked_canvas_and_manual_work(client, student, m
         return SimpleNamespace(json=lambda: data, links=links, ok=True)
 
     monkeypatch.setattr(App.requests, "get", canvas_get)
+    import grade_pulse_glue
+    observations = []
+    monkeypatch.setattr(grade_pulse_glue, "observe_assignments", lambda uid, rows: observations.extend(rows))
     App.invalidate_lms_cache_for_user(student)
+    # A non-Active consumer can fill the cache first without receiving links.
+    with App.app.app_context():
+        shared_first = App.collect_lms_assignments_for_user(student, use_cache=True)
+    assert all('resource_links' not in row for row in shared_first)
+    assert observations and all('resource_links' not in row for row in observations)
     response = client.get("/api/active/assignments")
     assert response.status_code == 200
     assert "no-store" in response.headers["Cache-Control"]
@@ -106,8 +114,16 @@ def test_active_assignments_use_linked_canvas_and_manual_work(client, student, m
     assert rows["Second page"]["course"] == "Geometry"
     proof = rows["Write a proof"]
     assert proof["description"].startswith("Explain your proof. Worksheet Unsafe")
-    assert "https://canvas.example.test/courses/7/files/3?download=1&v=2" in proof["description"]
+    assert proof["resource_links"] == ["https://canvas.example.test/courses/7/files/3?download=1&v=2"]
+    assert "https://" not in proof["description"]
     assert "javascript:" not in proof["description"] and "<a " not in proof["description"]
+    # The same cached assignment used by planners and tutor tools does not
+    # expose the resource URL or add it to the shared description.
+    with App.app.app_context():
+        shared = App.collect_lms_assignments_for_user(student, use_cache=True)
+    shared_proof = next(row for row in shared if row['title'] == 'Write a proof')
+    assert 'resource_links' not in shared_proof
+    assert 'download=1' not in shared_proof['description']
     assert proof["assignment_url"] == "https://canvas.example.test/courses/7/assignments/11"
     assert proof["due_date"] == ""
     assert proof["study_medium"] == "online"

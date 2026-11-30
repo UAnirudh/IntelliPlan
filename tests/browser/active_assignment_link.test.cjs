@@ -7,7 +7,7 @@ const vm = require('node:vm');
 // tools, with synthetic assignment records and no account or network access.
 const source = fs.readFileSync(require.resolve('../../static/js/ip-active.js'), 'utf8');
 const start = source.indexOf('  function linkedAssignment(block) {');
-const end = source.indexOf('\n  function assignmentInstructions(block)', start);
+const end = source.indexOf('\n  function baseAssignmentInstructions(block)', start);
 assert.ok(start >= 0 && end > start);
 
 function match(block, choices) {

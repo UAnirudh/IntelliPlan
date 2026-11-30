@@ -1,4 +1,4 @@
-"""Keep Canvas assignment resource links as bounded plain text."""
+"""Extract bounded Canvas resource links for the owner-scoped study view."""
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
@@ -13,17 +13,16 @@ class _Anchors(HTMLParser):
             self.hrefs.extend(value for key, value in attrs if key.lower() == 'href' and value)
 
 
-def append_resource_links(text, html, assignment_url, *, limit=4000):
-    """Append safe HTTPS anchor destinations without rendering or fetching HTML."""
-    text = str(text or '')[:limit]
+def resource_links(html, assignment_url, *, limit=4000):
+    """Return safe HTTPS anchor destinations without rendering or fetching HTML."""
     if not html:
-        return text
+        return []
     parser = _Anchors()
     try:
         parser.feed(str(html)[:100000])
     except (ValueError, TypeError):
-        return text
-    links, seen = [], set()
+        return []
+    links, seen, used = [], set(), 0
     for raw in parser.hrefs:
         raw = raw.strip()
         if not raw or raw.startswith('#') or len(raw) > 2048 or any(ord(c) < 32 for c in raw):
@@ -38,19 +37,8 @@ def append_resource_links(text, html, assignment_url, *, limit=4000):
                 continue
         except (TypeError, ValueError):
             continue
-        if url not in seen and url not in text:
+        if url not in seen and used + len(url) + 1 <= limit:
             seen.add(url)
             links.append(url)
-    if not links:
-        return text
-    prefix = '\nLinked resources:\n'
-    links = [url for url in links if len(url) + len(prefix) + 1 <= limit]
-    if not links:
-        return text
-    # Reserve enough room for at least one complete link.
-    output = text[:max(0, limit - len(prefix) - len(links[0]) - 1)] + prefix
-    for url in links:
-        line = url + '\n'
-        if len(output) + len(line) <= limit:
-            output += line
-    return output.rstrip()
+            used += len(url) + 1
+    return links
