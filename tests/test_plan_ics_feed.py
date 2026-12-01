@@ -715,6 +715,28 @@ def test_calendar_task_store_failure_does_not_erase_deadlines(client, user_id):
     assert 'Due: Poster (Art)' in unfold(recovered.get_data(as_text=True))
 
 
+def test_calendar_cache_read_failure_does_not_publish_partial_feed(client, user_id, monkeypatch):
+    import App
+
+    due_date = (date.today() + timedelta(days=2)).isoformat()
+    monkeypatch.setattr(App, '_lms_cache_get', lambda uid: [
+        {'title': 'Synthetic deadline', 'course': 'Math', 'due_date': due_date}])
+    login(client, user_id)
+    path = feed_path(create(client)['urls'])
+    before = client.get(path)
+    assert before.status_code == 200 and 'Due: Synthetic deadline' in unfold(before.get_data(as_text=True))
+
+    def unavailable(uid):
+        raise RuntimeError('synthetic private diagnostic')
+
+    monkeypatch.setattr(App, '_lms_cache_get', unavailable)
+    failed = client.get(path, headers={'If-None-Match': before.headers['ETag']})
+    assert failed.status_code == 503 and 'no-store' in failed.headers['Cache-Control']
+    assert 'BEGIN:VCALENDAR' not in failed.get_data(as_text=True)
+    assert 'synthetic private diagnostic' not in failed.get_data(as_text=True)
+    assert client.get('/api/calendar/feed').json['issue'] == {'code': 'unavailable'}
+
+
 @pytest.mark.parametrize("token", [
     "A" * 43,                       # well formed, never issued
     "short",                        # malformed

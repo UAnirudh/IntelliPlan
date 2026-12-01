@@ -183,14 +183,13 @@ def _due_items(user_id: int) -> list[dict[str, str]]:
     for t in ManualTask.query.filter_by(user_id=user_id, done=False).limit(500).all():
         if t.due_date:
             items.append({"title": t.title, "course": t.course or "", "due_date": t.due_date})
-    try:
-        for t in _lms_cache_get(user_id) or []:
-            if isinstance(t, dict) and t.get("due_date"):
-                items.append({"title": str(t.get("title") or ""),
-                              "course": str(t.get("course") or ""),
-                              "due_date": str(t.get("due_date"))})
-    except Exception:
-        pass
+    # A missing cache entry is normal, but a failed read is not an empty
+    # snapshot. Let the feed return 503 instead of removing cached deadlines.
+    for t in _lms_cache_get(user_id) or []:
+        if isinstance(t, dict) and t.get("due_date"):
+            items.append({"title": str(t.get("title") or ""),
+                          "course": str(t.get("course") or ""),
+                          "due_date": str(t.get("due_date"))})
     return items
 
 
