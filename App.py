@@ -13842,7 +13842,7 @@ def _scheduler_assignments_for_user(user_id, *, include_waiting=False, use_cache
     return rows
 
 
-def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, include_waiting: bool = False, sync_status=None, include_canvas_resources: bool = False) -> list[dict]:
+def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, include_waiting: bool = False, sync_status=None, include_canvas_resources: bool = False, observe_grade_pulse: bool = True) -> list[dict]:
     """Return canonical LMS-source task dicts for the given user.
 
     Pulls live data from Canvas / StudentVue / Schoology / Classroom /
@@ -13862,12 +13862,19 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
 
     if not user_id:
         return []
+    source_incomplete = False
+    def mark_incomplete():
+        nonlocal source_incomplete
+        source_incomplete = True
+        if sync_status is not None:
+            sync_status['source_incomplete'] = True
     # This collector is also called outside HTTP handlers. Check the actual
     # owner before cache hits or credential access, not just at the route.
     from intelliplan.learning import policy as learning_policy
     try:
         owner = db.session.get(User, user_id)
         if not owner:
+            mark_incomplete()
             return []
         db.session.refresh(owner)
         learning_policy.invalidate_cache()
@@ -13875,9 +13882,11 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
         for capability in learning_policy.SOURCE_CAPABILITIES:
             allowed, reason = learning_policy.decision(owner, capability)
             if reason == 'policy_unavailable':
+                mark_incomplete()
                 return []
             permissions[capability] = allowed
     except Exception:
+        mark_incomplete()
         app.logger.warning('LMS source policy unavailable', exc_info=True)
         return []
     if not all(permissions.values()):
@@ -13899,6 +13908,7 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
     try:
         dismissed = _DismissedSet(d.title for d in DismissedAssignment.query.filter_by(user_id=user_id).all())
     except Exception:
+        mark_incomplete()
         dismissed = _DismissedSet([])
 
     # Active LMS account (resolves through the LinkedAccount table)
@@ -13914,6 +13924,7 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
             if not creds.get("canvas_teacher_read_only"):
                 acct_dict = creds
     except Exception:
+        mark_incomplete()
         acct_dict = None
 
     if acct_dict:
@@ -13928,7 +13939,8 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                             a.setdefault("priority", "Medium")
                             tasks.append(a)
             except Exception as e:
-                print(f"[lms-collect] SV err: {e}")
+                mark_incomplete()
+                app.logger.warning('[lms-collect] SV error (%s)', type(e).__name__)
             try:
                 missing_raw = get_missing_assignments(acct_dict["sv_district_url"], acct_dict["sv_username"], acct_dict["sv_password"])
                 if isinstance(missing_raw, list):
@@ -13938,7 +13950,8 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                             a.setdefault("priority", "High")
                             tasks.append(a)
             except Exception as e:
-                print(f"[lms-collect] SV missing err: {e}")
+                mark_incomplete()
+                app.logger.warning('[lms-collect] SV missing error (%s)', type(e).__name__)
         elif login_type == "hac":
             tasks.extend(_hac_tasks(acct_dict, dismissed, log_prefix="[lms-collect] HAC"))
         elif login_type == "calendar_feed":
@@ -13949,7 +13962,8 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                     a.setdefault("color", PRIORITY_COLORS.get(a.get("priority", "Medium"), "#f59e0b"))
                     tasks.append(a)
             except Exception as e:
-                print(f"[lms-collect] calendar feed err: {e}")
+                mark_incomplete()
+                app.logger.warning('[lms-collect] calendar feed error (%s)', type(e).__name__)
         elif login_type == "canvas":
             try:
                 token = acct_dict["canvas_token"]
@@ -14016,7 +14030,8 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                             a.setdefault("priority", "Medium")
                             tasks.append(a)
             except Exception as e:
-                print(f"[lms-collect] schoology err: {e}")
+                mark_incomplete()
+                app.logger.warning('[lms-collect] schoology error (%s)', type(e).__name__)
 
     # Google Classroom (independent of active account)
     try:
@@ -14027,7 +14042,8 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                     a['source'] = 'google_classroom'
                     tasks.append(a)
     except Exception as e:
-        print(f"[lms-collect] classroom err: {e}")
+        mark_incomplete()
+        app.logger.warning('[lms-collect] classroom error (%s)', type(e).__name__)
 
     # Blackboard
     try:
@@ -14038,7 +14054,8 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                     a['source'] = 'blackboard'
                     tasks.append(a)
     except Exception as e:
-        print(f"[lms-collect] blackboard err: {e}")
+        mark_incomplete()
+        app.logger.warning('[lms-collect] blackboard error (%s)', type(e).__name__)
 
     # Moodle
     try:
@@ -14049,7 +14066,8 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                     a['source'] = 'moodle'
                     tasks.append(a)
     except Exception as e:
-        print(f"[lms-collect] moodle err: {e}")
+        mark_incomplete()
+        app.logger.warning('[lms-collect] moodle error (%s)', type(e).__name__)
 
     try:
         if permissions['notion'] and _notion_enabled_for_planner(user_id):
@@ -14060,6 +14078,7 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                              for task in get_notion_tasks(grant.token, grant.database_id)
                              if task.get('title') and task['title'] not in dismissed)
     except Exception as exc:
+        mark_incomplete()
         app.logger.warning('Notion planner sync unavailable (%s)', type(exc).__name__)
 
     try:
@@ -14067,6 +14086,7 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
         if permissions['todoist']:
             tasks.extend(t for t in todoist_assignments(owner) if t['title'] not in dismissed)
     except Exception as exc:
+        mark_incomplete()
         app.logger.warning("Todoist sync unavailable (%s)", type(exc).__name__)
 
     # Deduplicate (title + course + due_date)
@@ -14094,6 +14114,7 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
         for capability in permissions:
             allowed, reason = learning_policy.decision(owner, capability)
             if reason == 'policy_unavailable':
+                mark_incomplete()
                 return []
             latest[capability] = allowed
         def permitted_row(row):
@@ -14102,6 +14123,7 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
         deduped = [row for row in deduped if permitted_row(row)]
         deduped = _filter_notion_planner_rows(user_id, deduped)
     except Exception:
+        mark_incomplete()
         app.logger.warning('LMS source policy recheck unavailable', exc_info=True)
         return []
     # Partially fetched data must not poison the unrestricted cache after
@@ -14111,13 +14133,13 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
         if sync_status is not None:
             sync_status["canvas_incomplete"] = not canvas_complete
             sync_status["canvas_checklist_incomplete"] = canvas_checklist_incomplete
-    if use_cache and canvas_complete and not canvas_checklist_incomplete and all(permissions.values()) and all(latest.values()):
+    if use_cache and canvas_complete and not canvas_checklist_incomplete and not source_incomplete and all(permissions.values()) and all(latest.values()):
         _lms_cache_put(user_id, deduped)
     # A fresh fetch (a cache hit returned above) is a sync Grade Pulse should
     # see. This is also the path its background pull uses.
     try:
         import grade_pulse_glue
-        if canvas_complete and not canvas_checklist_incomplete:
+        if observe_grade_pulse and canvas_complete and not canvas_checklist_incomplete:
             grade_rows = _assignment_display_rows(deduped, user_id=user_id)
             grade_pulse_glue.observe_assignments(user_id, [
                 {key: value for key, value in row.items() if key != 'resource_links'} for row in grade_rows])

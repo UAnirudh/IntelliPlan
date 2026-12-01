@@ -167,15 +167,13 @@ def _calendar_plan(user_id: int) -> dict:
 
 
 def _due_items(user_id: int) -> list[dict[str, str]]:
-    """Due dates the server already holds, without calling an LMS.
+    """Collect the owner's due dates, refreshing LMS data when needed.
 
-    A calendar client polls this hourly for every subscriber; fanning that
-    out to Canvas and StudentVUE would be slow, would hit their rate limits,
-    and would make the feed fail whenever they do. So: the student's own
-    and imported tasks, the plan's own due dates (added by the renderer),
-    and the LMS list if a recent page load left it in the cache.
+    A fresh LMS cache avoids unnecessary upstream calls. On a cache miss,
+    refresh the owner's LMS data: omitting it would make an expired
+    process-local cache look like deleted deadlines to calendar clients.
     """
-    from App import ManualTask, _lms_cache_get
+    from App import ManualTask, collect_lms_assignments_for_user
 
     items: list[dict[str, str]] = []
     # A failed authoritative task read must not look like an empty task list:
@@ -183,9 +181,14 @@ def _due_items(user_id: int) -> list[dict[str, str]]:
     for t in ManualTask.query.filter_by(user_id=user_id, done=False).limit(500).all():
         if t.due_date:
             items.append({"title": t.title, "course": t.course or "", "due_date": t.due_date})
-    # A missing cache entry is normal, but a failed read is not an empty
-    # snapshot. Let the feed return 503 instead of removing cached deadlines.
-    for t in _lms_cache_get(user_id) or []:
+    # The collector rechecks owner policy and connection filters on cache
+    # hits, and refreshes from connected sources on a cache miss.
+    sync_status = {}
+    rows = collect_lms_assignments_for_user(
+        user_id, use_cache=True, sync_status=sync_status, observe_grade_pulse=False)
+    if any(sync_status.get(key) for key in ('canvas_incomplete', 'canvas_checklist_incomplete', 'source_incomplete')):
+        raise RuntimeError('LMS sync incomplete')
+    for t in rows:
         if isinstance(t, dict) and t.get("due_date"):
             items.append({"title": str(t.get("title") or ""),
                           "course": str(t.get("course") or ""),

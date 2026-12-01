@@ -737,6 +737,88 @@ def test_calendar_cache_read_failure_does_not_publish_partial_feed(client, user_
     assert client.get('/api/calendar/feed').json['issue'] == {'code': 'unavailable'}
 
 
+def test_calendar_refreshes_canvas_after_cache_expiry_and_rejects_partial_sync(client, user_id, monkeypatch):
+    import App
+    import canvas_helper
+    import grade_pulse_glue
+
+    with App.app.app_context():
+        App.linked_accounts_repository().create_active(user_id, 'Synthetic school', 'canvas', {
+            'canvas_url': 'https://canvas.example.test', 'canvas_token': 'synthetic-token'})
+    monkeypatch.setattr(App, '_LMS_CACHE', {})
+    state = {'calls': 0, 'complete': True, 'due': (date.today() + timedelta(days=3)).isoformat()}
+    monkeypatch.setattr(canvas_helper, 'fetch_assignment_overview',
+                        lambda *a, **k: ([{'id': 7, 'name': 'Geometry'}], set()))
+
+    def assignments(*args, **kwargs):
+        state['calls'] += 1
+        return ({7: [{'id': 11, 'course_id': 7, 'name': 'Synthetic proof',
+                       'due_at': state['due'] + 'T12:00:00Z'}]}, state['complete'])
+
+    monkeypatch.setattr(canvas_helper, 'fetch_course_assignment_lists', assignments)
+    monkeypatch.setattr(grade_pulse_glue, 'observe_assignments',
+                        lambda *a, **k: pytest.fail('calendar refresh must not modify the plan'))
+    login(client, user_id)
+    path = feed_path(create(client)['urls'])
+    before = client.get(path)
+    assert before.status_code == 200 and 'Due: Synthetic proof (Geometry)' in unfold(before.get_data(as_text=True))
+    initial_calls = state['calls']
+    App.invalidate_lms_cache_for_user(user_id)
+    after = client.get(path)
+    assert after.status_code == 200 and 'Due: Synthetic proof (Geometry)' in unfold(after.get_data(as_text=True))
+    assert state['calls'] > initial_calls
+    assert after.headers['ETag'] == before.headers['ETag']
+
+    App.invalidate_lms_cache_for_user(user_id)
+    state['complete'] = False
+    failed = client.get(path, headers={'If-None-Match': before.headers['ETag']})
+    assert failed.status_code == 503 and 'no-store' in failed.headers['Cache-Control']
+    assert 'BEGIN:VCALENDAR' not in failed.get_data(as_text=True)
+
+    state['complete'] = True
+    state['due'] = (date.today() + timedelta(days=4)).isoformat()
+    recovered = client.get(path, headers={'If-None-Match': before.headers['ETag']})
+    assert recovered.status_code == 200
+    assert 'Due: Synthetic proof (Geometry)' in unfold(recovered.get_data(as_text=True))
+    assert recovered.headers['ETag'] != before.headers['ETag']
+
+    # A cache hit must not bypass a source-policy change.
+    from intelliplan.learning import policy
+    original_decision = policy.decision
+    monkeypatch.setattr(policy, 'decision', lambda user, capability:
+                        (False, 'institution_policy') if capability == 'canvas'
+                        else original_decision(user, capability))
+    restricted = client.get(path, headers={'If-None-Match': recovered.headers['ETag']})
+    assert restricted.status_code == 200
+    assert 'Synthetic proof' not in restricted.get_data(as_text=True)
+
+
+def test_calendar_does_not_cache_a_failed_lms_refresh(client, user_id, monkeypatch):
+    import App
+    import schoology_helper
+
+    with App.app.app_context():
+        App.linked_accounts_repository().create_active(user_id, 'Synthetic school', 'schoology', {
+            'schoology_key': 'synthetic', 'schoology_secret': 'synthetic'})
+    monkeypatch.setattr(App, '_LMS_CACHE', {})
+
+    def failed(*args):
+        raise RuntimeError('synthetic failure')
+
+    monkeypatch.setattr(schoology_helper, 'get_schoology_assignments', failed)
+    login(client, user_id)
+    path = feed_path(create(client)['urls'])
+    response = client.get(path)
+    assert response.status_code == 503
+    assert App._lms_cache_get(user_id) is None
+    due = (date.today() + timedelta(days=2)).isoformat()
+    monkeypatch.setattr(schoology_helper, 'get_schoology_assignments', lambda *a: [
+        {'id': '1', 'title': 'Synthetic reading', 'course': 'English', 'due_date': due}])
+    recovered = client.get(path)
+    assert recovered.status_code == 200
+    assert 'Due: Synthetic reading (English)' in unfold(recovered.get_data(as_text=True))
+
+
 @pytest.mark.parametrize("token", [
     "A" * 43,                       # well formed, never issued
     "short",                        # malformed
