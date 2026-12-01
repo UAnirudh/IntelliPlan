@@ -467,6 +467,8 @@ def _estimate_minutes(title, description, category, points_possible):
 def get_assignments(district_url, username, password):
     gradebook_raw = _gradebook_raw(district_url, username, password)
     if not gradebook_raw:
+        from intelliplan.services.lms_sync import incomplete
+        incomplete()
         print("No result found")
         return []
 
@@ -757,6 +759,8 @@ def get_missing_assignments(district_url, username, password):
     """Pull assignments with low/partial scores like 4/10 or 0/10."""
     gradebook_raw = _gradebook_raw(district_url, username, password)
     if not gradebook_raw:
+        from intelliplan.services.lms_sync import incomplete
+        incomplete()
         return []
     course_blocks = re.split(r'(?=<Course\s)', gradebook_raw)
     assignment_pattern = re.compile(r'<Assignment\s([^>]*?)(?:/>|>)', re.DOTALL)

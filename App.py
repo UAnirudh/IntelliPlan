@@ -3523,9 +3523,13 @@ def _hac_tasks(acct, dismissed, *, with_color=False, log_prefix="[hac]"):
         try:
             raw = fetch(*_hac_args(acct))
         except Exception as e:
-            # The exception carries no password; hac_helper keeps it out.
-            print(f"{log_prefix} {source} err: {type(e).__name__}: {e}")
+            from intelliplan.services.lms_sync import incomplete
+            incomplete()
+            app.logger.warning('%s %s error (%s)', log_prefix, source, type(e).__name__)
             continue
+        if not isinstance(raw, list):
+            from intelliplan.services.lms_sync import incomplete
+            incomplete()
         for a in raw if isinstance(raw, list) else []:
             if not isinstance(a, dict) or a.get("title") in dismissed:
                 continue
@@ -6507,7 +6511,9 @@ def _classroom_list_rows(url, headers, key, **filters):
         response = requests.get(url, headers=headers, params=params, timeout=20)
         response.raise_for_status()
         page = response.json()
-        rows.extend(page.get(key) or [])
+        if not isinstance(page, dict) or page.get('error') or not isinstance(page.get(key, []), list):
+            raise ValueError('Google Classroom returned an invalid page')
+        rows.extend(page.get(key, []))
         token = page.get("nextPageToken")
         if not token:
             return rows
@@ -6530,7 +6536,9 @@ def _classroom_fetch_assignments(access_token):
             headers, "courses", courseStates="ACTIVE",
         )
     except Exception as e:
-        print(f"[classroom] courses fetch failed: {e}")
+        from intelliplan.services.lms_sync import incomplete
+        incomplete()
+        app.logger.warning('[classroom] courses failed (%s)', type(e).__name__)
         return out
 
     today = date.today() if 'date' in globals() else utcnow().date()
@@ -6544,7 +6552,9 @@ def _classroom_fetch_assignments(access_token):
                 headers, "courseWork", courseWorkStates="PUBLISHED",
             )
         except Exception as e:
-            print(f"[classroom] coursework error for {cid}: {e}")
+            from intelliplan.services.lms_sync import incomplete
+            incomplete()
+            app.logger.warning('[classroom] coursework failed (%s)', type(e).__name__)
             continue
         for w in items:
             title = (w.get("title") or "").strip()
@@ -6873,11 +6883,22 @@ def _blackboard_fetch_assignments(institution_url, access_token, bb_user_id=None
             headers=headers, timeout=20,
         )
         if cr.status_code != 200:
-            print(f"[blackboard] courses HTTP {cr.status_code}: {cr.text[:200]}")
+            from intelliplan.services.lms_sync import incomplete
+            incomplete()
             return out
-        memberships = cr.json().get("results", []) or []
+        payload = cr.json()
+        if payload.get('error'):
+            raise ValueError('Blackboard returned an error')
+        memberships = payload.get("results")
+        if not isinstance(memberships, list) or (payload.get('paging') or {}).get('nextPage'):
+            from intelliplan.services.lms_sync import incomplete
+            incomplete()
+            if not isinstance(memberships, list):
+                return out
     except Exception as e:
-        print(f"[blackboard] courses fetch failed: {e}")
+        from intelliplan.services.lms_sync import incomplete
+        incomplete()
+        app.logger.warning('[blackboard] courses failed (%s)', type(e).__name__)
         return out
 
     for m in memberships:
@@ -6912,10 +6933,22 @@ def _blackboard_fetch_assignments(institution_url, access_token, bb_user_id=None
                     headers=headers, timeout=20,
                 )
             if gr.status_code != 200:
+                from intelliplan.services.lms_sync import incomplete
+                incomplete()
                 continue
-            cols = gr.json().get("results", []) or []
+            payload = gr.json()
+            if payload.get('error'):
+                raise ValueError('Blackboard returned an error')
+            cols = payload.get("results")
+            if not isinstance(cols, list) or (payload.get('paging') or {}).get('nextPage'):
+                from intelliplan.services.lms_sync import incomplete
+                incomplete()
+                if not isinstance(cols, list):
+                    continue
         except Exception as e:
-            print(f"[blackboard] gradebook error for {cid}: {e}")
+            from intelliplan.services.lms_sync import incomplete
+            incomplete()
+            app.logger.warning('[blackboard] gradebook failed (%s)', type(e).__name__)
             continue
         for col in cols:
             availability = col.get("availability") or {}
@@ -6978,8 +7011,13 @@ def _moodle_fetch_action_events(moodle_url, ws_token, today):
             limitnum=50,
         )
     except Exception as exc:
+        from intelliplan.services.lms_sync import incomplete
+        incomplete()
         print(f"[moodle] events fetch failed: {type(exc).__name__}")
         return out
+    if not isinstance(result, dict) or not isinstance(result.get('events', []), list) or len(result.get('events', [])) >= 50:
+        from intelliplan.services.lms_sync import incomplete
+        incomplete()
     for event in (result.get("events") or []) if isinstance(result, dict) else []:
         title = (event.get("name") or "").strip()
         try:
@@ -7022,6 +7060,8 @@ def _moodle_fetch_assignments(moodle_url, ws_token, moodle_user_id=None):
                                    "core_enrol_get_users_courses", userid=int(uid)) if uid else []
     except Exception as exc:
         print(f"[moodle] courses fetch failed: {type(exc).__name__}")
+        from intelliplan.services.lms_sync import incomplete
+        incomplete()
         courses = []
     if not isinstance(courses, list) or not courses:
         return _moodle_fetch_action_events(moodle_url, ws_token, today)
@@ -7034,6 +7074,9 @@ def _moodle_fetch_assignments(moodle_url, ws_token, moodle_user_id=None):
         if cid:
             course_ids.append(int(cid))
             course_names[int(cid)] = c.get("fullname") or c.get("shortname") or "Moodle"
+    if len(course_ids) > 50:
+        from intelliplan.services.lms_sync import incomplete
+        incomplete()
     try:
         params = {}
         for i, cid in enumerate(course_ids[:50]):
@@ -7041,8 +7084,12 @@ def _moodle_fetch_assignments(moodle_url, ws_token, moodle_user_id=None):
         result = _moodle_call(moodle_url, ws_token, "mod_assign_get_assignments", **params)
     except Exception as exc:
         print(f"[moodle] assignments fetch failed: {type(exc).__name__}")
+        from intelliplan.services.lms_sync import incomplete
+        incomplete()
         return _moodle_fetch_action_events(moodle_url, ws_token, today)
-    if not isinstance(result, dict):
+    if not isinstance(result, dict) or not isinstance(result.get('courses'), list):
+        from intelliplan.services.lms_sync import incomplete
+        incomplete()
         return _moodle_fetch_action_events(moodle_url, ws_token, today)
     for course in result.get("courses", []) or []:
         cid = course.get("id")
@@ -13868,6 +13915,10 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
         source_incomplete = True
         if sync_status is not None:
             sync_status['source_incomplete'] = True
+    def checked(fetch, *args, **kwargs):
+        from intelliplan.services.lms_sync import capture
+        with capture(mark_incomplete):
+            return fetch(*args, **kwargs)
     # This collector is also called outside HTTP handlers. Check the actual
     # owner before cache hits or credential access, not just at the route.
     from intelliplan.learning import policy as learning_policy
@@ -13931,7 +13982,9 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
         login_type = acct_dict["login_type"]
         if login_type == "studentvue":
             try:
-                raw = get_sv_assignments(acct_dict["sv_district_url"], acct_dict["sv_username"], acct_dict["sv_password"])
+                raw = checked(get_sv_assignments, acct_dict["sv_district_url"], acct_dict["sv_username"], acct_dict["sv_password"])
+                if not isinstance(raw, list):
+                    mark_incomplete()
                 if isinstance(raw, list):
                     for a in raw:
                         if isinstance(a, dict) and a.get("title") not in dismissed:
@@ -13942,7 +13995,9 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                 mark_incomplete()
                 app.logger.warning('[lms-collect] SV error (%s)', type(e).__name__)
             try:
-                missing_raw = get_missing_assignments(acct_dict["sv_district_url"], acct_dict["sv_username"], acct_dict["sv_password"])
+                missing_raw = checked(get_missing_assignments, acct_dict["sv_district_url"], acct_dict["sv_username"], acct_dict["sv_password"])
+                if not isinstance(missing_raw, list):
+                    mark_incomplete()
                 if isinstance(missing_raw, list):
                     for a in missing_raw:
                         if isinstance(a, dict) and a.get("title") not in dismissed:
@@ -13953,10 +14008,10 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                 mark_incomplete()
                 app.logger.warning('[lms-collect] SV missing error (%s)', type(e).__name__)
         elif login_type == "hac":
-            tasks.extend(_hac_tasks(acct_dict, dismissed, log_prefix="[lms-collect] HAC"))
+            tasks.extend(checked(_hac_tasks, acct_dict, dismissed, log_prefix="[lms-collect] HAC"))
         elif login_type == "calendar_feed":
             try:
-                for a in ics_feed.import_assignments(acct_dict.get("feed_url")):
+                for a in checked(ics_feed.import_assignments, acct_dict.get("feed_url")):
                     if a.get("title") in dismissed:
                         continue
                     a.setdefault("color", PRIORITY_COLORS.get(a.get("priority", "Medium"), "#f59e0b"))
@@ -14022,7 +14077,9 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
         elif login_type == "schoology":
             try:
                 from schoology_helper import get_schoology_assignments
-                raw = get_schoology_assignments(acct_dict["schoology_key"], acct_dict["schoology_secret"])
+                raw = checked(get_schoology_assignments, acct_dict["schoology_key"], acct_dict["schoology_secret"])
+                if not isinstance(raw, list):
+                    mark_incomplete()
                 if isinstance(raw, list):
                     for a in raw:
                         if isinstance(a, dict) and a.get("title") not in dismissed:
@@ -14036,8 +14093,10 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
     # Google Classroom (independent of active account)
     try:
         ctok, _crow = _classroom_access_token_for(user_id) if permissions['google_classroom'] else (None, None)
+        if _crow and not ctok:
+            mark_incomplete()
         if ctok:
-            for a in _classroom_fetch_assignments(ctok):
+            for a in checked(_classroom_fetch_assignments, ctok):
                 if a.get("title") and a["title"] not in dismissed:
                     a['source'] = 'google_classroom'
                     tasks.append(a)
@@ -14048,8 +14107,10 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
     # Blackboard
     try:
         btok, brow = _blackboard_access_token_for(user_id) if permissions['blackboard'] else (None, None)
+        if brow and (not btok or not brow.institution_url):
+            mark_incomplete()
         if btok and brow and brow.institution_url:
-            for a in _blackboard_fetch_assignments(brow.institution_url, btok, brow.bb_user_id):
+            for a in checked(_blackboard_fetch_assignments, brow.institution_url, btok, brow.bb_user_id):
                 if a.get("title") and a["title"] not in dismissed:
                     a['source'] = 'blackboard'
                     tasks.append(a)
@@ -14061,7 +14122,7 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
     try:
         mrow = lms_grants('moodle').get(user_id) if permissions['moodle'] else None
         if mrow and mrow.moodle_url and mrow.ws_token:
-            for a in _moodle_fetch_assignments(mrow.moodle_url, mrow.ws_token, mrow.moodle_user_id):
+            for a in checked(_moodle_fetch_assignments, mrow.moodle_url, mrow.ws_token, mrow.moodle_user_id):
                 if a.get("title") and a["title"] not in dismissed:
                     a['source'] = 'moodle'
                     tasks.append(a)
@@ -14075,7 +14136,7 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
             stamp = _notion_planner_stamp(grant)
             if stamp:
                 tasks.extend({**task, 'source': 'notion', 'notion_planner_stamp': stamp}
-                             for task in get_notion_tasks(grant.token, grant.database_id)
+                             for task in checked(get_notion_tasks, grant.token, grant.database_id)
                              if task.get('title') and task['title'] not in dismissed)
     except Exception as exc:
         mark_incomplete()
@@ -14139,7 +14200,7 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
     # see. This is also the path its background pull uses.
     try:
         import grade_pulse_glue
-        if observe_grade_pulse and canvas_complete and not canvas_checklist_incomplete:
+        if observe_grade_pulse and canvas_complete and not canvas_checklist_incomplete and not source_incomplete:
             grade_rows = _assignment_display_rows(deduped, user_id=user_id)
             grade_pulse_glue.observe_assignments(user_id, [
                 {key: value for key, value in row.items() if key != 'resource_links'} for row in grade_rows])

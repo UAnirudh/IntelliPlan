@@ -238,10 +238,12 @@ def client():
 @pytest.fixture
 def user_id():
     import App
-    from App import CalendarFeedToken, ManualTask, SavedSchedule, User, db
+    from App import CalendarFeedToken, LinkedAccount, ManualTask, SavedSchedule, User, db
 
     email = "feed+owner@example.com"
     with App.app.app_context():
+        existing_ids = [row.id for row in User.query.filter_by(email=email).all()]
+        LinkedAccount.query.filter(LinkedAccount.user_id.in_(existing_ids)).delete(synchronize_session=False)
         delete_identities_for(User.query.filter_by(email=email))
         User.query.filter_by(email=email).delete(synchronize_session=False)
         db.session.commit()
@@ -259,7 +261,7 @@ def user_id():
         db.session.commit()
     yield uid
     with App.app.app_context():
-        for model in (CalendarFeedToken, ManualTask, SavedSchedule):
+        for model in (CalendarFeedToken, LinkedAccount, ManualTask, SavedSchedule):
             model.query.filter_by(user_id=uid).delete(synchronize_session=False)
         delete_identities_for(User.query.filter_by(id=uid))
         User.query.filter_by(id=uid).delete(synchronize_session=False)
@@ -817,6 +819,90 @@ def test_calendar_does_not_cache_a_failed_lms_refresh(client, user_id, monkeypat
     recovered = client.get(path)
     assert recovered.status_code == 200
     assert 'Due: Synthetic reading (English)' in unfold(recovered.get_data(as_text=True))
+
+
+def test_calendar_rejects_a_partial_schoology_page_and_recovers(client, user_id, monkeypatch):
+    import App
+    import schoology_helper
+
+    with App.app.app_context():
+        App.linked_accounts_repository().create_active(user_id, 'Synthetic school', 'schoology', {
+            'schoology_key': 'synthetic', 'schoology_secret': 'synthetic'})
+    monkeypatch.setattr(App, '_LMS_CACHE', {})
+    state = {'partial': False}
+    due = (date.today() + timedelta(days=2)).isoformat() + ' 18:00:00'
+
+    def schoology(key, secret, endpoint):
+        if endpoint == '/sections':
+            return {'section': [{'id': 7, 'course_title': 'English'}],
+                    'links': {'next': 'synthetic'} if state['partial'] else {}}
+        return {'assignment': [{'id': 1, 'title': 'Synthetic reading', 'due': due}]}
+
+    monkeypatch.setattr(schoology_helper, 'make_schoology_request', schoology)
+    login(client, user_id)
+    path = feed_path(create(client)['urls'])
+    before = client.get(path)
+    assert before.status_code == 200 and 'Due: Synthetic reading (English)' in unfold(before.get_data(as_text=True))
+    App.invalidate_lms_cache_for_user(user_id)
+    state['partial'] = True
+    failed = client.get(path, headers={'If-None-Match': before.headers['ETag']})
+    assert failed.status_code == 503 and 'no-store' in failed.headers['Cache-Control']
+    assert App._lms_cache_get(user_id) is None
+    state['partial'] = False
+    recovered = client.get(path)
+    assert recovered.status_code == 200 and 'Due: Synthetic reading (English)' in unfold(recovered.get_data(as_text=True))
+
+
+@pytest.mark.parametrize('source', ['studentvue', 'hac', 'calendar_feed', 'classroom', 'blackboard', 'moodle', 'notion'])
+def test_calendar_propagates_connector_partial_signal(client, user_id, monkeypatch, source):
+    import App
+    import ics_feed
+    from types import SimpleNamespace
+    from intelliplan.services.lms_sync import incomplete
+
+    def partial(*args, **kwargs):
+        incomplete()
+        return []
+
+    monkeypatch.setattr(App, '_LMS_CACHE', {})
+    if source in {'studentvue', 'hac', 'calendar_feed'}:
+        credentials = {
+            'studentvue': {'sv_district_url': 'https://example.test', 'sv_username': 'synthetic', 'sv_password': 'synthetic'},
+            'hac': {'hac_district_url': 'https://example.test', 'hac_username': 'synthetic', 'hac_password': 'synthetic'},
+            'calendar_feed': {'feed_url': 'https://example.test/feed'},
+        }[source]
+        with App.app.app_context():
+            App.linked_accounts_repository().create_active(user_id, 'Synthetic school', source, credentials)
+    if source == 'studentvue':
+        monkeypatch.setattr(App, 'get_sv_assignments', partial)
+        monkeypatch.setattr(App, 'get_missing_assignments', lambda *a: [])
+    elif source == 'hac':
+        monkeypatch.setattr(App, '_hac_tasks', partial)
+    elif source == 'calendar_feed':
+        monkeypatch.setattr(ics_feed, 'import_assignments', partial)
+    elif source == 'classroom':
+        monkeypatch.setattr(App, '_classroom_access_token_for', lambda uid: ('synthetic', object()))
+        monkeypatch.setattr(App, '_classroom_fetch_assignments', partial)
+    elif source == 'blackboard':
+        monkeypatch.setattr(App, '_blackboard_access_token_for', lambda uid: (
+            'synthetic', SimpleNamespace(institution_url='https://example.test', bb_user_id='1')))
+        monkeypatch.setattr(App, '_blackboard_fetch_assignments', partial)
+    elif source == 'moodle':
+        original_grants = App.lms_grants
+        grant = SimpleNamespace(moodle_url='https://example.test', ws_token='synthetic', moodle_user_id='1')
+        monkeypatch.setattr(App, 'lms_grants', lambda name: SimpleNamespace(get=lambda uid: grant)
+                            if name == 'moodle' else original_grants(name))
+        monkeypatch.setattr(App, '_moodle_fetch_assignments', partial)
+    else:
+        monkeypatch.setattr(App, '_notion_enabled_for_planner', lambda uid: True)
+        monkeypatch.setattr(App, '_notion_grant_for_user', lambda uid: SimpleNamespace(token='synthetic', database_id='synthetic'))
+        monkeypatch.setattr(App, '_notion_planner_stamp', lambda grant: 'synthetic')
+        monkeypatch.setattr(App, 'get_notion_tasks', partial)
+    login(client, user_id)
+    path = feed_path(create(client)['urls'])
+    response = client.get(path)
+    assert response.status_code == 503 and 'no-store' in response.headers['Cache-Control']
+    assert App._lms_cache_get(user_id) is None
 
 
 @pytest.mark.parametrize("token", [

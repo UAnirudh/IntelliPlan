@@ -1,4 +1,5 @@
 from math import isfinite
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from requests_oauthlib import OAuth1
@@ -10,7 +11,66 @@ def make_schoology_request(key, secret, endpoint):
     # Bounded: a school LMS that accepts the connection and then goes quiet
     # would otherwise hold this worker until the process is restarted.
     response = requests.get(f"{SCHOOLOGY_BASE}{endpoint}", auth=auth, timeout=20)
+    response.raise_for_status()
     return response.json()
+
+
+def _collection(data, key, *, check_pagination=True):
+    """Keep partial data usable elsewhere, but never claim it is complete."""
+    from intelliplan.services.lms_sync import incomplete
+    if not isinstance(data, dict) or data.get('error'):
+        incomplete()
+        return []
+    rows = data.get(key, [])
+    if not isinstance(rows, list):
+        incomplete()
+        return []
+    links = data.get('links') or {}
+    total = data.get('total')
+    if (not isinstance(links, dict) or (check_pagination and (links.get('next') or
+            (str(total or '').isdigit() and int(total) > len(rows))))):
+        incomplete()
+    return rows
+
+
+def _pages(key, secret, endpoint, field):
+    """Follow bounded pagination without sending OAuth credentials to another host."""
+    from intelliplan.services.lms_sync import incomplete
+    rows = []
+    next_endpoint = endpoint
+    expected_path = '/v1' + endpoint
+    seen = set()
+    for _ in range(40):
+        if next_endpoint in seen:
+            incomplete()
+            return rows
+        seen.add(next_endpoint)
+        data = make_schoology_request(key, secret, next_endpoint)
+        rows.extend(_collection(data, field, check_pagination=False))
+        if not isinstance(data, dict):
+            return rows
+        links = data.get('links') or {}
+        if not isinstance(links, dict):
+            return rows
+        next_link = links.get('next')
+        if not next_link:
+            total = data.get('total')
+            if str(total or '').isdigit() and int(total) > len(rows):
+                incomplete()
+            return rows
+        try:
+            target = urlsplit(urljoin(SCHOOLOGY_BASE + next_endpoint, str(next_link)))
+            if (target.scheme not in ('http', 'https') or target.hostname != 'api.schoology.com'
+                    or target.username is not None or target.password is not None
+                    or target.port not in (None, 80, 443) or target.path != expected_path
+                    or target.fragment):
+                raise ValueError('unsafe pagination target')
+            next_endpoint = endpoint + ('?' + target.query if target.query else '')
+        except ValueError:
+            incomplete()
+            return rows
+    incomplete()
+    return rows
 
 def test_schoology_login(key, secret):
     try:
@@ -28,8 +88,7 @@ def get_schoology_assignments(key, secret):
     from datetime import datetime, timezone
     PRIORITY_COLORS = {"High": "#ef4444", "Medium": "#f59e0b", "Low": "#22c55e"}
 
-    sections_data = make_schoology_request(key, secret, "/sections")
-    sections = sections_data.get("section", [])
+    sections = _pages(key, secret, "/sections", "section")
 
     assignments = []
     today = datetime.now(timezone.utc)
@@ -37,8 +96,7 @@ def get_schoology_assignments(key, secret):
     for section in sections:
         sid = section.get("id")
         course_title = section.get("course_title", "Unknown")
-        assignments_data = make_schoology_request(key, secret, f"/sections/{sid}/assignments")
-        for a in assignments_data.get("assignment", []):
+        for a in _pages(key, secret, f"/sections/{sid}/assignments", "assignment"):
             due = a.get("due", "")
             if not due:
                 continue

@@ -330,13 +330,19 @@ def fetch_feed(url, timeout=20, session=None, host_check=None):
             "Copy the link again from Canvas → Calendar → Calendar Feed."
         )
 
-    body = resp.content[:MAX_FEED_BYTES] if hasattr(resp, "content") else b""
+    content = resp.content if hasattr(resp, "content") else b""
+    body = content[:MAX_FEED_BYTES]
     text = body.decode("utf-8", "replace") if isinstance(body, bytes) else str(body)
     if "BEGIN:VCALENDAR" not in text.upper():
         raise FeedError(
             "That link did not return a calendar. In Canvas, open Calendar, "
             "click Calendar Feed, and copy the whole link."
         )
+    upper = text.upper()
+    if (len(content) > MAX_FEED_BYTES or 'END:VCALENDAR' not in upper or
+            upper.count('BEGIN:VEVENT') != upper.count('END:VEVENT')):
+        from intelliplan.services.lms_sync import incomplete
+        incomplete()
     return text
 
 

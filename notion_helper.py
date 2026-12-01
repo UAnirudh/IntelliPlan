@@ -280,6 +280,7 @@ def get_notion_tasks(token, database_id):
     client = get_notion_client(token)
     results = []
     cursor = None
+    seen_cursors = set()
     # Notion returns at most 100 rows per page — follow the cursor so large
     # databases pull completely instead of silently stopping at 100.
     for _ in range(50):  # hard cap (5000 rows) to avoid a runaway loop
@@ -287,12 +288,23 @@ def get_notion_tasks(token, database_id):
             database_id=database_id,
             **({"start_cursor": cursor} if cursor else {}),
         )
+        if (not isinstance(resp, dict) or not isinstance(resp.get('results'), list)
+                or not isinstance(resp.get('has_more'), bool)):
+            from intelliplan.services.lms_sync import incomplete
+            incomplete()
+            break
         results.extend(resp.get("results", []))
         if not resp.get("has_more"):
             break
         cursor = resp.get("next_cursor")
-        if not cursor:
+        if not cursor or cursor in seen_cursors:
+            from intelliplan.services.lms_sync import incomplete
+            incomplete()
             break
+        seen_cursors.add(cursor)
+    else:
+        from intelliplan.services.lms_sync import incomplete
+        incomplete()
 
     tasks = []
     for page in results:
