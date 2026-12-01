@@ -6870,6 +6870,50 @@ def _blackboard_get_userinfo(institution_url, access_token):
         print(f"[blackboard] userinfo error: {e}")
     return {}
 
+class _BlackboardNotFound(Exception):
+    pass
+
+
+def _blackboard_pages(url, headers, *, params=None):
+    """Follow a bounded same-origin, same-endpoint Blackboard page chain."""
+    initial = urllib.parse.urlsplit(url)
+    if initial.scheme != 'https' or not initial.hostname or initial.username or initial.password:
+        raise ValueError('Invalid Blackboard URL')
+    origin = (initial.scheme, initial.hostname, initial.port or 443)
+    current = url
+    seen = set()
+    rows = []
+    for index in range(40):
+        if current in seen:
+            raise ValueError('Blackboard repeated a page')
+        seen.add(current)
+        options = {'params': params} if index == 0 and params else {}
+        response = requests.get(current, headers=headers, timeout=20, allow_redirects=False, **options)
+        if response.status_code == 404 and index == 0:
+            raise _BlackboardNotFound()
+        if response.status_code != 200:
+            raise ValueError('Blackboard page unavailable')
+        payload = response.json()
+        if not isinstance(payload, dict) or payload.get('error') or not isinstance(payload.get('results'), list):
+            raise ValueError('Invalid Blackboard page')
+        rows.extend(payload['results'])
+        paging = payload.get('paging') or {}
+        if not isinstance(paging, dict):
+            raise ValueError('Invalid Blackboard pagination')
+        next_page = paging.get('nextPage')
+        if not next_page:
+            return rows
+        if not isinstance(next_page, str):
+            raise ValueError('Invalid Blackboard page link')
+        target = urllib.parse.urlsplit(urllib.parse.urljoin(current, next_page))
+        if (target.username is not None or target.password is not None or target.fragment
+                or (target.scheme, target.hostname, target.port or 443) != origin
+                or target.path != initial.path):
+            raise ValueError('Unsafe Blackboard page link')
+        current = target.geturl()
+    raise ValueError('Blackboard page limit exceeded')
+
+
 def _blackboard_fetch_assignments(institution_url, access_token, bb_user_id=None):
     """Fetch active courses and their gradebook assignment columns for the user."""
     out = []
@@ -6878,23 +6922,8 @@ def _blackboard_fetch_assignments(institution_url, access_token, bb_user_id=None
     # Get the user's courses (Blackboard returns memberships).
     user_path = f"users/{bb_user_id}" if bb_user_id else "users/me"
     try:
-        cr = requests.get(
-            f"{institution_url}/learn/api/public/v1/{user_path}/courses",
-            headers=headers, timeout=20,
-        )
-        if cr.status_code != 200:
-            from intelliplan.services.lms_sync import incomplete
-            incomplete()
-            return out
-        payload = cr.json()
-        if payload.get('error'):
-            raise ValueError('Blackboard returned an error')
-        memberships = payload.get("results")
-        if not isinstance(memberships, list) or (payload.get('paging') or {}).get('nextPage'):
-            from intelliplan.services.lms_sync import incomplete
-            incomplete()
-            if not isinstance(memberships, list):
-                return out
+        memberships = _blackboard_pages(
+            f"{institution_url}/learn/api/public/v1/{user_path}/courses", headers)
     except Exception as e:
         from intelliplan.services.lms_sync import incomplete
         incomplete()
@@ -6910,7 +6939,7 @@ def _blackboard_fetch_assignments(institution_url, access_token, bb_user_id=None
         try:
             cdetails = requests.get(
                 f"{institution_url}/learn/api/public/v3/courses/{cid}",
-                headers=headers, timeout=15,
+                headers=headers, timeout=15, allow_redirects=False,
             )
             if cdetails.status_code == 200:
                 j = cdetails.json()
@@ -6918,33 +6947,13 @@ def _blackboard_fetch_assignments(institution_url, access_token, bb_user_id=None
         except Exception:
             pass
         try:
-            gr = requests.get(
-                f"{institution_url}/learn/api/public/v2/courses/{cid}/gradebook/columns",
-                headers=headers,
-                params={
-                    "fields": "id,name,displayName,score.possible,grading.due,availability.available",
-                    "limit": 100,
-                },
-                timeout=20,
-            )
-            if gr.status_code == 404:
-                gr = requests.get(
-                    f"{institution_url}/learn/api/public/v1/courses/{cid}/gradebook/columns",
-                    headers=headers, timeout=20,
-                )
-            if gr.status_code != 200:
-                from intelliplan.services.lms_sync import incomplete
-                incomplete()
-                continue
-            payload = gr.json()
-            if payload.get('error'):
-                raise ValueError('Blackboard returned an error')
-            cols = payload.get("results")
-            if not isinstance(cols, list) or (payload.get('paging') or {}).get('nextPage'):
-                from intelliplan.services.lms_sync import incomplete
-                incomplete()
-                if not isinstance(cols, list):
-                    continue
+            try:
+                cols = _blackboard_pages(
+                    f"{institution_url}/learn/api/public/v2/courses/{cid}/gradebook/columns", headers,
+                    params={"fields": "id,name,displayName,score.possible,grading.due,availability.available", "limit": 100})
+            except _BlackboardNotFound:
+                cols = _blackboard_pages(
+                    f"{institution_url}/learn/api/public/v1/courses/{cid}/gradebook/columns", headers)
         except Exception as e:
             from intelliplan.services.lms_sync import incomplete
             incomplete()
@@ -6994,7 +7003,9 @@ def _moodle_call(moodle_url, ws_token, function, **params):
     base = (moodle_url or "").rstrip("/") + "/webservice/rest/server.php"
     data = {"wstoken": ws_token, "wsfunction": function, "moodlewsrestformat": "json"}
     data.update(params)
-    r = requests.post(base, data=data, timeout=20)
+    r = requests.post(base, data=data, timeout=20, allow_redirects=False)
+    if 300 <= r.status_code < 400:
+        raise RuntimeError('Moodle redirected the request')
     r.raise_for_status()
     j = r.json()
     if isinstance(j, dict) and j.get("exception"):
@@ -7004,21 +7015,43 @@ def _moodle_call(moodle_url, ws_token, function, **params):
 def _moodle_fetch_action_events(moodle_url, ws_token, today):
     """Read calendar tasks when the school does not expose assignments."""
     out = []
-    try:
-        result = _moodle_call(
-            moodle_url, ws_token, "core_calendar_get_action_events_by_timesort",
-            timesortfrom=int(utcnow().replace(tzinfo=timezone.utc).timestamp()) - 14 * 86400,
-            limitnum=50,
-        )
-    except Exception as exc:
-        from intelliplan.services.lms_sync import incomplete
+    from intelliplan.services.lms_sync import incomplete
+    events, seen_cursors, seen_events = [], set(), set()
+    timesortfrom = int(utcnow().replace(tzinfo=timezone.utc).timestamp()) - 14 * 86400
+    cursor = None
+    for _ in range(40):
+        try:
+            params = {'timesortfrom': timesortfrom, 'limitnum': 50}
+            if cursor is not None:
+                params['aftereventid'] = cursor
+            result = _moodle_call(moodle_url, ws_token, "core_calendar_get_action_events_by_timesort", **params)
+            if (not isinstance(result, dict) or not isinstance(result.get('events'), list)
+                    or len(result['events']) > 50 or result.get('warnings')):
+                raise ValueError('Invalid Moodle event page')
+            page = result['events']
+            if any(not isinstance(event, dict) for event in page):
+                raise ValueError('Invalid Moodle event')
+            ids = [str(event['id']) for event in page if event.get('id') is not None]
+            if len(ids) != len(set(ids)) or seen_events.intersection(ids):
+                raise ValueError('Repeated Moodle event')
+            seen_events.update(ids)
+            events.extend(page)
+            if len(page) < 50:
+                break
+            last_id = page[-1].get('id')
+            if isinstance(last_id, bool) or not str(last_id or '').isdigit() or int(last_id) <= 0:
+                raise ValueError('Invalid Moodle event cursor')
+            cursor = int(last_id)
+            if cursor in seen_cursors:
+                raise ValueError('Repeated Moodle event cursor')
+            seen_cursors.add(cursor)
+        except Exception as exc:
+            incomplete()
+            app.logger.warning('[moodle] events fetch failed (%s)', type(exc).__name__)
+            break
+    else:
         incomplete()
-        print(f"[moodle] events fetch failed: {type(exc).__name__}")
-        return out
-    if not isinstance(result, dict) or not isinstance(result.get('events', []), list) or len(result.get('events', [])) >= 50:
-        from intelliplan.services.lms_sync import incomplete
-        incomplete()
-    for event in (result.get("events") or []) if isinstance(result, dict) else []:
+    for event in events:
         title = (event.get("name") or "").strip()
         try:
             due = datetime.fromtimestamp(int(event.get("timesort") or event.get("timestart")), timezone.utc).date()
@@ -7074,24 +7107,25 @@ def _moodle_fetch_assignments(moodle_url, ws_token, moodle_user_id=None):
         if cid:
             course_ids.append(int(cid))
             course_names[int(cid)] = c.get("fullname") or c.get("shortname") or "Moodle"
-    if len(course_ids) > 50:
-        from intelliplan.services.lms_sync import incomplete
-        incomplete()
+        else:
+            from intelliplan.services.lms_sync import incomplete
+            incomplete()
+    all_courses = []
     try:
-        params = {}
-        for i, cid in enumerate(course_ids[:50]):
-            params[f"courseids[{i}]"] = cid
-        result = _moodle_call(moodle_url, ws_token, "mod_assign_get_assignments", **params)
+        if len(course_ids) > 2000:
+            raise ValueError('Moodle course limit exceeded')
+        for start in range(0, len(course_ids), 50):
+            params = {f'courseids[{i}]': cid for i, cid in enumerate(course_ids[start:start + 50])}
+            result = _moodle_call(moodle_url, ws_token, "mod_assign_get_assignments", **params)
+            if not isinstance(result, dict) or not isinstance(result.get('courses'), list) or result.get('warnings'):
+                raise ValueError('Invalid Moodle assignment batch')
+            all_courses.extend(result['courses'])
     except Exception as exc:
         print(f"[moodle] assignments fetch failed: {type(exc).__name__}")
         from intelliplan.services.lms_sync import incomplete
         incomplete()
         return _moodle_fetch_action_events(moodle_url, ws_token, today)
-    if not isinstance(result, dict) or not isinstance(result.get('courses'), list):
-        from intelliplan.services.lms_sync import incomplete
-        incomplete()
-        return _moodle_fetch_action_events(moodle_url, ws_token, today)
-    for course in result.get("courses", []) or []:
+    for course in all_courses:
         cid = course.get("id")
         cname = course.get("fullname") or course_names.get(cid) or "Moodle"
         for a in course.get("assignments", []) or []:

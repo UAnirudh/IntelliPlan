@@ -905,6 +905,64 @@ def test_calendar_propagates_connector_partial_signal(client, user_id, monkeypat
     assert App._lms_cache_get(user_id) is None
 
 
+@pytest.mark.parametrize('source', ['blackboard', 'moodle'])
+def test_calendar_refreshes_all_pages_and_rejects_later_failure(client, user_id, monkeypatch, source):
+    import App
+    from types import SimpleNamespace
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(App, '_LMS_CACHE', {})
+    state = {'fail': False}
+    due = date.today() + timedelta(days=3)
+    if source == 'blackboard':
+        monkeypatch.setattr(App, '_blackboard_access_token_for', lambda uid: (
+            'synthetic', SimpleNamespace(institution_url='https://school.example.test', bb_user_id='1')))
+        def get(url, **kwargs):
+            if '/users/1/courses' in url:
+                return SimpleNamespace(status_code=200, json=lambda: {'results': [{'courseId': '7'}]})
+            if '/v3/courses/' in url:
+                return SimpleNamespace(status_code=200, json=lambda: {'name': 'Synthetic course'})
+            if '?offset=1' in url:
+                if state['fail']:
+                    return SimpleNamespace(status_code=503, json=lambda: {})
+                return SimpleNamespace(status_code=200, json=lambda: {'results': [
+                    {'id': '2', 'name': 'Later page', 'grading': {'due': due.isoformat() + 'T12:00:00Z'}}]})
+            return SimpleNamespace(status_code=200, json=lambda: {'results': [], 'paging': {'nextPage': '?offset=1'}})
+        monkeypatch.setattr(App.requests, 'get', get)
+        expected = 'Due: Later page (Synthetic course)'
+    else:
+        original_grants = App.lms_grants
+        grant = SimpleNamespace(moodle_url='https://school.example.test', ws_token='synthetic', moodle_user_id='1')
+        monkeypatch.setattr(App, 'lms_grants', lambda name: SimpleNamespace(get=lambda uid: grant)
+                            if name == 'moodle' else original_grants(name))
+        timestamp = int(datetime(due.year, due.month, due.day, tzinfo=timezone.utc).timestamp())
+        def call(url, token, function, **params):
+            if function == 'core_enrol_get_users_courses':
+                return []
+            assert function == 'core_calendar_get_action_events_by_timesort'
+            if params.get('aftereventid'):
+                if state['fail']:
+                    raise RuntimeError('synthetic outage')
+                return {'events': [{'id': 51, 'name': 'Later page', 'timesort': timestamp,
+                                    'course': {'fullname': 'Synthetic course'}}]}
+            return {'events': [{'id': i, 'name': 'Work ' + str(i), 'timesort': timestamp}
+                               for i in range(1, 51)]}
+        monkeypatch.setattr(App, '_moodle_call', call)
+        expected = 'Due: Later page (Synthetic course)'
+    login(client, user_id)
+    path = feed_path(create(client)['urls'])
+    before = client.get(path)
+    assert before.status_code == 200 and expected in unfold(before.get_data(as_text=True))
+    App.invalidate_lms_cache_for_user(user_id)
+    state['fail'] = True
+    failed = client.get(path, headers={'If-None-Match': before.headers['ETag']})
+    assert failed.status_code == 503 and 'no-store' in failed.headers['Cache-Control']
+    assert App._lms_cache_get(user_id) is None
+    state['fail'] = False
+    recovered = client.get(path)
+    assert recovered.status_code == 200 and expected in unfold(recovered.get_data(as_text=True))
+
+
 @pytest.mark.parametrize("token", [
     "A" * 43,                       # well formed, never issued
     "short",                        # malformed
