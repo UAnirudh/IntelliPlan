@@ -74,6 +74,34 @@
 
   // ── Rendering ───────────────────────────────────────────────────────
 
+  function currentReasons(block, now) {
+    function dayNumber(value) {
+      var match = /^(\d{4})-(\d{2})-(\d{2})(?:$|T)/.exec(String(value || ''));
+      if (!match) return null;
+      var year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+      var stamp = Date.UTC(year, month - 1, day), parsed = new Date(stamp);
+      return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day
+        ? stamp / 86400000 : null;
+    }
+    var today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000;
+    var due = dayNumber(block && block.due_date);
+    var scheduled = dayNumber(block && block.date);
+    return (Array.isArray(block && block.reasons) ? block.reasons : []).filter(function (reason) {
+      if (typeof reason !== 'string') return false;
+      var days = due === null ? null : due - today;
+      var match;
+      if (/\bdue today\b/i.test(reason)) return days === 0;
+      if (/\bdue tomorrow\b/i.test(reason)) return days === 1;
+      if ((match = /\bdue in\s+(\d+)\s+days?\b/i.exec(reason))) return days === Number(match[1]);
+      if ((match = /\boverdue by\s+(\d+)\s+days?\b/i.exec(reason))) return days === -Number(match[1]);
+      if (/\bdue this week\b/i.test(reason)) return days !== null && days >= 0 && days <= 7;
+      if ((match = /\bfinishes\s+(\d+)\s+days?\s+before\b/i.exec(reason))) {
+        return scheduled !== null && scheduled >= today && due !== null && due - scheduled === Number(match[1]);
+      }
+      return true;
+    });
+  }
+
   function renderPlan(block) {
     IPA.plan = block;
     $('ipaEmpty').hidden = true;
@@ -99,7 +127,7 @@
           due_date: block.due_date || '',
           duration_minutes: block.planned_minutes || 0,
           description: baseAssignmentInstructions(block),
-          notes: (block.reasons && block.reasons.join(' ')) || ''
+          notes: currentReasons(block, new Date()).join(' ')
         });
       };
     }
@@ -122,8 +150,9 @@
 
     var reasons = $('ipaReasons');
     reasons.textContent = '';
-    if (block.reasons && block.reasons.length) {
-      block.reasons.forEach(function (reason) {
+    var relevantReasons = currentReasons(block, new Date());
+    if (relevantReasons.length) {
+      relevantReasons.forEach(function (reason) {
         var li = document.createElement('li');
         li.textContent = reason;
         reasons.appendChild(li);
