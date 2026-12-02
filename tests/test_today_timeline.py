@@ -409,10 +409,30 @@ def test_calendar_busy_time_is_a_warning_not_a_refusal(client, monkeypatch):
     login(client, uid)
     save_plan(uid, [block("b1", "Essay", 16 * 60, 17 * 60)])
     monkeypatch.setattr(App, "_calendar_busy_by_date",
-                        lambda horizon, start=None: {MONDAY: [(19 * 60, 20 * 60)]})
+                        lambda horizon, start=None, **kwargs: {MONDAY: [(19 * 60, 20 * 60)]})
     body = client.post("/api/today/timeline/move", json={
         "block_id": "b1", "date": MONDAY.isoformat(), "start": "19:30", "preview": True}).get_json()
     assert body["allowed"] is True and body["warnings"] and "calendar" in body["summary"]
+
+
+@pytest.mark.parametrize("preview", [True, False])
+def test_move_does_not_assume_calendar_is_free_during_outage(client, monkeypatch, preview):
+    from intelliplan.services.calendar_availability import CalendarUnavailable
+
+    uid = make_user()
+    login(client, uid)
+    save_plan(uid, [block("b1", "Essay", 16 * 60, 17 * 60)])
+
+    def unavailable(horizon, start=None, require_complete=False):
+        assert require_complete
+        raise CalendarUnavailable(("google",))
+
+    monkeypatch.setattr(App, "_calendar_busy_by_date", unavailable)
+    response = client.post("/api/today/timeline/move", json={
+        "block_id": "b1", "date": MONDAY.isoformat(), "start": "15:00", "preview": preview})
+    assert response.status_code == 503
+    assert response.get_json()["error_code"] == "calendar_unavailable"
+    assert saved_blocks(uid)[0]["start_iso"].endswith("16:00:00")
 
 
 def test_moving_someone_elses_block_finds_nothing(client):

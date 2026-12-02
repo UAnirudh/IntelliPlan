@@ -723,7 +723,12 @@ def today_timeline_move():
     rotation, bell = _rotation(uid)
     meetings = [r.to_meeting() for r in _class_rows(uid)]
     from scheduler_engine import DAY_ABBR
-    busy = _calendar_busy(day) + _weekly_commitments(uid).get(DAY_ABBR[day.weekday()], [])
+    try:
+        calendar_busy = _app()._calendar_busy_by_date(1, start=day, require_complete=True) or {}
+    except CalendarUnavailable:
+        return _fail("Calendar availability couldn't be checked. Try again before moving this session.",
+                     503, error_code="calendar_unavailable", saved=False)
+    busy = list(calendar_busy.get(day, ())) + _weekly_commitments(uid).get(DAY_ABBR[day.weekday()], [])
     check = timeline_service.check_move(
         day, block_id, start, schedule_data=data, meetings=meetings,
         rotation=rotation, bell=bell, busy=busy,
