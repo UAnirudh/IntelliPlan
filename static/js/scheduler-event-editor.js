@@ -355,6 +355,7 @@
       repeatFrequency.replaceChildren(...options.map(value => new Option(unit(value, 1), value)));
       repeatFrequency.value = series.is_new ? options[0] : series.frequency;
       repeatEndMode.replaceChildren(new Option(series.is_new ? 'No end date' : 'Keep current end rule', 'keep'), new Option('End on a date', 'on'));
+      if (!series.is_new) repeatEndMode.add(new Option('Repeat without an end date', 'never'));
       repeatEndDate.value = '';
       repeatEndDate.disabled = true;
       repeatEndDateLabel.hidden = true;
@@ -388,6 +389,10 @@
     const frequency = repeatFrequency.value;
     repeatDraft = { ...selection(), series_version: series.version, interval, frequency, confirm: true };
     let ending = series.is_new ? ' It has no end date.' : ' The current end rule stays.';
+    if (repeatEndMode.value === 'never') {
+      repeatDraft.remove_end = true;
+      ending = ' The existing end rule will be removed. This series will continue indefinitely and may add future occurrences.';
+    }
     if (repeatEndMode.value === 'on') {
       try {
         const endDate = shiftDate(repeatEndDate.value, 0);

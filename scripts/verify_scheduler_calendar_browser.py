@@ -323,6 +323,14 @@ def run_width(browser, width):
         expect(page.locator('#eventEditorStatus')).to_have_text('Repeat interval updated.')
         assert len(event_edits) == 2 and event_edits[1]['frequency'] == 'monthly' and event_edits[1]['interval'] == 2
         checks.append('A synthetic series frequency change is reviewed before it is saved')
+        page.locator('#eventEditorForm [name=event]').select_option('0')
+        page.locator('#eventRepeatLoad').click()
+        page.locator('#eventRepeatEndMode').select_option('never')
+        page.locator('#eventRepeatReview').click()
+        expect(page.locator('#eventRepeatPreview')).to_contain_text('continue indefinitely')
+        assert len(event_edits) == 2
+        capture('event-editor-repeat-no-end-review')
+        checks.append('Removing a series end is disclosed before any write')
         state['single'] = True
         with page.expect_response(lambda res: urlsplit(res.url).path == '/api/calendar/editor/events'):
             page.locator('#agendaDate').dispatch_event('change')

@@ -319,3 +319,19 @@ def test_series_end_date_is_reviewed_before_a_write(browser_page):
     page.locator("#eventRepeatSave").click()
     page.locator("#eventEditorStatus").get_by_text("Repeat interval updated.").wait_for()
     assert calls[0]["end_date"] == "2026-12-31"
+
+
+def test_removing_series_end_is_reviewed_before_a_write(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("#eventRepeatLoad").click()
+    page.locator("#eventRepeatEndMode").select_option("never")
+    page.locator("#eventRepeatReview").click()
+    assert "continue indefinitely" in page.locator("#eventRepeatPreview").inner_text()
+    assert not calls
+    page.locator("#eventRepeatSave").click()
+    page.locator("#eventEditorStatus").get_by_text("Repeat interval updated.").wait_for()
+    assert calls[0]["remove_end"] is True

@@ -269,3 +269,21 @@ def test_repeat_end_date_preserves_start_and_zone_but_replaces_count(monkeypatch
     assert new_range == {"type": "endDate", "startDate": "2026-03-01", "endDate": "2026-03-08",
                          "recurrenceTimeZone": "Pacific Standard Time"}
     assert recurrence["range"]["numberOfOccurrences"] == 20
+
+
+@pytest.mark.parametrize("range_type,limit", [("numbered", {"numberOfOccurrences": 20}), ("endDate", {"endDate": "2026-04-01"})])
+def test_remove_end_preserves_outlook_pattern_and_zone(monkeypatch, range_type, limit):
+    recurrence = {"pattern": {"type": "weekly", "interval": 1, "daysOfWeek": ["monday", "wednesday"]},
+                  "range": {"type": range_type, "startDate": "2026-03-01", "recurrenceTimeZone": "Pacific Standard Time", **limit}}
+    def get(token, path, params=None):
+        return ({"id": "series", "@odata.etag": "s1", "type": "seriesMaster", "recurrence": recurrence}
+                if path.endswith("/series") else {"id": "e", "@odata.etag": "v1", "seriesMasterId": "series"})
+    monkeypatch.setattr(editor.graph, "graph_get", get)
+    writes = []
+    monkeypatch.setattr(editor.requests, "patch", lambda url, **kwargs: (
+        writes.append(kwargs) or SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {"id": "series"})))
+    editor.update_interval({"access_token": "synthetic"}, "cal", "e", "v1", "s1", 2, remove_end=True)
+    changed = writes[0]["json"]["recurrence"]
+    assert changed["range"] == {"type": "noEnd", "startDate": "2026-03-01", "recurrenceTimeZone": "Pacific Standard Time"}
+    assert changed["pattern"]["daysOfWeek"] == ["monday", "wednesday"] and changed["pattern"]["interval"] == 2
+    assert recurrence["range"]["type"] == range_type and writes[0]["headers"]["If-Match"] == "s1"

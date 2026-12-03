@@ -333,6 +333,8 @@ def series_interval():
             or not isinstance(body.get("series_version"), str) or not 0 < len(body["series_version"]) <= 1024
             or body.get("frequency") not in (None, "daily", "weekly", "monthly", "yearly")
             or (body.get("end_date") is not None and (not isinstance(body["end_date"], str) or len(body["end_date"]) != 10))
+            or type(body.get("remove_end", False)) is not bool
+            or (body.get("remove_end") is True and body.get("end_date") is not None)
             or (body.get("tz") is not None and (not isinstance(body["tz"], str) or not 0 < len(body["tz"]) <= 128))):
         return _error("Review and confirm a repeat interval from 1 to 365.", 400)
     write_possible = False
@@ -346,6 +348,8 @@ def series_interval():
             options["zone"] = body["tz"]
         if body.get("end_date") is not None:
             options["end_date"] = body["end_date"]
+        if body.get("remove_end") is True:
+            options["remove_end"] = True
         adapter.update_interval(*args, **options)
         refreshed = _persist_refresh(row, creds, token) if provider == "google" else True
         return jsonify(status="ok", saved=True, reconnect_required=not refreshed)

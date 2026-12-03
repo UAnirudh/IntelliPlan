@@ -255,7 +255,25 @@ def test_end_date_converts_to_inclusive_utc_and_replaces_count():
     assert events.calls[0]["body"]["recurrence"] == ["RRULE:FREQ=DAILY;UNTIL=20260309T065959Z;INTERVAL=1"]
 
 
-def test_end_date_refuses_unconstrained_extra_dates():
+@pytest.mark.parametrize("end_rule", ["COUNT=10", "UNTIL=20261231"])
+def test_remove_end_preserves_pattern_and_exceptions(end_rule):
+    class SeriesEvents(Events):
+        def __init__(self):
+            super().__init__()
+            self.patch_request = Request({"id": "series"})
+        def get(self, **kwargs):
+            if kwargs["eventId"] == "series":
+                return Request({"id": "series", "etag": "s1", "start": {"date": "2026-03-01"},
+                    "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE;" + end_rule, "EXDATE;VALUE=DATE:20260309"]})
+            return Request({**self.current, "recurringEventId": "series"})
+    events = SeriesEvents()
+    editor.update_interval(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', "s1", 2, remove_end=True)
+    assert events.calls[0]["body"]["recurrence"] == ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE;INTERVAL=2", "EXDATE;VALUE=DATE:20260309"]
+    assert events.patch_request.headers["If-Match"] == "s1"
+
+
+@pytest.mark.parametrize("options", [{"end_date": "2026-03-08"}, {"remove_end": True}])
+def test_end_date_refuses_unconstrained_extra_dates(options):
     class SeriesEvents(Events):
         def get(self, **kwargs):
             if kwargs["eventId"] == "series":
@@ -264,7 +282,7 @@ def test_end_date_refuses_unconstrained_extra_dates():
             return Request({**self.current, "recurringEventId": "series"})
     events = SeriesEvents()
     with pytest.raises(editor.UnsupportedEvent):
-        editor.update_interval(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', "s1", 1, end_date="2026-03-08")
+        editor.update_interval(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', "s1", 1, **options)
     assert not events.calls
 
 

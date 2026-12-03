@@ -246,3 +246,16 @@ def test_repeat_end_is_forwarded_only_after_confirmation(fixture):
     assert client.post("/api/calendar/editor/series/interval", json={**body, "confirm": True, "end_date": True}).status_code == 400
     assert client.post("/api/calendar/editor/series/interval", json={**body, "confirm": True}).get_json()["saved"] is True
     assert writes == [{"frequency": "weekly", "end_date": "2026-12-31"}]
+
+
+def test_remove_end_requires_confirmation_and_cannot_conflict_with_date(fixture):
+    client, monkeypatch, _ = fixture
+    writes = []
+    monkeypatch.setattr(api.google_event_editor, "update_interval", lambda *args, **kwargs: writes.append(kwargs))
+    body = {"account": "7", "calendar": "primary", "event": "e", "version": "v", "series_version": "s",
+            "interval": 1, "frequency": "weekly", "remove_end": True}
+    assert client.post("/api/calendar/editor/series/interval", json=body).status_code == 400
+    assert client.post("/api/calendar/editor/series/interval", json={**body, "confirm": True, "end_date": "2026-12-31"}).status_code == 400
+    assert client.post("/api/calendar/editor/series/interval", json={**body, "confirm": True, "remove_end": "true"}).status_code == 400
+    assert client.post("/api/calendar/editor/series/interval", json={**body, "confirm": True}).get_json()["saved"] is True
+    assert writes == [{"frequency": "weekly", "remove_end": True}]

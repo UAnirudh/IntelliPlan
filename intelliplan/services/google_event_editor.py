@@ -233,10 +233,12 @@ def series_details(service, calendar_id, event_id, version, zone=None):
             "recurrence_zone": boundary.get("timeZone"), "all_day": bool(boundary.get("date"))}
 
 
-def update_interval(service, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None, end_date=None):
+def update_interval(service, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None, end_date=None, remove_end=False):
     """Update a supported recurrence without discarding complex rule details."""
     if type(interval) is not int or not 1 <= interval <= 365:
         raise ValueError("Choose an interval between 1 and 365.")
+    if type(remove_end) is not bool or (remove_end and end_date is not None):
+        raise ValueError("Choose one repeat end rule.")
     info = series_details(service, calendar_id, event_id, version, zone=zone)
     if info["version"] != series_version:
         raise EventChanged("This series changed. Refresh and review it again.")
@@ -244,13 +246,14 @@ def update_interval(service, calendar_id, event_id, version, series_version, int
     if frequency not in info["frequencies"]:
         raise UnsupportedEvent("This recurrence needs to be edited in its calendar.")
     until = None
+    if (end_date is not None or remove_end) and any(
+            not line.startswith(("RRULE:", "EXDATE:", "EXDATE;")) for line in info["recurrence"]):
+        raise UnsupportedEvent("This recurrence's end date needs to be edited in its calendar.")
     if end_date is not None:
         from datetime import datetime, time, timezone
         from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
         from intelliplan.services.event_edit_times import validate_repeat_end
         end = validate_repeat_end(end_date, info["anchor_date"])
-        if any(not line.startswith(("RRULE:", "EXDATE:", "EXDATE;")) for line in info["recurrence"]):
-            raise UnsupportedEvent("This recurrence's end date needs to be edited in its calendar.")
         if info["all_day"]:
             until = end.strftime("%Y%m%d")
         else:
@@ -273,8 +276,9 @@ def update_interval(service, calendar_id, event_id, version, series_version, int
         if line.startswith("RRULE:"):
             parts = line[6:].split(";")
             parts = [f"FREQ={frequency.upper()}" if part.startswith("FREQ=") else part for part in parts]
-            if until:
+            if until or remove_end:
                 parts = [part for part in parts if not part.startswith(("COUNT=", "UNTIL="))]
+            if until:
                 parts.append(f"UNTIL={until}")
             if any(part.startswith("INTERVAL=") for part in parts):
                 parts = [f"INTERVAL={interval}" if part.startswith("INTERVAL=") else part for part in parts]
