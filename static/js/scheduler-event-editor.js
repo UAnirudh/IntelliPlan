@@ -85,12 +85,16 @@
   }
   function localValue(date) {
     const pad = n => String(n).padStart(2, '0');
-    return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + 'T' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+    const base = date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + 'T' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+    return base + (date.getSeconds() || date.getMilliseconds() ? ':' + pad(date.getSeconds()) : '') +
+      (date.getMilliseconds() ? '.' + String(date.getMilliseconds()).padStart(3, '0') : '');
   }
   function eventDate(boundary, provider) {
     let raw = boundary && boundary.dateTime;
     if (!raw) return null;
     if (!/(Z|[+-]\d\d:\d\d)$/i.test(raw)) return null;
+    const fraction = raw.match(/\.(\d+)(?:Z|[+-]\d\d:\d\d)$/i);
+    if (fraction && /[1-9]/.test(fraction[1].slice(3))) return null;
     const date = new Date(raw);
     return Number.isNaN(date.getTime()) ? null : date;
   }
@@ -113,7 +117,12 @@
   }
   function offsetTime(value) {
     const parsed = new Date(value);
-    if (!value || Number.isNaN(parsed.getTime()) || localValue(parsed) !== value.slice(0, 16)) {
+    const parts = /^(\d{4}-\d\d-\d\dT\d\d:\d\d)(?::(\d\d)(?:\.(\d{1,3}))?)?$/.exec(value || '');
+    const seconds = parts ? Number(parts[2] || 0) : 0;
+    const millis = parts ? Number((parts[3] || '').padEnd(3, '0')) : 0;
+    const normalized = parts && parts[1] + (seconds || millis ? ':' + String(seconds).padStart(2, '0') : '') +
+      (millis ? '.' + String(millis).padStart(3, '0') : '');
+    if (!parts || Number.isNaN(parsed.getTime()) || localValue(parsed) !== normalized) {
       throw new Error('That local time does not exist. Choose another time.');
     }
     // A repeated wall time has two valid offsets. Do not guess which one.
@@ -127,7 +136,15 @@
     const offset = -parsed.getTimezoneOffset();
     const sign = offset < 0 ? '-' : '+';
     const absolute = Math.abs(offset);
-    return localValue(parsed) + ':00' + sign + String(Math.floor(absolute / 60)).padStart(2, '0') + ':' + String(absolute % 60).padStart(2, '0');
+    const local = localValue(parsed);
+    return local + (local.length === 16 ? ':00' : '') + sign + String(Math.floor(absolute / 60)).padStart(2, '0') + ':' + String(absolute % 60).padStart(2, '0');
+  }
+  function reviewTime(value) {
+    const date = new Date(value);
+    if (!date.getSeconds() && !date.getMilliseconds()) return date.toLocaleString();
+    const options = { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' };
+    if (date.getMilliseconds()) options.fractionalSecondDigits = 3;
+    return date.toLocaleString(undefined, options);
   }
   async function loadAccounts() {
     const request = ++generation;
@@ -211,6 +228,8 @@
       fields.firstDay.value = range.first;
       fields.lastDay.value = range.last;
     } else {
+      fields.start.step = start.getMilliseconds() ? '0.001' : start.getSeconds() ? '1' : '60';
+      fields.end.step = end.getMilliseconds() ? '0.001' : end.getSeconds() ? '1' : '60';
       fields.start.value = localValue(start);
       fields.end.value = localValue(end);
     }
@@ -296,7 +315,7 @@
       reviewed = draft();
       const item = selected();
       const when = reviewed.all_day ? 'All day, ' + reviewed.start + ' through ' + fields.lastDay.value :
-        new Date(reviewed.start).toLocaleString() + ' to ' + new Date(reviewed.end).toLocaleString();
+        reviewTime(reviewed.start) + ' to ' + reviewTime(reviewed.end);
       preview.textContent = item.title + ': ' + when +
         (item.series_id ? '. Only this occurrence changes.' : '.') + (item.has_attendees ? ' Attendees may be notified.' : '');
       preview.hidden = false;

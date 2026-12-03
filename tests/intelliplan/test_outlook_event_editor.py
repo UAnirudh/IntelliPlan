@@ -38,6 +38,7 @@ def test_listing_normalizes_outlook_timed_boundaries(boundary, expected):
     {"dateTime": "2026-12-02T14:00:00", "timeZone": "Unknown zone"},
     {"dateTime": "2026-11-01T01:30:00", "timeZone": "Pacific Standard Time"},
     {"dateTime": "2026-03-08T02:30:00", "timeZone": "Pacific Standard Time"},
+    {"dateTime": "2026-12-02T14:00:00.0000001", "timeZone": "UTC"},
 ])
 def test_listing_keeps_unsafe_timed_events_visible_but_uneditable(monkeypatch, boundary):
     monkeypatch.setattr(editor.graph, "graph_get", lambda *args: {"value": [{"id": "e", "@odata.etag": "v",

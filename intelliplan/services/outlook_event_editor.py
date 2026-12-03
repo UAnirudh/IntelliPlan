@@ -103,6 +103,9 @@ def _listing_instant(boundary):
     raw = boundary.get("dateTime")
     if not isinstance(raw, str):
         raise ValueError("Invalid calendar time.")
+    fraction = re.search(r"\.(\d+)(?:Z|[+-]\d\d:\d\d)?$", raw, re.IGNORECASE)
+    if fraction and any(digit != "0" for digit in fraction.group(1)[6:]):
+        raise ValueError("Calendar time has unsupported precision.")
     raw = re.sub(r"(\.\d{6})\d+", r"\1", raw.replace("Z", "+00:00"))
     parsed = datetime.fromisoformat(raw)
     if parsed.utcoffset() is not None:

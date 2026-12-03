@@ -121,6 +121,43 @@ def test_quick_adjustments_preserve_duration_and_require_review(browser_page):
     assert calls[0]["end"] == "2026-12-03T14:45:00-08:00"
 
 
+def test_move_and_review_preserve_seconds_and_milliseconds(browser_page):
+    page, calls = browser_page
+    page.route("**/api/calendar/editor/events**", lambda route: route.fulfill(
+        content_type="application/json", body=json.dumps({"events": [{"id": "e", "version": "v", "title": "Example",
+            "start": {"dateTime": "2026-12-02T14:00:30.125-08:00"},
+            "end": {"dateTime": "2026-12-02T15:00:45.125-08:00"}, "event_type": "default"}]})))
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("#eventLater").click()
+    assert page.locator("[name=start]").input_value() == "2026-12-03T14:00:30.125"
+    assert page.locator("[name=end]").input_value() == "2026-12-03T15:00:45.125"
+    page.locator("#eventEditorReview").click()
+    preview = page.locator("#eventEditorPreview").inner_text()
+    assert "30.125" in preview and "45.125" in preview and not calls
+    page.locator("#eventEditorSave").click()
+    page.locator("#eventEditorStatus").get_by_text("Event updated.").wait_for()
+    assert calls[0]["start"] == "2026-12-03T14:00:30.125-08:00"
+    assert calls[0]["end"] == "2026-12-03T15:00:45.125-08:00"
+
+
+def test_submillisecond_event_is_not_silently_rounded(browser_page):
+    page, calls = browser_page
+    page.route("**/api/calendar/editor/events**", lambda route: route.fulfill(
+        content_type="application/json", body=json.dumps({"events": [{"id": "e", "version": "v", "title": "Example",
+            "start": {"dateTime": "2026-12-02T14:00:30.123456-08:00"},
+            "end": {"dateTime": "2026-12-02T15:00:30-08:00"}, "event_type": "default"}]})))
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    assert page.locator("#eventEditorReview").is_disabled()
+    assert "must be edited in its calendar" in page.locator("#eventEditorStatus").inner_text()
+    assert not calls
+
+
 def test_quick_move_rejects_nonexistent_dst_time_without_changes(browser_page):
     page, calls = browser_page
     page.locator("summary").click()
