@@ -238,3 +238,48 @@ def test_all_day_event_can_become_a_series_without_timed_fields():
     events.current.update(start={"date": "2026-12-02"}, end={"date": "2026-12-03"})
     editor.update_interval(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', '"v1"', 1, frequency="monthly")
     assert events.calls[0]["body"] == {"recurrence": ["RRULE:FREQ=MONTHLY;INTERVAL=1"]}
+
+
+def test_end_date_converts_to_inclusive_utc_and_replaces_count():
+    class SeriesEvents(Events):
+        def __init__(self):
+            super().__init__()
+            self.patch_request = Request({"id": "series"})
+        def get(self, **kwargs):
+            if kwargs["eventId"] == "series":
+                return Request({"id": "series", "etag": "s1", "start": {"dateTime": "2026-03-01T10:00:00-08:00", "timeZone": "America/Los_Angeles"},
+                                "recurrence": ["RRULE:FREQ=DAILY;COUNT=10"]})
+            return Request({**self.current, "recurringEventId": "series"})
+    events = SeriesEvents()
+    editor.update_interval(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', "s1", 1, end_date="2026-03-08")
+    assert events.calls[0]["body"]["recurrence"] == ["RRULE:FREQ=DAILY;UNTIL=20260309T065959Z;INTERVAL=1"]
+
+
+def test_end_date_refuses_unconstrained_extra_dates():
+    class SeriesEvents(Events):
+        def get(self, **kwargs):
+            if kwargs["eventId"] == "series":
+                return Request({"id": "series", "etag": "s1", "start": {"date": "2026-03-01"},
+                                "recurrence": ["RRULE:FREQ=DAILY", "RDATE;VALUE=DATE:20270401"]})
+            return Request({**self.current, "recurringEventId": "series"})
+    events = SeriesEvents()
+    with pytest.raises(editor.UnsupportedEvent):
+        editor.update_interval(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', "s1", 1, end_date="2026-03-08")
+    assert not events.calls
+
+
+def test_new_all_day_repeat_accepts_an_inclusive_last_date():
+    events = Events()
+    events.current.update(start={"date": "2026-12-02"}, end={"date": "2026-12-03"})
+    editor.update_interval(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', '"v1"',
+                           1, frequency="daily", end_date="2026-12-05")
+    assert events.calls[0]["body"]["recurrence"] == ["RRULE:FREQ=DAILY;INTERVAL=1;UNTIL=20261205"]
+
+
+def test_repeat_end_before_first_day_never_writes():
+    events = Events()
+    events.current.update(start={"date": "2026-12-02"}, end={"date": "2026-12-03"})
+    with pytest.raises(ValueError):
+        editor.update_interval(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', '"v1"',
+                               1, frequency="daily", end_date="2026-12-01")
+    assert not events.calls

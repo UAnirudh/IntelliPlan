@@ -14,6 +14,9 @@
   const repeatInterval = document.getElementById('eventRepeatInterval');
   const repeatFrequency = document.getElementById('eventRepeatFrequency');
   const repeatHelp = document.getElementById('eventRepeatHelp');
+  const repeatEndMode = document.getElementById('eventRepeatEndMode');
+  const repeatEndDate = document.getElementById('eventRepeatEndDate');
+  const repeatEndDateLabel = document.getElementById('eventRepeatEndDateLabel');
   const repeatReview = document.getElementById('eventRepeatReview');
   const repeatSave = document.getElementById('eventRepeatSave');
   const repeatPreview = document.getElementById('eventRepeatPreview');
@@ -61,6 +64,8 @@
     fields.start.disabled = fields.end.disabled = value || isAllDay;
     fields.firstDay.disabled = fields.lastDay.disabled = value || !isAllDay;
     repeatLoad.disabled = repeatReview.disabled = repeatSave.disabled = repeatInterval.disabled = repeatFrequency.disabled = value;
+    repeatEndMode.disabled = value;
+    repeatEndDate.disabled = value || repeatEndMode.value !== 'on';
   }
   async function read(path, options) {
     const response = await fetch('/api/calendar/editor/' + path, options);
@@ -295,11 +300,15 @@
       const options = series.frequencies || [series.frequency];
       repeatFrequency.replaceChildren(...options.map(value => new Option(unit(value, 1), value)));
       repeatFrequency.value = series.is_new ? options[0] : series.frequency;
+      repeatEndMode.replaceChildren(new Option(series.is_new ? 'No end date' : 'Keep current end rule', 'keep'), new Option('End on a date', 'on'));
+      repeatEndDate.value = '';
+      repeatEndDate.disabled = true;
+      repeatEndDateLabel.hidden = true;
       repeatHelp.textContent = series.is_new ?
-        'This will create a repeating series with no end date. It starts on ' + series.anchor_date +
+        'This will create a repeating series. It starts on ' + series.anchor_date +
         (series.recurrence_zone ? ' in ' + series.recurrence_zone : '') + '. Attendees may be notified.' : options.length > 1 ?
-        'Changes apply to the whole series. Changing the unit uses the series start date. The end rule stays, but final dates may change. Attendees may be notified.' :
-        'Changes apply to the whole series. Existing weekdays and end rules stay, but final dates may change. Change complex patterns in your calendar. Attendees may be notified.';
+        'Changes apply to the whole series. Changing the unit uses the series start date. Occurrence dates may change. Attendees may be notified.' :
+        'Changes apply to the whole series. Existing weekdays stay, but occurrence dates may change. Change complex patterns in your calendar. Attendees may be notified.';
       repeatCurrent.textContent = series.is_new ? 'This event does not currently repeat.' :
         'Currently repeats every ' + series.interval + ' ' + unit(series.frequency, series.interval) + '.';
       repeatFields.hidden = false;
@@ -308,6 +317,13 @@
   });
   repeatInterval.addEventListener('input', () => { repeatDraft = null; repeatSave.hidden = repeatPreview.hidden = true; });
   repeatFrequency.addEventListener('change', () => { repeatDraft = null; repeatSave.hidden = repeatPreview.hidden = true; });
+  repeatEndMode.addEventListener('change', () => {
+    repeatDraft = null;
+    repeatSave.hidden = repeatPreview.hidden = true;
+    repeatEndDateLabel.hidden = repeatEndMode.value !== 'on';
+    repeatEndDate.disabled = repeatEndMode.value !== 'on';
+  });
+  repeatEndDate.addEventListener('input', () => { repeatDraft = null; repeatSave.hidden = repeatPreview.hidden = true; });
   repeatReview.addEventListener('click', () => {
     if (!series || busy) return;
     const interval = Number(repeatInterval.value);
@@ -317,10 +333,25 @@
     }
     const frequency = repeatFrequency.value;
     repeatDraft = { ...selection(), series_version: series.version, interval, frequency, confirm: true };
+    let ending = series.is_new ? ' It has no end date.' : ' The current end rule stays.';
+    if (repeatEndMode.value === 'on') {
+      try {
+        const endDate = shiftDate(repeatEndDate.value, 0);
+        if (!series.anchor_date || endDate < series.anchor_date) throw new Error('Choose a last date on or after the series start.');
+        repeatDraft.end_date = endDate;
+        ending = ' The last allowed date is ' + endDate + (series.recurrence_zone ? ' in ' + series.recurrence_zone : '') +
+          '. Later occurrences may disappear, including the selected occurrence if it falls later.';
+        if (!series.is_new) ending += ' Replacing the existing end rule can also add occurrences.';
+      } catch (error) {
+        repeatDraft = null;
+        status.textContent = error.message;
+        return;
+      }
+    }
     repeatPreview.textContent = 'Repeat every ' + interval + ' ' + unit(frequency, interval) +
-      (series.is_new ? '. This creates a series starting ' + series.anchor_date + ' with no end date.' +
+      (series.is_new ? '. This creates a series starting ' + series.anchor_date + '.' + ending +
         (series.recurrence_zone ? ' Time zone: ' + series.recurrence_zone + '.' : '') :
-        '. This changes the whole series.' + (frequency !== series.frequency ? ' The new pattern uses the series start date ' + series.anchor_date + '.' : '')) +
+        '. This changes the whole series.' + ending + (frequency !== series.frequency ? ' The new pattern uses the series start date ' + series.anchor_date + '.' : '')) +
       (series.has_attendees ? ' Attendees may be notified.' : '');
     repeatPreview.hidden = repeatSave.hidden = false;
     status.textContent = 'Review the repeat change, then confirm.';

@@ -4,6 +4,10 @@ from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
+class InvalidRepeatEnd(ValueError):
+    pass
+
+
 def validate_times(start, end, zone_name):
     """Return UTC instants for two offset-bearing local times in an IANA zone.
 
@@ -49,3 +53,16 @@ def validate_dates(start, end):
     except (TypeError, ValueError):
         raise ValueError("Choose valid dates with the end after the start.") from None
     return first, last
+
+
+def validate_repeat_end(value, anchor):
+    """Check a user-chosen inclusive repeat end date against the series start."""
+    try:
+        if not all(isinstance(v, str) and len(v) == 10 for v in (value, anchor)):
+            raise ValueError
+        end, start = date.fromisoformat(value), date.fromisoformat(anchor)
+        if end.isoformat() != value or start.isoformat() != anchor or end < start:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise InvalidRepeatEnd("Choose an end date on or after the series start.") from None
+    return end

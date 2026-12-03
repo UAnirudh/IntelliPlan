@@ -249,10 +249,11 @@ def series_details(token, calendar_id, event_id, version, zone=None):
     return {"series_id": series_id, "version": series["@odata.etag"], "frequency": family,
             "interval": interval, "has_attendees": bool(series.get("attendees")), "recurrence": recurrence,
             "frequencies": ["daily", "weekly", "monthly", "yearly"] if simple else [family], "anchor_date": anchor,
+            "recurrence_zone": recurrence["range"].get("recurrenceTimeZone") or series.get("originalStartTimeZone"),
             "is_new": False}
 
 
-def update_interval(token, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None):
+def update_interval(token, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None, end_date=None):
     if type(interval) is not int or not 1 <= interval <= 365:
         raise ValueError("Choose an interval between 1 and 365.")
     info = series_details(token, calendar_id, event_id, version, zone=zone)
@@ -263,6 +264,12 @@ def update_interval(token, calendar_id, event_id, version, series_version, inter
     frequency = frequency or info["frequency"]
     if frequency not in info["frequencies"]:
         raise UnsupportedEvent("This recurrence needs to be edited in its calendar.")
+    if end_date is not None:
+        from intelliplan.services.event_edit_times import validate_repeat_end
+        validate_repeat_end(end_date, info["anchor_date"])
+        recurrence["range"]["type"] = "endDate"
+        recurrence["range"]["endDate"] = end_date
+        recurrence["range"].pop("numberOfOccurrences", None)
     if frequency == info["frequency"]:
         recurrence["pattern"]["interval"] = interval
     else:

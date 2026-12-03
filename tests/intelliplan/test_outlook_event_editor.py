@@ -227,3 +227,22 @@ def test_one_time_event_with_unknown_source_zone_cannot_be_made_recurring(monkey
     monkeypatch.setattr(editor.requests, "patch", lambda *args, **kwargs: pytest.fail("unexpected write"))
     with pytest.raises(editor.UnsupportedEvent):
         editor.update_interval({"access_token": "synthetic"}, "cal", "e", "v", "v", 1, frequency="daily")
+
+
+def test_repeat_end_date_preserves_start_and_zone_but_replaces_count(monkeypatch):
+    recurrence = {"pattern": {"type": "daily", "interval": 1},
+                  "range": {"type": "numbered", "startDate": "2026-03-01", "numberOfOccurrences": 20,
+                            "recurrenceTimeZone": "Pacific Standard Time"}}
+    def get(token, path, params=None):
+        if path.endswith("/series"):
+            return {"id": "series", "@odata.etag": "s1", "type": "seriesMaster", "recurrence": recurrence}
+        return {"id": "e", "@odata.etag": "v1", "seriesMasterId": "series"}
+    monkeypatch.setattr(editor.graph, "graph_get", get)
+    writes = []
+    monkeypatch.setattr(editor.requests, "patch", lambda url, **kwargs: (
+        writes.append(kwargs) or SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {"id": "series"})))
+    editor.update_interval({"access_token": "synthetic"}, "cal", "e", "v1", "s1", 1, end_date="2026-03-08")
+    new_range = writes[0]["json"]["recurrence"]["range"]
+    assert new_range == {"type": "endDate", "startDate": "2026-03-01", "endDate": "2026-03-08",
+                         "recurrenceTimeZone": "Pacific Standard Time"}
+    assert recurrence["range"]["numberOfOccurrences"] == 20

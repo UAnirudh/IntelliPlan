@@ -333,6 +333,18 @@ def run_width(browser, width):
         expect(page.locator('#eventEditorStatus')).to_have_text('Repeating series created.')
         assert len(event_edits) == 3 and event_edits[2]['frequency'] == 'weekly' and event_edits[2]['tz'] == 'Asia/Tokyo'
         checks.append('Creating a synthetic recurring series discloses its time zone and open end before saving')
+        page.locator('#eventEditorForm [name=event]').select_option('0')
+        page.locator('#eventRepeatLoad').click()
+        page.locator('#eventRepeatEndMode').select_option('on')
+        page.locator('#eventRepeatEndDate').fill('2026-12-15')
+        page.locator('#eventRepeatReview').click()
+        expect(page.locator('#eventRepeatPreview')).to_contain_text('Later occurrences may disappear')
+        assert len(event_edits) == 3
+        capture('event-editor-repeat-end-review')
+        page.locator('#eventRepeatSave').click()
+        expect(page.locator('#eventEditorStatus')).to_have_text('Repeating series created.')
+        assert len(event_edits) == 4 and event_edits[3]['end_date'] == '2026-12-15'
+        checks.append('A synthetic repeat end date is reviewed before it is saved')
         checks.append('Undo submitted restores assignment to actionable work without changing LMS')
         capture('submission-undo-restored')
         return {'width': width, 'passed': True, 'checks': checks,

@@ -188,7 +188,8 @@ def series_details(service, calendar_id, event_id, version, zone=None):
         return {"series_id": event_id, "version": version, "frequency": "none", "interval": 1,
                 "has_attendees": bool(event.get("attendees")), "recurrence": [], "anchor_date": anchor,
                 "frequencies": ["daily", "weekly", "monthly", "yearly"], "is_new": True,
-                "recurrence_zone": recurrence_zone, "event_start": start, "event_end": end}
+                "recurrence_zone": recurrence_zone, "event_start": start, "event_end": end,
+                "all_day": bool(start.get("date"))}
     series = service.events().get(calendarId=calendar_id, eventId=series_id).execute()
     if (not isinstance(series, dict) or series.get("id") != series_id
             or not isinstance(series.get("etag"), str) or not series["etag"]
@@ -228,10 +229,11 @@ def series_details(service, calendar_id, event_id, version, zone=None):
     choices = ["daily", "weekly", "monthly", "yearly"] if switchable else [frequency.lower()]
     return {"series_id": series_id, "version": series["etag"], "frequency": frequency.lower(),
             "interval": interval, "has_attendees": bool(series.get("attendees")), "recurrence": recurrence,
-            "frequencies": choices, "anchor_date": anchor, "is_new": False}
+            "frequencies": choices, "anchor_date": anchor, "is_new": False,
+            "recurrence_zone": boundary.get("timeZone"), "all_day": bool(boundary.get("date"))}
 
 
-def update_interval(service, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None):
+def update_interval(service, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None, end_date=None):
     """Update a supported recurrence without discarding complex rule details."""
     if type(interval) is not int or not 1 <= interval <= 365:
         raise ValueError("Choose an interval between 1 and 365.")
@@ -241,13 +243,39 @@ def update_interval(service, calendar_id, event_id, version, series_version, int
     frequency = frequency or info["frequency"]
     if frequency not in info["frequencies"]:
         raise UnsupportedEvent("This recurrence needs to be edited in its calendar.")
+    until = None
+    if end_date is not None:
+        from datetime import datetime, time, timezone
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        from intelliplan.services.event_edit_times import validate_repeat_end
+        end = validate_repeat_end(end_date, info["anchor_date"])
+        if any(not line.startswith(("RRULE:", "EXDATE:", "EXDATE;")) for line in info["recurrence"]):
+            raise UnsupportedEvent("This recurrence's end date needs to be edited in its calendar.")
+        if info["all_day"]:
+            until = end.strftime("%Y%m%d")
+        else:
+            try:
+                source_zone = ZoneInfo(info["recurrence_zone"])
+                wall = datetime.combine(end, time(23, 59, 59))
+                candidates = {wall.replace(tzinfo=source_zone, fold=fold).astimezone(timezone.utc)
+                              for fold in (0, 1)
+                              if wall.replace(tzinfo=source_zone, fold=fold).astimezone(timezone.utc)
+                              .astimezone(source_zone).replace(tzinfo=None) == wall}
+                if len(candidates) != 1:
+                    raise ValueError
+                until = next(iter(candidates)).strftime("%Y%m%dT%H%M%SZ")
+            except (TypeError, ValueError, OverflowError, ZoneInfoNotFoundError):
+                raise UnsupportedEvent("This recurrence's time zone needs to be edited in its calendar.") from None
     recurrence = []
     if info["is_new"]:
-        recurrence.append(f"RRULE:FREQ={frequency.upper()};INTERVAL={interval}")
+        recurrence.append(f"RRULE:FREQ={frequency.upper()};INTERVAL={interval}" + (f";UNTIL={until}" if until else ""))
     for line in info["recurrence"]:
         if line.startswith("RRULE:"):
             parts = line[6:].split(";")
             parts = [f"FREQ={frequency.upper()}" if part.startswith("FREQ=") else part for part in parts]
+            if until:
+                parts = [part for part in parts if not part.startswith(("COUNT=", "UNTIL="))]
+                parts.append(f"UNTIL={until}")
             if any(part.startswith("INTERVAL=") for part in parts):
                 parts = [f"INTERVAL={interval}" if part.startswith("INTERVAL=") else part for part in parts]
             else:

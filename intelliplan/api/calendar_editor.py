@@ -10,6 +10,7 @@ from flask_login import current_user
 from intelliplan.persistence.google import google_accounts
 from intelliplan.persistence.outlook import outlook_accounts, same_grant
 from intelliplan.services import google_event_editor, outlook_event_editor
+from intelliplan.services.event_edit_times import InvalidRepeatEnd
 
 bp = Blueprint("calendar_editor", __name__, url_prefix="/api/calendar/editor")
 
@@ -106,6 +107,8 @@ def _provider_error(exc, *, write_possible=False):
         status = getattr(getattr(exc, "response", None), "status_code", None)
     if isinstance(exc, (google_event_editor.UnsupportedEvent, outlook_event_editor.UnsupportedEvent)):
         return _error(str(exc), 422, error_code="unsupported_event")
+    if isinstance(exc, InvalidRepeatEnd):
+        return _error(str(exc), 400, error_code="invalid_repeat_end")
     if isinstance(exc, (google_event_editor.EventChanged, outlook_event_editor.EventChanged)) or status == 412:
         return _error("This event changed. Refresh and review it again.", 409, error_code="event_changed")
     if status in (401, 403):
@@ -329,6 +332,7 @@ def series_interval():
             or type(body.get("interval")) is not int or not 1 <= body["interval"] <= 365
             or not isinstance(body.get("series_version"), str) or not 0 < len(body["series_version"]) <= 1024
             or body.get("frequency") not in (None, "daily", "weekly", "monthly", "yearly")
+            or (body.get("end_date") is not None and (not isinstance(body["end_date"], str) or len(body["end_date"]) != 10))
             or (body.get("tz") is not None and (not isinstance(body["tz"], str) or not 0 < len(body["tz"]) <= 128))):
         return _error("Review and confirm a repeat interval from 1 to 365.", 400)
     write_possible = False
@@ -340,6 +344,8 @@ def series_interval():
         options = {"frequency": body["frequency"]} if body.get("frequency") else {}
         if body.get("tz"):
             options["zone"] = body["tz"]
+        if body.get("end_date") is not None:
+            options["end_date"] = body["end_date"]
         adapter.update_interval(*args, **options)
         refreshed = _persist_refresh(row, creds, token) if provider == "google" else True
         return jsonify(status="ok", saved=True, reconnect_required=not refreshed)
