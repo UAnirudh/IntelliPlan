@@ -19,6 +19,9 @@
     "electron": "^43.5.0",
     "electron-builder": "^26.15.3"
   },
+  "overrides": {
+    "cross-spawn": "^7.0.7"
+  },
   "build": {
     "appId": "tech.intelliplan.desktop",
     "productName": "IntelliPlan",
