@@ -1,7 +1,8 @@
 """Selected-event operations for a connected Outlook account."""
 
 from copy import deepcopy
-from datetime import date, timezone
+from datetime import date, datetime, timezone
+import re
 from urllib.parse import quote
 
 import requests
@@ -79,13 +80,44 @@ def list_events(token, calendar_id, start, end):
                 all_day_dates = _all_day_dates(row)
             except (TypeError, ValueError, OverflowError):
                 pass
+        start_boundary, end_boundary = row["start"], row["end"]
+        if not row.get("isAllDay"):
+            try:
+                start_boundary = {"dateTime": _listing_instant(start_boundary)}
+                end_boundary = {"dateTime": _listing_instant(end_boundary)}
+            except (TypeError, ValueError, OverflowError):
+                # Keep the row visible but make it non-editable if its instant
+                # cannot be established without guessing a zone or DST fold.
+                start_boundary, end_boundary = {}, {}
         events.append({"id": row["id"], "version": row["@odata.etag"],
-                       "title": row.get("subject") or "Untitled", "start": row["start"], "end": row["end"],
+                       "title": row.get("subject") or "Untitled", "start": start_boundary, "end": end_boundary,
                        "series_id": row.get("seriesMasterId"), "event_type": row.get("type"),
                        "all_day": row.get("isAllDay") is True, "has_attendees": bool(row.get("attendees")),
                        "start_date": all_day_dates[0] if all_day_dates else None,
                        "end_date": all_day_dates[1] if all_day_dates else None})
     return events
+
+
+def _listing_instant(boundary):
+    """Normalize a Graph boundary to an unambiguous UTC instant for the UI."""
+    raw = boundary.get("dateTime")
+    if not isinstance(raw, str):
+        raise ValueError("Invalid calendar time.")
+    raw = re.sub(r"(\.\d{6})\d+", r"\1", raw.replace("Z", "+00:00"))
+    parsed = datetime.fromisoformat(raw)
+    if parsed.utcoffset() is not None:
+        return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    name = boundary.get("timeZone")
+    if not isinstance(name, str) or not name:
+        raise ValueError("Missing calendar time zone.")
+    zone = graph._graph_zone(name)
+    candidates = {parsed.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc)
+                  for fold in (0, 1)
+                  if parsed.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc)
+                  .astimezone(zone).replace(tzinfo=None) == parsed}
+    if len(candidates) != 1:
+        raise ValueError("Ambiguous calendar time.")
+    return next(iter(candidates)).isoformat().replace("+00:00", "Z")
 
 
 def _all_day_dates(event):

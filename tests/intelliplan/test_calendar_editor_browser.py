@@ -183,6 +183,21 @@ def test_stale_event_does_not_claim_success(browser_page):
     assert not calls
 
 
+def test_unresolved_provider_time_cannot_be_reviewed_or_saved(browser_page):
+    page, calls = browser_page
+    page.route("**/api/calendar/editor/events**", lambda route: route.fulfill(
+        content_type="application/json", body=json.dumps({"events": [{"id": "e", "version": "v",
+            "title": "Example", "start": {}, "end": {}, "event_type": "default"}]})))
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    assert "must be edited in its calendar" in page.locator("#eventEditorStatus").inner_text()
+    assert page.locator("#eventEditorReview").is_disabled()
+    assert page.locator("#eventLater").is_disabled()
+    assert not calls
+
+
 def test_series_repeat_is_reviewed_before_whole_series_write(browser_page):
     page, calls = browser_page
     page.locator("summary").click()

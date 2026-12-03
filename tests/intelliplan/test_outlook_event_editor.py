@@ -24,6 +24,28 @@ def test_pagination_refuses_untrusted_origin(monkeypatch):
         editor.list_calendars({"access_token": "synthetic"})
 
 
+@pytest.mark.parametrize("boundary,expected", [
+    ({"dateTime": "2026-12-02T14:00:00", "timeZone": "Pacific Standard Time"}, "2026-12-02T22:00:00Z"),
+    ({"dateTime": "2026-12-02T22:00:00.0000000", "timeZone": "UTC"}, "2026-12-02T22:00:00Z"),
+    ({"dateTime": "2026-12-02T14:00:00-08:00"}, "2026-12-02T22:00:00Z"),
+])
+def test_listing_normalizes_outlook_timed_boundaries(boundary, expected):
+    assert editor._listing_instant(boundary) == expected
+
+
+@pytest.mark.parametrize("boundary", [
+    {"dateTime": "2026-12-02T14:00:00"},
+    {"dateTime": "2026-12-02T14:00:00", "timeZone": "Unknown zone"},
+    {"dateTime": "2026-11-01T01:30:00", "timeZone": "Pacific Standard Time"},
+    {"dateTime": "2026-03-08T02:30:00", "timeZone": "Pacific Standard Time"},
+])
+def test_listing_keeps_unsafe_timed_events_visible_but_uneditable(monkeypatch, boundary):
+    monkeypatch.setattr(editor.graph, "graph_get", lambda *args: {"value": [{"id": "e", "@odata.etag": "v",
+        "subject": "Example", "start": boundary, "end": boundary}]})
+    event = editor.list_events({"access_token": "synthetic"}, "cal", "start", "end")[0]
+    assert event["title"] == "Example" and event["start"] == {} and event["end"] == {}
+
+
 def test_edit_targets_occurrence_and_sends_conditional_version(monkeypatch):
     token = {"access_token": "synthetic"}
     monkeypatch.setattr(editor.graph, "graph_get", lambda *args: {"id": "occurrence", "@odata.etag": 'W/"v1"', "type": "occurrence",

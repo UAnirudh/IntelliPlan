@@ -90,7 +90,6 @@
   function eventDate(boundary, provider) {
     let raw = boundary && boundary.dateTime;
     if (!raw) return null;
-    if (provider === 'outlook' && !/(Z|[+-]\d\d:\d\d)$/i.test(raw)) raw += 'Z';
     if (!/(Z|[+-]\d\d:\d\d)$/i.test(raw)) return null;
     const date = new Date(raw);
     return Number.isNaN(date.getTime()) ? null : date;
@@ -203,6 +202,7 @@
     if ((!item.all_day && (!start || !end)) || (item.all_day && !range) || item.event_type && !['default', 'singleInstance', 'occurrence', 'exception'].includes(item.event_type)) {
       status.textContent = 'This event must be edited in its calendar.';
       review.disabled = true;
+      earlier.disabled = later.disabled = shorter.disabled = true;
       return;
     }
     if (item.all_day) {
