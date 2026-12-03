@@ -159,7 +159,7 @@ def test_series_preview_and_confirmed_interval_use_both_versions(fixture):
     result = client.post("/api/calendar/editor/series/preview", json=selected)
     assert result.status_code == 200
     assert result.get_json()["series"] == {"version": '"series-v1"', "frequency": "weekly", "interval": 1, "has_attendees": True,
-                                            "frequencies": ["weekly"], "anchor_date": "2026-12-02"}
+                                            "frequencies": ["weekly"], "anchor_date": "2026-12-02", "is_new": False, "recurrence_zone": None}
     assert not writes
     assert client.post("/api/calendar/editor/series/interval", json={**selected, "interval": 2, "series_version": '"series-v1"'}).status_code == 400
     assert client.post("/api/calendar/editor/series/interval", json={**selected, "confirm": True, "interval": True, "series_version": '"series-v1"'}).status_code == 400
@@ -215,3 +215,22 @@ def test_google_api_through_provider_adapter_rejects_stale_replay(fixture):
     replay = client.post("/api/calendar/editor/move", json=body)
     assert replay.status_code == 409 and replay.get_json()["error_code"] == "event_changed"
     assert len(events.writes) == 1
+
+
+def test_new_series_preview_and_confirm_forward_time_zone(fixture):
+    client, monkeypatch, _ = fixture
+    seen = []
+    def details(*args, **kwargs):
+        seen.append(("preview", kwargs))
+        return {"version": "v", "frequency": "none", "interval": 1, "has_attendees": False,
+                "frequencies": ["daily", "weekly"], "anchor_date": "2026-12-02", "is_new": True,
+                "recurrence_zone": "America/Los_Angeles"}
+    monkeypatch.setattr(api.google_event_editor, "series_details", details)
+    monkeypatch.setattr(api.google_event_editor, "update_interval", lambda *args, **kwargs: seen.append(("save", kwargs)))
+    body = {"account": "7", "calendar": "primary", "event": "e", "version": "v", "tz": "America/Los_Angeles"}
+    response = client.post("/api/calendar/editor/series/preview", json=body)
+    assert response.get_json()["series"]["is_new"] is True
+    assert client.post("/api/calendar/editor/series/interval", json={**body, "series_version": "v", "interval": 1,
+                                                                   "frequency": "daily", "confirm": True}).get_json()["saved"] is True
+    assert seen == [("preview", {"zone": "America/Los_Angeles"}),
+                    ("save", {"frequency": "daily", "zone": "America/Los_Angeles"})]

@@ -153,7 +153,7 @@ def update_dates(service, calendar_id, event_id, version, start, end):
     return result
 
 
-def series_details(service, calendar_id, event_id, version):
+def series_details(service, calendar_id, event_id, version, zone=None):
     """Resolve an occurrence to its series without trusting a client-supplied parent."""
     event = service.events().get(calendarId=calendar_id, eventId=event_id).execute()
     if (not isinstance(event, dict) or event.get("id") != event_id or event.get("etag") != version
@@ -161,7 +161,34 @@ def series_details(service, calendar_id, event_id, version):
         raise EventChanged("This event changed. Refresh and review it again.")
     series_id = event.get("recurringEventId")
     if not isinstance(series_id, str) or not series_id:
-        raise UnsupportedEvent("This event is not part of a recurring series.")
+        if (event.get("locked") is True or event.get("eventType", "default") != "default"
+                or event.get("recurrence") or not isinstance(event.get("start"), dict)
+                or not isinstance(event.get("end"), dict)):
+            raise UnsupportedEvent("This event needs to be edited in its calendar.")
+        from datetime import date
+        start, end = event["start"], event["end"]
+        anchor = str(start.get("date") or start.get("dateTime") or "")[:10]
+        try:
+            if date.fromisoformat(anchor).isoformat() != anchor:
+                raise ValueError
+            if start.get("date") and end.get("date") and not start.get("dateTime") and not end.get("dateTime"):
+                from intelliplan.services.event_edit_times import validate_dates
+                validate_dates(start["date"], end["date"])
+                recurrence_zone = None
+            elif start.get("dateTime") and end.get("dateTime") and not start.get("date") and not end.get("date"):
+                from intelliplan.services.event_edit_times import validate_times
+                recurrence_zone = start.get("timeZone") or zone
+                if end.get("timeZone") and end["timeZone"] != recurrence_zone:
+                    raise ValueError
+                validate_times(start["dateTime"], end["dateTime"], recurrence_zone)
+            else:
+                raise ValueError
+        except (TypeError, ValueError):
+            raise UnsupportedEvent("This event's time zone or dates need to be reviewed in its calendar.") from None
+        return {"series_id": event_id, "version": version, "frequency": "none", "interval": 1,
+                "has_attendees": bool(event.get("attendees")), "recurrence": [], "anchor_date": anchor,
+                "frequencies": ["daily", "weekly", "monthly", "yearly"], "is_new": True,
+                "recurrence_zone": recurrence_zone, "event_start": start, "event_end": end}
     series = service.events().get(calendarId=calendar_id, eventId=series_id).execute()
     if (not isinstance(series, dict) or series.get("id") != series_id
             or not isinstance(series.get("etag"), str) or not series["etag"]
@@ -201,20 +228,22 @@ def series_details(service, calendar_id, event_id, version):
     choices = ["daily", "weekly", "monthly", "yearly"] if switchable else [frequency.lower()]
     return {"series_id": series_id, "version": series["etag"], "frequency": frequency.lower(),
             "interval": interval, "has_attendees": bool(series.get("attendees")), "recurrence": recurrence,
-            "frequencies": choices, "anchor_date": anchor}
+            "frequencies": choices, "anchor_date": anchor, "is_new": False}
 
 
-def update_interval(service, calendar_id, event_id, version, series_version, interval, frequency=None):
+def update_interval(service, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None):
     """Update a supported recurrence without discarding complex rule details."""
     if type(interval) is not int or not 1 <= interval <= 365:
         raise ValueError("Choose an interval between 1 and 365.")
-    info = series_details(service, calendar_id, event_id, version)
+    info = series_details(service, calendar_id, event_id, version, zone=zone)
     if info["version"] != series_version:
         raise EventChanged("This series changed. Refresh and review it again.")
     frequency = frequency or info["frequency"]
     if frequency not in info["frequencies"]:
         raise UnsupportedEvent("This recurrence needs to be edited in its calendar.")
     recurrence = []
+    if info["is_new"]:
+        recurrence.append(f"RRULE:FREQ={frequency.upper()};INTERVAL={interval}")
     for line in info["recurrence"]:
         if line.startswith("RRULE:"):
             parts = line[6:].split(";")
@@ -225,8 +254,12 @@ def update_interval(service, calendar_id, event_id, version, series_version, int
                 parts.append(f"INTERVAL={interval}")
             line = "RRULE:" + ";".join(parts)
         recurrence.append(line)
+    body = {"recurrence": recurrence}
+    if info["is_new"] and info["recurrence_zone"]:
+        body["start"] = {"dateTime": info["event_start"]["dateTime"], "timeZone": info["recurrence_zone"]}
+        body["end"] = {"dateTime": info["event_end"]["dateTime"], "timeZone": info["recurrence_zone"]}
     request = service.events().patch(calendarId=calendar_id, eventId=info["series_id"],
-                                     sendUpdates="all", body={"recurrence": recurrence})
+                                     sendUpdates="all", body=body)
     request.headers["If-Match"] = series_version
     result = request.execute()
     if not isinstance(result, dict) or result.get("id") != info["series_id"]:

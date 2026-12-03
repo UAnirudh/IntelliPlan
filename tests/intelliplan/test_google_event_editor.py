@@ -210,3 +210,31 @@ def test_cancelled_instance_without_version_does_not_break_listing():
         def list(self, **kwargs):
             return Request({"items": [{"status": "cancelled", "id": "old"}]})
     assert editor.list_events(SimpleNamespace(events=lambda: CancelledEvents()), "cal", "start", "end") == []
+
+
+def test_one_time_event_can_become_a_series_without_changing_its_instant():
+    events = Events()
+    info = editor.series_details(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', zone="America/Los_Angeles")
+    assert info["is_new"] is True and info["anchor_date"] == "2026-12-02"
+    editor.update_interval(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', '"v1"', 2,
+                           frequency="weekly", zone="America/Los_Angeles")
+    body = events.calls[0]["body"]
+    assert body["recurrence"] == ["RRULE:FREQ=WEEKLY;INTERVAL=2"]
+    assert body["start"] == {"dateTime": "2026-12-02T14:00:00-08:00", "timeZone": "America/Los_Angeles"}
+    assert body["end"] == {"dateTime": "2026-12-02T15:00:00-08:00", "timeZone": "America/Los_Angeles"}
+    assert events.patch_request.headers["If-Match"] == '"v1"'
+
+
+def test_new_series_rejects_a_zone_that_does_not_match_the_event():
+    events = Events()
+    with pytest.raises(editor.UnsupportedEvent):
+        editor.update_interval(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', '"v1"', 1,
+                               frequency="daily", zone="UTC")
+    assert not events.calls
+
+
+def test_all_day_event_can_become_a_series_without_timed_fields():
+    events = Events()
+    events.current.update(start={"date": "2026-12-02"}, end={"date": "2026-12-03"})
+    editor.update_interval(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', '"v1"', 1, frequency="monthly")
+    assert events.calls[0]["body"] == {"recurrence": ["RRULE:FREQ=MONTHLY;INTERVAL=1"]}

@@ -182,7 +182,7 @@ def update_dates(token, calendar_id, event_id, version, start, end):
     return result
 
 
-def series_details(token, calendar_id, event_id, version):
+def series_details(token, calendar_id, event_id, version, zone=None):
     """Resolve the provider-owned series for the selected occurrence."""
     base = _calendar_path(calendar_id) + "/events/"
     event = graph.graph_get(token, base + quote(event_id, safe=""))
@@ -191,7 +191,33 @@ def series_details(token, calendar_id, event_id, version):
         raise EventChanged("This event changed. Refresh and review it again.")
     series_id = event.get("seriesMasterId")
     if not isinstance(series_id, str) or not series_id:
-        raise UnsupportedEvent("This event is not part of a recurring series.")
+        if event.get("type") != "singleInstance" or event.get("recurrence"):
+            raise UnsupportedEvent("This event needs to be edited in its calendar.")
+        source_zone = event.get("originalStartTimeZone")
+        try:
+            if not isinstance(source_zone, str) or not source_zone:
+                raise ValueError
+            if event.get("isAllDay"):
+                anchor, _end, source_zone = _all_day_dates(event)
+            else:
+                start, end = event.get("start"), event.get("end")
+                if any(not isinstance(boundary, dict) or not isinstance(boundary.get("timeZone"), str)
+                       or not boundary["timeZone"] for boundary in (start, end)):
+                    raise ValueError
+                instant = graph._graph_datetime(start).replace(tzinfo=timezone.utc)
+                if graph._graph_datetime(end).replace(tzinfo=timezone.utc) <= instant:
+                    raise ValueError
+                end_zone = event.get("originalEndTimeZone")
+                if not isinstance(end_zone, str) or not end_zone:
+                    raise ValueError
+                graph._graph_zone(end_zone)
+                anchor = instant.astimezone(graph._graph_zone(source_zone)).date().isoformat()
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise UnsupportedEvent("This event's time zone or dates need to be reviewed in its calendar.") from None
+        return {"series_id": event_id, "version": version, "frequency": "none", "interval": 1,
+                "has_attendees": bool(event.get("attendees")), "recurrence": None, "anchor_date": anchor,
+                "frequencies": ["daily", "weekly", "monthly", "yearly"], "is_new": True,
+                "recurrence_zone": source_zone}
     series = graph.graph_get(token, base + quote(series_id, safe=""))
     if (not isinstance(series, dict) or series.get("id") != series_id or series.get("type") != "seriesMaster"
             or not isinstance(series.get("@odata.etag"), str) or not series["@odata.etag"] or series.get("isCancelled")):
@@ -222,16 +248,18 @@ def series_details(token, calendar_id, event_id, version):
         (frequency == "absoluteYearly" and pattern.get("dayOfMonth") == parsed_anchor.day and pattern.get("month") == parsed_anchor.month)))
     return {"series_id": series_id, "version": series["@odata.etag"], "frequency": family,
             "interval": interval, "has_attendees": bool(series.get("attendees")), "recurrence": recurrence,
-            "frequencies": ["daily", "weekly", "monthly", "yearly"] if simple else [family], "anchor_date": anchor}
+            "frequencies": ["daily", "weekly", "monthly", "yearly"] if simple else [family], "anchor_date": anchor,
+            "is_new": False}
 
 
-def update_interval(token, calendar_id, event_id, version, series_version, interval, frequency=None):
+def update_interval(token, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None):
     if type(interval) is not int or not 1 <= interval <= 365:
         raise ValueError("Choose an interval between 1 and 365.")
-    info = series_details(token, calendar_id, event_id, version)
+    info = series_details(token, calendar_id, event_id, version, zone=zone)
     if info["version"] != series_version:
         raise EventChanged("This series changed. Refresh and review it again.")
-    recurrence = deepcopy(info["recurrence"])
+    recurrence = deepcopy(info["recurrence"]) if not info["is_new"] else {
+        "range": {"type": "noEnd", "startDate": info["anchor_date"], "recurrenceTimeZone": info["recurrence_zone"]}}
     frequency = frequency or info["frequency"]
     if frequency not in info["frequencies"]:
         raise UnsupportedEvent("This recurrence needs to be edited in its calendar.")

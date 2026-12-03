@@ -204,7 +204,8 @@
       fields.start.value = localValue(start);
       fields.end.value = localValue(end);
     }
-    repeatLoad.hidden = !item.series_id;
+    repeatLoad.hidden = false;
+    repeatLoad.textContent = item.series_id ? 'Change how often this repeats' : 'Make this repeat';
     status.textContent = item.series_id ? 'This changes only the selected occurrence.' : '';
     setBusy(false);
   }
@@ -226,7 +227,7 @@
   function selection() {
     const item = selected(), acc = account();
     return { provider: acc.provider, account: acc.id, calendar: fields.calendar.value,
-             event: item.id, version: item.version };
+             event: item.id, version: item.version, tz: zone };
   }
   function unit(frequency, count) {
     const units = {daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year',
@@ -280,7 +281,7 @@
     finally { setBusy(false); }
   });
   repeatLoad.addEventListener('click', async () => {
-    if (busy || !hasSelection(fields.event) || !selected().series_id) return;
+    if (busy || !hasSelection(fields.event) || !canReview()) return;
     const request = ++seriesGeneration, chosen = selection();
     repeatFields.hidden = true;
     repeatSave.hidden = true;
@@ -293,11 +294,14 @@
       repeatInterval.value = String(series.interval);
       const options = series.frequencies || [series.frequency];
       repeatFrequency.replaceChildren(...options.map(value => new Option(unit(value, 1), value)));
-      repeatFrequency.value = series.frequency;
-      repeatHelp.textContent = options.length > 1 ?
+      repeatFrequency.value = series.is_new ? options[0] : series.frequency;
+      repeatHelp.textContent = series.is_new ?
+        'This will create a repeating series with no end date. It starts on ' + series.anchor_date +
+        (series.recurrence_zone ? ' in ' + series.recurrence_zone : '') + '. Attendees may be notified.' : options.length > 1 ?
         'Changes apply to the whole series. Changing the unit uses the series start date. The end rule stays, but final dates may change. Attendees may be notified.' :
         'Changes apply to the whole series. Existing weekdays and end rules stay, but final dates may change. Change complex patterns in your calendar. Attendees may be notified.';
-      repeatCurrent.textContent = 'Currently repeats every ' + series.interval + ' ' + unit(series.frequency, series.interval) + '.';
+      repeatCurrent.textContent = series.is_new ? 'This event does not currently repeat.' :
+        'Currently repeats every ' + series.interval + ' ' + unit(series.frequency, series.interval) + '.';
       repeatFields.hidden = false;
       status.textContent = '';
     } catch (error) { if (request === seriesGeneration) status.textContent = error.message; }
@@ -314,7 +318,9 @@
     const frequency = repeatFrequency.value;
     repeatDraft = { ...selection(), series_version: series.version, interval, frequency, confirm: true };
     repeatPreview.textContent = 'Repeat every ' + interval + ' ' + unit(frequency, interval) +
-      '. This changes the whole series.' + (frequency !== series.frequency ? ' The new pattern uses the series start date ' + series.anchor_date + '.' : '') +
+      (series.is_new ? '. This creates a series starting ' + series.anchor_date + ' with no end date.' +
+        (series.recurrence_zone ? ' Time zone: ' + series.recurrence_zone + '.' : '') :
+        '. This changes the whole series.' + (frequency !== series.frequency ? ' The new pattern uses the series start date ' + series.anchor_date + '.' : '')) +
       (series.has_attendees ? ' Attendees may be notified.' : '');
     repeatPreview.hidden = repeatSave.hidden = false;
     status.textContent = 'Review the repeat change, then confirm.';
@@ -322,14 +328,14 @@
   });
   repeatSave.addEventListener('click', async () => {
     if (!repeatDraft || busy) return;
-    const change = repeatDraft;
+    const change = repeatDraft, isNew = !!series.is_new;
     setBusy(true);
     status.textContent = 'Saving the repeat change…';
     try {
       const data = await read('series/interval', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) });
       const refreshed = await loadEvents();
       status.textContent = data.reconnect_required ? 'Series updated. Reconnect your calendar before the next change.' :
-        refreshed ? 'Repeat interval updated.' : 'Series updated, but the event list could not refresh.';
+        refreshed ? (isNew ? 'Repeating series created.' : 'Repeat interval updated.') : 'Series updated, but the event list could not refresh.';
       document.dispatchEvent(new CustomEvent('scheduler:calendar'));
     } catch (error) {
       repeatDraft = null;

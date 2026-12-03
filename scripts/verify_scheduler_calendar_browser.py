@@ -79,7 +79,7 @@ def run_width(browser, width):
     page.clock.install(time=datetime(2026, 11, 1, 23, 30, tzinfo=timezone.utc))
     errors, exports, generated, requests, hostile_requests = [], [], [], [], []
     submission_writes, event_edits = [], []
-    state = {'outlook': True, 'export': 'partial', 'submitted': False}
+    state = {'outlook': True, 'export': 'partial', 'submitted': False, 'single': False}
     page.on('pageerror', lambda error: errors.append(str(error)))
 
     def route(handler):
@@ -117,11 +117,15 @@ def run_width(browser, width):
         if parsed.path == '/api/calendar/editor/events':
             return handler.fulfill(json={'events': [{'id': 'example', 'version': '"v1"', 'title': 'Practice',
                 'start': {'dateTime': '2026-11-02T10:00:00+09:00'}, 'end': {'dateTime': '2026-11-02T11:00:00+09:00'},
-                'event_type': 'default', 'series_id': 'series', 'has_attendees': True}]})
+                'event_type': 'default', 'series_id': None if state['single'] else 'series', 'has_attendees': True}]})
         if parsed.path == '/api/calendar/editor/move':
             event_edits.append(json.loads(req.post_data))
             return handler.fulfill(json={'status': 'ok', 'saved': True})
         if parsed.path == '/api/calendar/editor/series/preview':
+            if state['single']:
+                return handler.fulfill(json={'series': {'version': '"v1"', 'frequency': 'none', 'interval': 1,
+                    'has_attendees': True, 'frequencies': ['daily', 'weekly', 'monthly', 'yearly'],
+                    'anchor_date': '2026-11-02', 'is_new': True, 'recurrence_zone': 'Asia/Tokyo'}})
             return handler.fulfill(json={'series': {'version': '"s1"', 'frequency': 'weekly', 'interval': 1, 'has_attendees': True,
                                                    'frequencies': ['daily', 'weekly', 'monthly', 'yearly'], 'anchor_date': '2026-11-02'}})
         if parsed.path == '/api/calendar/editor/series/interval':
@@ -313,6 +317,22 @@ def run_width(browser, width):
         expect(page.locator('#eventEditorStatus')).to_have_text('Repeat interval updated.')
         assert len(event_edits) == 2 and event_edits[1]['frequency'] == 'monthly' and event_edits[1]['interval'] == 2
         checks.append('A synthetic series frequency change is reviewed before it is saved')
+        state['single'] = True
+        with page.expect_response(lambda res: urlsplit(res.url).path == '/api/calendar/editor/events'):
+            page.locator('#agendaDate').dispatch_event('change')
+        page.locator('#eventEditorForm [name=event]').select_option('0')
+        expect(page.locator('#eventRepeatLoad')).to_have_text('Make this repeat')
+        page.locator('#eventRepeatLoad').click()
+        page.locator('#eventRepeatFrequency').select_option('weekly')
+        page.locator('#eventRepeatReview').click()
+        expect(page.locator('#eventRepeatPreview')).to_contain_text('no end date')
+        expect(page.locator('#eventRepeatPreview')).to_contain_text('Asia/Tokyo')
+        assert len(event_edits) == 2
+        capture('event-editor-new-repeat-review')
+        page.locator('#eventRepeatSave').click()
+        expect(page.locator('#eventEditorStatus')).to_have_text('Repeating series created.')
+        assert len(event_edits) == 3 and event_edits[2]['frequency'] == 'weekly' and event_edits[2]['tz'] == 'Asia/Tokyo'
+        checks.append('Creating a synthetic recurring series discloses its time zone and open end before saving')
         checks.append('Undo submitted restores assignment to actionable work without changing LMS')
         capture('submission-undo-restored')
         return {'width': width, 'passed': True, 'checks': checks,

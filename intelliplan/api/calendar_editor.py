@@ -303,14 +303,19 @@ def series_preview():
     try:
         provider, client, row, creds, token = _series_context(body)
         adapter = google_event_editor if provider == "google" else outlook_event_editor
-        info = adapter.series_details(client, body["calendar"], body["event"], body["version"])
+        zone = body.get("tz")
+        if zone is not None and (not isinstance(zone, str) or not 0 < len(zone) <= 128):
+            raise ValueError("Choose a time zone.")
+        info = adapter.series_details(client, body["calendar"], body["event"], body["version"],
+                                      **({"zone": zone} if zone else {}))
         current = _same_google_grant(row) if provider == "google" else _same_outlook_grant(row)
         if not current:
             return _error("Calendar connection changed. Refresh and try again.", 409)
         if provider == "google":
             _persist_refresh(row, creds, token)
-        return jsonify(status="ok", series={key: info[key] for key in
-                       ("version", "frequency", "interval", "has_attendees", "frequencies", "anchor_date")})
+        result = {key: info[key] for key in ("version", "frequency", "interval", "has_attendees", "frequencies", "anchor_date")}
+        result.update(is_new=info.get("is_new", False), recurrence_zone=info.get("recurrence_zone"))
+        return jsonify(status="ok", series=result)
     except Exception as exc:
         return _provider_error(exc)
 
@@ -323,7 +328,8 @@ def series_interval():
     if (not isinstance(body, dict) or body.get("confirm") is not True
             or type(body.get("interval")) is not int or not 1 <= body["interval"] <= 365
             or not isinstance(body.get("series_version"), str) or not 0 < len(body["series_version"]) <= 1024
-            or body.get("frequency") not in (None, "daily", "weekly", "monthly", "yearly")):
+            or body.get("frequency") not in (None, "daily", "weekly", "monthly", "yearly")
+            or (body.get("tz") is not None and (not isinstance(body["tz"], str) or not 0 < len(body["tz"]) <= 128))):
         return _error("Review and confirm a repeat interval from 1 to 365.", 400)
     write_possible = False
     try:
@@ -331,7 +337,10 @@ def series_interval():
         adapter = google_event_editor if provider == "google" else outlook_event_editor
         write_possible = True
         args = (client, body["calendar"], body["event"], body["version"], body["series_version"], body["interval"])
-        adapter.update_interval(*args, **({"frequency": body["frequency"]} if body.get("frequency") else {}))
+        options = {"frequency": body["frequency"]} if body.get("frequency") else {}
+        if body.get("tz"):
+            options["zone"] = body["tz"]
+        adapter.update_interval(*args, **options)
         refreshed = _persist_refresh(row, creds, token) if provider == "google" else True
         return jsonify(status="ok", saved=True, reconnect_required=not refreshed)
     except Exception as exc:

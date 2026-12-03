@@ -169,3 +169,27 @@ def test_all_day_dates_are_reviewed_and_sent_with_exclusive_end(browser_page):
     page.locator("#eventEditorSave").click()
     page.locator("#eventEditorStatus").get_by_text("Event updated.").wait_for()
     assert calls[0]["all_day"] is True and calls[0]["start"] == "2026-12-02" and calls[0]["end"] == "2026-12-03"
+
+
+def test_starting_recurrence_discloses_no_end_before_write(browser_page):
+    page, calls = browser_page
+    page.route("**/api/calendar/editor/events**", lambda route: route.fulfill(
+        content_type="application/json", body=json.dumps({"events": [{"id": "single", "version": '"v1"',
+            "title": "Practice", "start": {"dateTime": "2026-12-02T14:00:00-08:00"},
+            "end": {"dateTime": "2026-12-02T15:00:00-08:00"}, "event_type": "default"}]})))
+    page.route("**/api/calendar/editor/series/preview", lambda route: route.fulfill(
+        content_type="application/json", body=json.dumps({"series": {"version": '"v1"', "frequency": "none", "interval": 1,
+            "has_attendees": False, "frequencies": ["daily", "weekly", "monthly", "yearly"],
+            "anchor_date": "2026-12-02", "is_new": True, "recurrence_zone": "America/Los_Angeles"}})))
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("#eventRepeatLoad").click()
+    page.locator("#eventRepeatFrequency").select_option("weekly")
+    page.locator("#eventRepeatReview").click()
+    assert "no end date" in page.locator("#eventRepeatPreview").inner_text()
+    assert not calls
+    page.locator("#eventRepeatSave").click()
+    page.locator("#eventEditorStatus").get_by_text("Repeating series created.").wait_for()
+    assert calls[0]["frequency"] == "weekly" and calls[0]["tz"] == "America/Los_Angeles"

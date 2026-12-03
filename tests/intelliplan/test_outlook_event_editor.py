@@ -182,3 +182,48 @@ def test_timed_edit_refuses_ambiguous_or_unknown_source_zone(monkeypatch, zone, 
     monkeypatch.setattr(editor.requests, "patch", lambda *args, **kwargs: pytest.fail("unexpected write"))
     with pytest.raises(editor.EventChanged):
         editor.update_times({"access_token": "synthetic"}, "cal", "e", "v", start, end, "UTC")
+
+
+def test_one_time_outlook_event_can_become_a_series_in_its_source_zone(monkeypatch):
+    event = {"id": "e", "@odata.etag": "v", "type": "singleInstance", "isAllDay": False,
+             "originalStartTimeZone": "Pacific Standard Time", "originalEndTimeZone": "Pacific Standard Time",
+             "start": {"dateTime": "2026-12-02T22:00:00", "timeZone": "UTC"},
+             "end": {"dateTime": "2026-12-02T23:00:00", "timeZone": "UTC"}}
+    monkeypatch.setattr(editor.graph, "graph_get", lambda *args: event)
+    writes = []
+    monkeypatch.setattr(editor.requests, "patch", lambda url, **kwargs: (
+        writes.append(kwargs) or SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {"id": "e"})))
+    token = {"access_token": "synthetic"}
+    info = editor.series_details(token, "cal", "e", "v")
+    assert info["is_new"] and info["anchor_date"] == "2026-12-02"
+    editor.update_interval(token, "cal", "e", "v", "v", 2, frequency="weekly")
+    recurrence = writes[0]["json"]["recurrence"]
+    assert recurrence["pattern"] == {"type": "weekly", "interval": 2, "daysOfWeek": ["wednesday"], "firstDayOfWeek": "sunday"}
+    assert recurrence["range"] == {"type": "noEnd", "startDate": "2026-12-02", "recurrenceTimeZone": "Pacific Standard Time"}
+    assert set(writes[0]["json"]) == {"recurrence"}
+
+
+def test_one_time_all_day_outlook_event_uses_its_calendar_date_for_repeat(monkeypatch):
+    event = {"id": "e", "@odata.etag": "v", "type": "singleInstance", "isAllDay": True,
+             "originalStartTimeZone": "Pacific Standard Time", "originalEndTimeZone": "Pacific Standard Time",
+             "start": {"dateTime": "2026-03-08T08:00:00", "timeZone": "UTC"},
+             "end": {"dateTime": "2026-03-09T07:00:00", "timeZone": "UTC"}}
+    monkeypatch.setattr(editor.graph, "graph_get", lambda *args: event)
+    writes = []
+    monkeypatch.setattr(editor.requests, "patch", lambda url, **kwargs: (
+        writes.append(kwargs) or SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {"id": "e"})))
+    editor.update_interval({"access_token": "synthetic"}, "cal", "e", "v", "v", 1, frequency="yearly")
+    result = writes[0]["json"]["recurrence"]
+    assert result["pattern"] == {"type": "absoluteYearly", "interval": 1, "dayOfMonth": 8, "month": 3}
+    assert result["range"]["startDate"] == "2026-03-08" and result["range"]["recurrenceTimeZone"] == "Pacific Standard Time"
+
+
+def test_one_time_event_with_unknown_source_zone_cannot_be_made_recurring(monkeypatch):
+    event = {"id": "e", "@odata.etag": "v", "type": "singleInstance", "isAllDay": False,
+             "originalStartTimeZone": "tzone://Microsoft/Custom", "originalEndTimeZone": "UTC",
+             "start": {"dateTime": "2026-12-02T22:00:00", "timeZone": "UTC"},
+             "end": {"dateTime": "2026-12-02T23:00:00", "timeZone": "UTC"}}
+    monkeypatch.setattr(editor.graph, "graph_get", lambda *args: event)
+    monkeypatch.setattr(editor.requests, "patch", lambda *args, **kwargs: pytest.fail("unexpected write"))
+    with pytest.raises(editor.UnsupportedEvent):
+        editor.update_interval({"access_token": "synthetic"}, "cal", "e", "v", "v", 1, frequency="daily")
