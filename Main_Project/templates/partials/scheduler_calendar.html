@@ -37,6 +37,11 @@
         <label>First day <input class="form-input" name="firstDay" type="date" required disabled></label>
         <label>Last day <input class="form-input" name="lastDay" type="date" required disabled></label>
       </div>
+      <div class="agenda-actions" role="group" aria-label="Quick event adjustments">
+        <button type="button" class="btn-secondary" id="eventEarlier" disabled>1 day earlier</button>
+        <button type="button" class="btn-secondary" id="eventLater" disabled>1 day later</button>
+        <button type="button" class="btn-secondary" id="eventShorter" disabled>15 minutes shorter</button>
+      </div>
       <p id="eventEditorNote">Times use your device’s time zone; all-day dates use the event’s calendar time zone. Recurring events are changed for the selected occurrence.</p>
       <div class="agenda-actions">
         <button type="submit" class="btn-secondary" id="eventEditorReview" disabled>Review change</button>

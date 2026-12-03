@@ -16,6 +16,7 @@ HTML = """<!doctype html><html><body>
 <select name="account"></select><select name="calendar"></select><select name="event"></select>
 <div id="eventEditorTimedFields"><input name="start" type="datetime-local" required><input name="end" type="datetime-local" required></div>
 <div id="eventEditorAllDayFields" hidden><input name="firstDay" type="date" required disabled><input name="lastDay" type="date" required disabled></div>
+<button id="eventEarlier" type="button">Earlier</button><button id="eventLater" type="button">Later</button><button id="eventShorter" type="button">Shorter</button>
 <button id="eventEditorReview" type="submit">Review</button><button id="eventEditorSave" type="button" hidden>Confirm</button>
 <p id="eventEditorPreview" hidden></p>
 <button id="eventRepeatLoad" type="button" hidden>Change repeat</button><div id="eventRepeatFields" hidden>
@@ -99,6 +100,55 @@ def test_changing_a_reviewed_time_requires_review_again(browser_page):
     assert not calls
 
 
+def test_quick_adjustments_preserve_duration_and_require_review(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("#eventEditorReview").click()
+    page.locator("#eventLater").click()
+    assert page.locator("[name=start]").input_value() == "2026-12-03T14:00"
+    assert page.locator("[name=end]").input_value() == "2026-12-03T15:00"
+    assert page.locator("#eventEditorSave").is_hidden()
+    page.locator("#eventShorter").click()
+    assert page.locator("[name=end]").input_value() == "2026-12-03T14:45"
+    assert not calls
+    page.locator("#eventEditorReview").click()
+    page.locator("#eventEditorSave").click()
+    page.locator("#eventEditorStatus").get_by_text("Event updated.").wait_for()
+    assert calls[0]["start"] == "2026-12-03T14:00:00-08:00"
+    assert calls[0]["end"] == "2026-12-03T14:45:00-08:00"
+
+
+def test_quick_move_rejects_nonexistent_dst_time_without_changes(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("[name=start]").fill("2026-03-07T02:30")
+    page.locator("[name=end]").fill("2026-03-07T03:30")
+    page.locator("#eventLater").click()
+    assert "does not exist" in page.locator("#eventEditorStatus").inner_text()
+    assert page.locator("[name=start]").input_value() == "2026-03-07T02:30"
+    assert page.locator("[name=end]").input_value() == "2026-03-07T03:30"
+    assert not calls
+
+
+def test_quick_shorten_does_not_create_zero_length_event(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("[name=end]").fill("2026-12-02T14:15")
+    page.locator("#eventShorter").click()
+    assert "longer than 15 minutes" in page.locator("#eventEditorStatus").inner_text()
+    assert page.locator("[name=end]").input_value() == "2026-12-02T14:15"
+    assert not calls
+
+
 @pytest.mark.parametrize("start,end,expected", [
     ("2026-03-08T02:30", "2026-03-08T04:00", "does not exist"),
     ("2026-11-01T01:30", "2026-11-01T03:00", "occurs twice"),
@@ -163,6 +213,11 @@ def test_all_day_dates_are_reviewed_and_sent_with_exclusive_end(browser_page):
     page.locator("[name=calendar]").select_option("primary")
     page.locator("[name=event]").select_option("0")
     assert page.locator("[name=lastDay]").input_value() == "2026-12-03"
+    assert page.locator("#eventShorter").is_disabled()
+    page.locator("#eventLater").click()
+    assert page.locator("[name=firstDay]").input_value() == "2026-12-03"
+    assert page.locator("[name=lastDay]").input_value() == "2026-12-04"
+    page.locator("#eventEarlier").click()
     page.locator("[name=lastDay]").fill("2026-12-02")
     page.locator("#eventEditorReview").click()
     assert "All day, 2026-12-02 through 2026-12-02" in page.locator("#eventEditorPreview").inner_text()

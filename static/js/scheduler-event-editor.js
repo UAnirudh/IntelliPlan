@@ -22,6 +22,9 @@
   const repeatPreview = document.getElementById('eventRepeatPreview');
   const timedFields = document.getElementById('eventEditorTimedFields');
   const allDayFields = document.getElementById('eventEditorAllDayFields');
+  const earlier = document.getElementById('eventEarlier');
+  const later = document.getElementById('eventLater');
+  const shorter = document.getElementById('eventShorter');
   const fields = form.elements;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   let accounts = [], events = [], generation = 0, reviewed = null, busy = false;
@@ -63,6 +66,8 @@
     const isAllDay = hasSelection(fields.event) && !!selected().all_day;
     fields.start.disabled = fields.end.disabled = value || isAllDay;
     fields.firstDay.disabled = fields.lastDay.disabled = value || !isAllDay;
+    earlier.disabled = later.disabled = value || !canReview();
+    shorter.disabled = value || !canReview() || isAllDay;
     repeatLoad.disabled = repeatReview.disabled = repeatSave.disabled = repeatInterval.disabled = repeatFrequency.disabled = value;
     repeatEndMode.disabled = value;
     repeatEndDate.disabled = value || repeatEndMode.value !== 'on';
@@ -234,6 +239,36 @@
     return { provider: acc.provider, account: acc.id, calendar: fields.calendar.value,
              event: item.id, version: item.version, tz: zone };
   }
+  function quickAdjust(days, minutes) {
+    if (busy || !canReview()) return;
+    try {
+      if (selected().all_day) {
+        const first = shiftDate(fields.firstDay.value, days);
+        const last = shiftDate(fields.lastDay.value, days);
+        if (last < first) throw new Error('Choose a last day on or after the first day.');
+        fields.firstDay.value = first;
+        fields.lastDay.value = last;
+      } else {
+        const start = new Date(offsetTime(fields.start.value));
+        const end = new Date(offsetTime(fields.end.value));
+        const duration = end - start;
+        if (duration <= 0) throw new Error('Choose an end time after the start.');
+        const nextStartValue = days ? shiftDate(fields.start.value.slice(0, 10), days) + fields.start.value.slice(10) : fields.start.value;
+        const nextStart = new Date(offsetTime(nextStartValue));
+        const nextEnd = new Date(nextStart.getTime() + duration + minutes * 60000);
+        if (nextEnd <= nextStart) throw new Error('The event must be longer than 15 minutes to shorten it.');
+        const nextEndValue = localValue(nextEnd);
+        if (new Date(offsetTime(nextEndValue)).getTime() !== nextEnd.getTime()) throw new Error('Choose an unambiguous end time.');
+        fields.start.value = nextStartValue;
+        fields.end.value = nextEndValue;
+      }
+      resetReview();
+      status.textContent = 'Adjustment ready. Review the change before saving.';
+    } catch (error) { status.textContent = error.message; }
+  }
+  earlier.addEventListener('click', () => quickAdjust(-1, 0));
+  later.addEventListener('click', () => quickAdjust(1, 0));
+  shorter.addEventListener('click', () => quickAdjust(0, -15));
   function unit(frequency, count) {
     const units = {daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year',
                    absoluteMonthly: 'month', relativeMonthly: 'month', absoluteYearly: 'year', relativeYearly: 'year'};
