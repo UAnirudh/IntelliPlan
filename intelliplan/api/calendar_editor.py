@@ -46,10 +46,10 @@ def _google_grant(identity):
 
 
 def _google_service(row):
-    from google_calendar_helper import get_calendar_service
+    from google_calendar_helper import get_calendar_service, has_calendar_edit_scope
 
     token = json.loads(row.token_data)
-    if not isinstance(token, dict) or "https://www.googleapis.com/auth/calendar.events" not in (token.get("scopes") or []):
+    if not isinstance(token, dict) or not has_calendar_edit_scope(token):
         raise ValueError("Calendar write permission is required.")
     service, creds = get_calendar_service(token)
     return service, creds, token
@@ -199,7 +199,8 @@ def events():
                 return _error("Calendar connection changed. Refresh and try again.", 409)
             return jsonify(status="ok", events=items)
         service, creds, token = _google_service(row)
-        allowed = google_event_editor.list_calendars(service, list_scope="https://www.googleapis.com/auth/calendar.calendarlist.readonly" in token.get("scopes", []))
+        from google_calendar_helper import has_calendar_list_scope
+        allowed = google_event_editor.list_calendars(service, list_scope=has_calendar_list_scope(token))
         if calendar not in {item["id"] for item in allowed}:
             return _error("That calendar is not available for editing.", 403)
         items = google_event_editor.list_events(service, calendar, start.isoformat(), end.isoformat())
@@ -254,7 +255,8 @@ def move():
                                                   body.get("start"), body.get("end"), body.get("tz"))
             return jsonify(status="ok", saved=True)
         service, creds, token = _google_service(row)
-        allowed = google_event_editor.list_calendars(service, list_scope="https://www.googleapis.com/auth/calendar.calendarlist.readonly" in token.get("scopes", []))
+        from google_calendar_helper import has_calendar_list_scope
+        allowed = google_event_editor.list_calendars(service, list_scope=has_calendar_list_scope(token))
         if calendar not in {item["id"] for item in allowed}:
             return _error("That calendar is not available for editing.", 403)
         if not _same_google_grant(row):
@@ -288,7 +290,8 @@ def _series_context(body):
     if row is None:
         raise ValueError("Select a connected calendar.")
     service, creds, token = _google_service(row)
-    allowed = google_event_editor.list_calendars(service, list_scope="https://www.googleapis.com/auth/calendar.calendarlist.readonly" in token.get("scopes", []))
+    from google_calendar_helper import has_calendar_list_scope
+    allowed = google_event_editor.list_calendars(service, list_scope=has_calendar_list_scope(token))
     if calendar not in {item["id"] for item in allowed}:
         raise ValueError("Choose a writable calendar.")
     if not _same_google_grant(row):

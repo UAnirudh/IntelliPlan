@@ -23,6 +23,10 @@ CALENDAR_SCOPES = [
     "https://www.googleapis.com/auth/calendar.events.freebusy",
 ]
 CALENDAR_LIST_SCOPE = "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+CALENDAR_FULL_SCOPE = "https://www.googleapis.com/auth/calendar"
+CALENDAR_LIST_SCOPES = frozenset((CALENDAR_LIST_SCOPE, "https://www.googleapis.com/auth/calendar.calendarlist",
+                                  "https://www.googleapis.com/auth/calendar.readonly", CALENDAR_FULL_SCOPE))
+CALENDAR_EDIT_SCOPES = frozenset(("https://www.googleapis.com/auth/calendar.events", CALENDAR_FULL_SCOPE))
 
 # The file-picker flow asks for access to individual files the student
 # selects. Do not add this to the ordinary calendar connection: file access
@@ -125,10 +129,13 @@ def merge_token_data(existing_token, new_token):
 
 def has_calendar_scope(token_dict):
     scopes = set(token_dict.get("scopes") or [])
-    return bool(scopes.intersection(CALENDAR_SCOPES))
+    return bool(scopes.intersection((*CALENDAR_SCOPES, CALENDAR_FULL_SCOPE)))
 
 def has_calendar_list_scope(token_dict):
-    return CALENDAR_LIST_SCOPE in (token_dict.get("scopes") or ())
+    return bool(set(token_dict.get("scopes") or ()).intersection(CALENDAR_LIST_SCOPES))
+
+def has_calendar_edit_scope(token_dict):
+    return bool(set(token_dict.get("scopes") or ()).intersection(CALENDAR_EDIT_SCOPES))
 
 def has_drive_scope(token_dict):
     scopes = set(token_dict.get("scopes") or [])
@@ -160,7 +167,7 @@ def get_calendar_service(token_dict):
         token_uri="https://oauth2.googleapis.com/token",
         client_id=os.getenv("GOOGLE_CLIENT_ID"),
         client_secret=os.getenv("GOOGLE_CLIENT_SECRET"),
-        scopes=SCOPES
+        scopes=token_dict.get("scopes") or SCOPES
     )
     # A separate transport per service keeps credentials/connections isolated.
     # The same socket timeout covers both API calls and automatic token refresh.

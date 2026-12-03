@@ -47,6 +47,49 @@ def test_event_selection_requires_connected_account_and_writable_calendar(fixtur
     assert client.post("/api/calendar/editor/events", json={"account": "7", "calendar": "other", "date": "2026-12-02", "tz": "UTC"}).status_code == 403
 
 
+@pytest.mark.parametrize("list_scope", ["https://www.googleapis.com/auth/calendar",
+                                        "https://www.googleapis.com/auth/calendar.readonly",
+                                        "https://www.googleapis.com/auth/calendar.calendarlist",
+                                        "https://www.googleapis.com/auth/calendar.calendarlist.readonly"])
+def test_secondary_calendar_scope_is_consistent_for_listing_and_editing(fixture, list_scope):
+    client, monkeypatch, row = fixture
+    row.token_data = json.dumps({"token": "synthetic", "scopes": [list_scope, "https://www.googleapis.com/auth/calendar.events"]})
+    seen = []
+    def calendars(service, list_scope):
+        seen.append(list_scope)
+        return [{"id": "secondary", "name": "Shared"}] if list_scope else []
+    monkeypatch.setattr(api.google_event_editor, "list_calendars", calendars)
+    monkeypatch.setattr(api.google_event_editor, "list_events", lambda *args: [])
+    monkeypatch.setattr(api.google_event_editor, "update_times", lambda *args: None)
+    monkeypatch.setattr(api.google_event_editor, "series_details", lambda *args, **kwargs: {
+        "version": "s", "frequency": "daily", "interval": 1, "has_attendees": False,
+        "frequencies": ["daily"], "anchor_date": "2026-12-02"})
+    selected = {"account": "7", "calendar": "secondary", "event": "e", "version": "v"}
+    assert client.get("/api/calendar/editor/calendars?account=7&provider=google").status_code == 200
+    assert client.post("/api/calendar/editor/events", json={**selected, "date": "2026-12-02", "tz": "UTC"}).status_code == 200
+    assert client.post("/api/calendar/editor/move", json={**selected, "start": "2026-12-02T14:00:00Z",
+        "end": "2026-12-02T15:00:00Z", "tz": "UTC", "confirm": True}).status_code == 200
+    assert client.post("/api/calendar/editor/series/preview", json=selected).status_code == 200
+    assert seen == [True, True, True, True]
+
+
+@pytest.mark.parametrize("scopes,allowed", [
+    (["https://www.googleapis.com/auth/calendar"], True),
+    (["https://www.googleapis.com/auth/calendar.events"], True),
+    (["https://www.googleapis.com/auth/calendar.readonly"], False),
+    (["https://www.googleapis.com/auth/calendar.events.freebusy"], False),
+])
+def test_google_editor_accepts_only_event_writing_grants(monkeypatch, scopes, allowed):
+    import google_calendar_helper as helper
+    monkeypatch.setattr(helper, "get_calendar_service", lambda token: ("service", "credentials"))
+    row = SimpleNamespace(token_data=json.dumps({"token": "synthetic", "scopes": scopes}))
+    if allowed:
+        assert api._google_service(row)[:2] == ("service", "credentials")
+    else:
+        with pytest.raises(ValueError):
+            api._google_service(row)
+
+
 def test_move_requires_confirmation_and_passes_selected_identity(fixture):
     client, monkeypatch, _ = fixture
     seen = []

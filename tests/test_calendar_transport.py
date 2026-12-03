@@ -30,6 +30,15 @@ def test_google_uses_isolated_timed_transports_and_bundled_discovery():
         second.close()
 
 
+def test_google_refresh_uses_the_granted_scopes():
+    granted = ["https://www.googleapis.com/auth/calendar", "https://www.googleapis.com/auth/drive.file"]
+    service, credentials = google.get_calendar_service({"token": "synthetic-token", "scopes": granted})
+    try:
+        assert credentials.scopes == granted
+    finally:
+        service.close()
+
+
 def test_rejected_google_token_is_refreshed_at_most_once():
     service, creds = google.get_calendar_service({'token': 'synthetic-token'})
     creds.before_request = Mock()
