@@ -21,6 +21,43 @@
   <ul class="agenda-exams" id="agendaExams" hidden></ul>
   <p id="agendaStatus" role="status"></p>
   <ol class="agenda-items" id="agendaItems" aria-labelledby="agendaDayHeading"></ol>
+  <details class="ip-disclosure agenda-activity" id="eventEditor">
+    <summary><span>Move or shorten a calendar event</span><span class="ip-arrow" data-direction="down" data-arrow-kind="chevron" aria-hidden="true"></span></summary>
+    <form id="eventEditorForm">
+      <p>Choose an event from the selected day and the following six days. Changes may notify its attendees.</p>
+      <p>Writable Google and Outlook calendars appear here. Additional Google calendars may need to be enabled in Settings.</p>
+      <label>Connected account <select class="form-input" name="account" required disabled></select></label>
+      <label>Calendar <select class="form-input" name="calendar" required disabled></select></label>
+      <label>Event <select class="form-input" name="event" required disabled></select></label>
+      <div class="agenda-activity-time" id="eventEditorTimedFields">
+        <label>New start <input class="form-input" name="start" type="datetime-local" required></label>
+        <label>New end <input class="form-input" name="end" type="datetime-local" required></label>
+      </div>
+      <div class="agenda-activity-time" id="eventEditorAllDayFields" hidden>
+        <label>First day <input class="form-input" name="firstDay" type="date" required disabled></label>
+        <label>Last day <input class="form-input" name="lastDay" type="date" required disabled></label>
+      </div>
+      <p id="eventEditorNote">Times use your device’s time zone; all-day dates use the event’s calendar time zone. Recurring events are changed for the selected occurrence.</p>
+      <div class="agenda-actions">
+        <button type="submit" class="btn-secondary" id="eventEditorReview" disabled>Review change</button>
+        <button type="button" class="btn-primary" id="eventEditorSave" hidden>Confirm change</button>
+      </div>
+      <p id="eventEditorPreview" hidden></p>
+      <button type="button" class="btn-secondary" id="eventRepeatLoad" hidden>Change how often this repeats</button>
+      <div id="eventRepeatFields" hidden>
+        <p id="eventRepeatCurrent"></p>
+        <label>Repeat interval <input class="form-input" id="eventRepeatInterval" type="number" min="1" max="365" step="1"></label>
+        <label>Repeat unit <select class="form-input" id="eventRepeatFrequency"></select></label>
+        <p id="eventRepeatHelp">Changes apply to the whole series. Attendees may be notified.</p>
+        <div class="agenda-actions">
+          <button type="button" class="btn-secondary" id="eventRepeatReview">Review repeat change</button>
+          <button type="button" class="btn-primary" id="eventRepeatSave" hidden>Confirm repeat change</button>
+        </div>
+        <p id="eventRepeatPreview" hidden></p>
+      </div>
+      <p id="eventEditorStatus" role="status" aria-live="polite"></p>
+    </form>
+  </details>
   <details class="ip-disclosure agenda-activity">
     <summary><span>Add an activity</span><span class="ip-arrow" data-direction="down" data-arrow-kind="chevron" aria-hidden="true"></span></summary>
     <form id="agendaActivity">

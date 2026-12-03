@@ -78,7 +78,7 @@ def run_width(browser, width):
     page = context.new_page()
     page.clock.install(time=datetime(2026, 11, 1, 23, 30, tzinfo=timezone.utc))
     errors, exports, generated, requests, hostile_requests = [], [], [], [], []
-    submission_writes = []
+    submission_writes, event_edits = [], []
     state = {'outlook': True, 'export': 'partial', 'submitted': False}
     page.on('pageerror', lambda error: errors.append(str(error)))
 
@@ -108,6 +108,25 @@ def run_width(browser, width):
         if parsed.path == '/calendar/events':
             return handler.fulfill(json={'connected': True, 'events': [],
                                          'providers': {'outlook': {'connected': True}}})
+        if parsed.path == '/api/scheduler/calendar':
+            return handler.fulfill(json={'status': 'ok', 'items': [], 'exams': [], 'calendar_unavailable': False})
+        if parsed.path == '/api/calendar/editor/accounts':
+            return handler.fulfill(json={'accounts': [{'id': '7', 'provider': 'google', 'name': 'Example'}]})
+        if parsed.path == '/api/calendar/editor/calendars':
+            return handler.fulfill(json={'calendars': [{'id': 'primary', 'name': 'Personal'}]})
+        if parsed.path == '/api/calendar/editor/events':
+            return handler.fulfill(json={'events': [{'id': 'example', 'version': '"v1"', 'title': 'Practice',
+                'start': {'dateTime': '2026-11-02T10:00:00+09:00'}, 'end': {'dateTime': '2026-11-02T11:00:00+09:00'},
+                'event_type': 'default', 'series_id': 'series', 'has_attendees': True}]})
+        if parsed.path == '/api/calendar/editor/move':
+            event_edits.append(json.loads(req.post_data))
+            return handler.fulfill(json={'status': 'ok', 'saved': True})
+        if parsed.path == '/api/calendar/editor/series/preview':
+            return handler.fulfill(json={'series': {'version': '"s1"', 'frequency': 'weekly', 'interval': 1, 'has_attendees': True,
+                                                   'frequencies': ['daily', 'weekly', 'monthly', 'yearly'], 'anchor_date': '2026-11-02'}})
+        if parsed.path == '/api/calendar/editor/series/interval':
+            event_edits.append(json.loads(req.post_data))
+            return handler.fulfill(json={'status': 'ok', 'saved': True})
         if parsed.path == '/calendar/export':
             exports.append({'method': req.method, 'body': json.loads(req.post_data)})
             if state['export'] == 'network':
@@ -268,6 +287,32 @@ def run_width(browser, width):
         expect(page.locator('.assignment-queue-row')).to_have_count(2)
         page.wait_for_function('allAssignments.length === 2')
         assert [write['action'] for write in submission_writes] == ['submitted', 'reopen']
+        page.locator('#tab-calendar').click()
+        page.locator('#eventEditor summary').click()
+        page.locator('#eventEditorForm [name=account]').select_option('0')
+        page.locator('#eventEditorForm [name=calendar]').select_option('primary')
+        page.locator('#eventEditorForm [name=event]').select_option('0')
+        page.locator('#eventEditorForm [name=end]').fill('2026-11-02T10:30')
+        page.locator('#eventEditorReview').click()
+        expect(page.locator('#eventEditorPreview')).to_contain_text('Only this occurrence changes')
+        assert not event_edits
+        capture('event-editor-review')
+        page.locator('#eventEditorSave').click()
+        expect(page.locator('#eventEditorStatus')).to_have_text('Event updated.')
+        assert len(event_edits) == 1 and event_edits[0]['end'] == '2026-11-02T10:30:00+09:00'
+        checks.append('Selected calendar occurrence is reviewed before a synthetic move and duration change')
+        page.locator('#eventEditorForm [name=event]').select_option('0')
+        page.locator('#eventRepeatLoad').click()
+        page.locator('#eventRepeatInterval').fill('2')
+        page.locator('#eventRepeatFrequency').select_option('monthly')
+        page.locator('#eventRepeatReview').click()
+        expect(page.locator('#eventRepeatPreview')).to_contain_text('whole series')
+        assert len(event_edits) == 1
+        capture('event-editor-repeat-review')
+        page.locator('#eventRepeatSave').click()
+        expect(page.locator('#eventEditorStatus')).to_have_text('Repeat interval updated.')
+        assert len(event_edits) == 2 and event_edits[1]['frequency'] == 'monthly' and event_edits[1]['interval'] == 2
+        checks.append('A synthetic series frequency change is reviewed before it is saved')
         checks.append('Undo submitted restores assignment to actionable work without changing LMS')
         capture('submission-undo-restored')
         return {'width': width, 'passed': True, 'checks': checks,

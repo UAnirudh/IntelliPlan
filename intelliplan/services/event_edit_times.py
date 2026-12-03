@@ -1,0 +1,51 @@
+"""Validate explicitly selected calendar times without guessing a DST offset."""
+
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+
+def validate_times(start, end, zone_name):
+    """Return UTC instants for two offset-bearing local times in an IANA zone.
+
+    An explicit offset disambiguates repeated wall times. Round-tripping via UTC
+    rejects spring-forward gaps and offsets that don't belong to the chosen zone.
+    """
+    if not isinstance(zone_name, str) or not zone_name or len(zone_name) > 128:
+        raise ValueError("Choose a valid time zone.")
+    try:
+        zone = ZoneInfo(zone_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValueError("Choose a valid time zone.") from None
+
+    def parse(value):
+        if not isinstance(value, str) or len(value) > 64 or "T" not in value:
+            raise ValueError("Choose a valid date and time with an offset.")
+        try:
+            parsed = datetime.fromisoformat(value)
+            if parsed.utcoffset() is None:
+                raise ValueError
+            instant = parsed.astimezone(timezone.utc)
+            local = instant.astimezone(zone)
+        except (OverflowError, TypeError, ValueError):
+            raise ValueError("Choose a valid date and time with an offset.") from None
+        if local.replace(tzinfo=None) != parsed.replace(tzinfo=None) or local.utcoffset() != parsed.utcoffset():
+            raise ValueError("That time and offset do not match the selected time zone.")
+        return instant
+
+    first, last = parse(start), parse(end)
+    if last <= first:
+        raise ValueError("The end must be after the start.")
+    return first, last
+
+
+def validate_dates(start, end):
+    """Validate an all-day range with an exclusive end date."""
+    try:
+        if not all(isinstance(value, str) and len(value) == 10 for value in (start, end)):
+            raise ValueError
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+        if first.isoformat() != start or last.isoformat() != end or last <= first:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise ValueError("Choose valid dates with the end after the start.") from None
+    return first, last

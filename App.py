@@ -23588,6 +23588,12 @@ app.register_blueprint(planner_demo_bp)
 
 from intelliplan.api.timetable import bp as timetable_bp
 app.register_blueprint(timetable_bp)
+from intelliplan.api.calendar_editor import bp as calendar_editor_bp
+app.register_blueprint(calendar_editor_bp)
+for _editor_endpoint in ("accounts", "calendars", "events", "series_preview"):
+    limiter.limit("180 per hour")(app.view_functions[f"calendar_editor.{_editor_endpoint}"])
+for _editor_endpoint in ("move", "series_interval"):
+    limiter.limit("60 per hour")(app.view_functions[f"calendar_editor.{_editor_endpoint}"])
 limiter.limit("240 per hour")(app.view_functions["timetable.today_timeline"])
 limiter.limit("240 per hour")(app.view_functions["timetable.today_timeline_move"])
 limiter.limit("120 per hour")(app.view_functions["timetable.timetable_get"])

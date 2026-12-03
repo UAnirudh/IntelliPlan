@@ -1,0 +1,171 @@
+"""Browser checks use synthetic events and intercept every request."""
+
+import json
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import pytest
+from playwright.sync_api import sync_playwright
+
+
+SOURCE = Path(__file__).resolve().parents[2] / "static/js/scheduler-event-editor.js"
+HTML = """<!doctype html><html><body>
+<input id="agendaDate" value="2026-12-02" type="date">
+<button id="agendaPrev">Previous</button><button id="agendaNext">Next</button><button id="agendaToday">Today</button>
+<details id="eventEditor"><summary>Edit</summary><form id="eventEditorForm">
+<select name="account"></select><select name="calendar"></select><select name="event"></select>
+<div id="eventEditorTimedFields"><input name="start" type="datetime-local" required><input name="end" type="datetime-local" required></div>
+<div id="eventEditorAllDayFields" hidden><input name="firstDay" type="date" required disabled><input name="lastDay" type="date" required disabled></div>
+<button id="eventEditorReview" type="submit">Review</button><button id="eventEditorSave" type="button" hidden>Confirm</button>
+<p id="eventEditorPreview" hidden></p>
+<button id="eventRepeatLoad" type="button" hidden>Change repeat</button><div id="eventRepeatFields" hidden>
+<p id="eventRepeatCurrent"></p><input id="eventRepeatInterval" type="number" min="1" max="365"><select id="eventRepeatFrequency"></select><p id="eventRepeatHelp"></p>
+<button id="eventRepeatReview" type="button">Review repeat</button><button id="eventRepeatSave" type="button" hidden>Confirm repeat</button>
+<p id="eventRepeatPreview" hidden></p></div><p id="eventEditorStatus" role="status"></p>
+</form></details></body></html>"""
+
+
+@pytest.fixture
+def browser_page():
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        context = browser.new_context(timezone_id="America/Los_Angeles")
+        page = context.new_page()
+        calls = []
+
+        def route(handler):
+            path = urlsplit(handler.request.url).path
+            if path == "/":
+                return handler.fulfill(content_type="text/html", body=HTML)
+            if path.endswith("/accounts"):
+                body = {"accounts": [{"id": "7", "name": "Example", "provider": "google"}]}
+            elif path.endswith("/calendars"):
+                body = {"calendars": [{"id": "primary", "name": "Personal"}]}
+            elif path.endswith("/events"):
+                body = {"events": [{"id": "example", "version": '"v1"', "title": "Practice",
+                                    "start": {"dateTime": "2026-12-02T14:00:00-08:00"},
+                                    "end": {"dateTime": "2026-12-02T15:00:00-08:00"},
+                                    "event_type": "default", "series_id": "series", "has_attendees": True}]}
+            elif path.endswith("/move"):
+                calls.append(json.loads(handler.request.post_data))
+                body = {"saved": True, "status": "ok"}
+            elif path.endswith("/series/preview"):
+                body = {"series": {"version": '"s1"', "frequency": "weekly", "interval": 1, "has_attendees": True,
+                                   "frequencies": ["daily", "weekly", "monthly", "yearly"], "anchor_date": "2026-12-02"}}
+            elif path.endswith("/series/interval"):
+                calls.append(json.loads(handler.request.post_data))
+                body = {"saved": True, "status": "ok"}
+            else:
+                return handler.abort()
+            return handler.fulfill(content_type="application/json", body=json.dumps(body))
+
+        page.route("**/*", route)
+        page.goto("https://fixture.test/")
+        page.add_script_tag(content=SOURCE.read_text(encoding="utf-8"))
+        yield page, calls
+        context.close()
+        browser.close()
+
+
+def test_review_precedes_one_selected_occurrence_write(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("[name=end]").fill("2026-12-02T14:30")
+    page.locator("#eventEditorReview").click()
+    assert not calls
+    assert "Only this occurrence changes" in page.locator("#eventEditorPreview").inner_text()
+    assert "Attendees may be notified" in page.locator("#eventEditorPreview").inner_text()
+    page.locator("#eventEditorSave").click()
+    page.locator("#eventEditorStatus").get_by_text("Event updated.").wait_for()
+    assert len(calls) == 1
+    assert calls[0]["start"] == "2026-12-02T14:00:00-08:00"
+    assert calls[0]["end"] == "2026-12-02T14:30:00-08:00"
+    assert calls[0]["version"] == '"v1"' and calls[0]["confirm"] is True
+
+
+def test_changing_a_reviewed_time_requires_review_again(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("#eventEditorReview").click()
+    page.locator("[name=end]").fill("2026-12-02T14:30")
+    assert page.locator("#eventEditorSave").is_hidden()
+    assert not calls
+
+
+@pytest.mark.parametrize("start,end,expected", [
+    ("2026-03-08T02:30", "2026-03-08T04:00", "does not exist"),
+    ("2026-11-01T01:30", "2026-11-01T03:00", "occurs twice"),
+])
+def test_dst_ambiguity_is_never_saved_without_a_clear_time(browser_page, start, end, expected):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("[name=start]").fill(start)
+    page.locator("[name=end]").fill(end)
+    page.locator("#eventEditorReview").click()
+    assert expected in page.locator("#eventEditorStatus").inner_text()
+    assert page.locator("#eventEditorSave").is_hidden()
+    assert not calls
+
+
+def test_stale_event_does_not_claim_success(browser_page):
+    page, calls = browser_page
+    page.route("**/api/calendar/editor/move", lambda route: route.fulfill(
+        status=409, content_type="application/json",
+        body=json.dumps({"message": "This event changed. Refresh and review it again."})))
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("#eventEditorReview").click()
+    page.locator("#eventEditorSave").click()
+    page.locator("#eventEditorStatus").get_by_text("This event changed. Refresh and review it again.").wait_for()
+    assert page.locator("#eventEditorSave").is_hidden()
+    assert not calls
+
+
+def test_series_repeat_is_reviewed_before_whole_series_write(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("#eventRepeatLoad").click()
+    page.locator("#eventRepeatInterval").fill("2")
+    page.locator("#eventRepeatFrequency").select_option("monthly")
+    page.locator("#eventRepeatReview").click()
+    assert not calls
+    assert "whole series" in page.locator("#eventRepeatPreview").inner_text()
+    assert "Attendees may be notified" in page.locator("#eventRepeatPreview").inner_text()
+    assert "series start date 2026-12-02" in page.locator("#eventRepeatPreview").inner_text()
+    page.locator("#eventRepeatSave").click()
+    page.locator("#eventEditorStatus").get_by_text("Repeat interval updated.").wait_for()
+    assert calls[0]["interval"] == 2 and calls[0]["frequency"] == "monthly" and calls[0]["series_version"] == '"s1"' and calls[0]["confirm"] is True
+
+
+def test_all_day_dates_are_reviewed_and_sent_with_exclusive_end(browser_page):
+    page, calls = browser_page
+    page.route("**/api/calendar/editor/events**", lambda route: route.fulfill(
+        content_type="application/json", body=json.dumps({"events": [{"id": "all-day", "version": '"v1"',
+            "title": "Trip", "start": {"date": "2026-12-02"}, "end": {"date": "2026-12-04"},
+            "all_day": True, "event_type": "default"}]})))
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    assert page.locator("[name=lastDay]").input_value() == "2026-12-03"
+    page.locator("[name=lastDay]").fill("2026-12-02")
+    page.locator("#eventEditorReview").click()
+    assert "All day, 2026-12-02 through 2026-12-02" in page.locator("#eventEditorPreview").inner_text()
+    assert not calls
+    page.locator("#eventEditorSave").click()
+    page.locator("#eventEditorStatus").get_by_text("Event updated.").wait_for()
+    assert calls[0]["all_day"] is True and calls[0]["start"] == "2026-12-02" and calls[0]["end"] == "2026-12-03"

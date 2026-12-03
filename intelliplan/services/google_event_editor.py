@@ -1,0 +1,234 @@
+"""Selected-event operations against one Google account.
+
+This adapter takes an already authorized service; account selection and policy
+are owned by the caller. It never converts free/busy intervals into events.
+"""
+
+MAX_PAGES = 10
+PAGE_SIZE = 250
+
+
+class CalendarIncomplete(RuntimeError):
+    """A provider listing could not be obtained completely."""
+
+
+class EventChanged(RuntimeError):
+    """The selected event changed or is no longer editable."""
+
+
+class UnsupportedEvent(EventChanged):
+    """The provider event uses a form this editor cannot safely change."""
+
+
+def _event_boundary(instant, existing):
+    """Keep an event's existing zone while moving its absolute time."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    name = existing.get("timeZone")
+    try:
+        if name:
+            zone = ZoneInfo(name)
+        else:
+            old = datetime.fromisoformat(existing["dateTime"].replace("Z", "+00:00"))
+            if old.utcoffset() is None:
+                raise ValueError
+            zone = old.tzinfo
+        value = {"dateTime": instant.astimezone(zone).isoformat()}
+        if name:
+            value["timeZone"] = name
+        return value
+    except (KeyError, TypeError, ValueError, ZoneInfoNotFoundError, OverflowError):
+        raise UnsupportedEvent("This event's time zone is unavailable.") from None
+
+
+def _pages(call):
+    page = None
+    seen = set()
+    for _ in range(MAX_PAGES):
+        result = call(page).execute()
+        if not isinstance(result, dict) or not isinstance(result.get("items", []), list):
+            raise CalendarIncomplete("Calendar listing is incomplete.")
+        yield from result.get("items", [])
+        page = result.get("nextPageToken")
+        if not page:
+            return
+        if not isinstance(page, str) or page in seen:
+            break
+        seen.add(page)
+    raise CalendarIncomplete("Calendar listing is incomplete.")
+
+
+def list_calendars(service, *, list_scope):
+    """List visible writable calendars, or only primary with a narrow grant."""
+    if not list_scope:
+        return [{"id": "primary", "name": "Primary calendar"}]
+    rows = _pages(lambda page: service.calendarList().list(
+        minAccessRole="writer", maxResults=PAGE_SIZE, pageToken=page,
+        showHidden=True, fields="items(id,summary,primary,accessRole),nextPageToken"))
+    out = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]:
+            raise CalendarIncomplete("Calendar listing is incomplete.")
+        if row.get("accessRole") in ("owner", "writer"):
+            out.append({"id": row["id"], "name": row.get("summary") or "Calendar"})
+    return out
+
+
+def list_events(service, calendar_id, start, end):
+    """Read event instances with their identities and versions intact."""
+    rows = _pages(lambda page: service.events().list(
+        calendarId=calendar_id, timeMin=start, timeMax=end,
+        singleEvents=True, orderBy="startTime", maxResults=PAGE_SIZE, pageToken=page,
+        fields="items(id,etag,status,summary,start,end,recurringEventId,eventType,attendees),nextPageToken"))
+    out = []
+    for event in rows:
+        if isinstance(event, dict) and event.get("status") == "cancelled":
+            continue
+        if (not isinstance(event, dict) or not isinstance(event.get("id"), str) or not event["id"]
+                or not isinstance(event.get("etag"), str) or not event["etag"]):
+            raise CalendarIncomplete("Calendar listing is incomplete.")
+        start_value, end_value = event.get("start"), event.get("end")
+        if not isinstance(start_value, dict) or not isinstance(end_value, dict):
+            raise CalendarIncomplete("Calendar listing is incomplete.")
+        out.append({"id": event["id"], "version": event["etag"],
+                    "title": event.get("summary") or "Untitled",
+                    "start": start_value, "end": end_value,
+                    "all_day": bool(start_value.get("date") and end_value.get("date")),
+                    "series_id": event.get("recurringEventId"),
+                    "event_type": event.get("eventType") or "default",
+                    "has_attendees": bool(event.get("attendees"))})
+    return out
+
+
+def update_times(service, calendar_id, event_id, version, start, end, zone):
+    """Conditionally update one selected event or occurrence, never a series."""
+    if not all(isinstance(value, str) and value for value in (calendar_id, event_id, version, start, end, zone)):
+        raise ValueError("A selected event and version are required.")
+    from intelliplan.services.event_edit_times import validate_times
+
+    start_utc, end_utc = validate_times(start, end, zone)
+    current = service.events().get(calendarId=calendar_id, eventId=event_id).execute()
+    if (not isinstance(current, dict) or current.get("id") != event_id
+            or current.get("etag") != version or current.get("status") == "cancelled"):
+        raise EventChanged("This event changed. Refresh and review it again.")
+    if (current.get("locked") is True or current.get("eventType", "default") != "default"
+            or not isinstance(current.get("start"), dict) or not current["start"].get("dateTime")
+            or not isinstance(current.get("end"), dict) or not current["end"].get("dateTime")
+            or current.get("recurrence")):
+        raise UnsupportedEvent("This event needs to be edited in its calendar.")
+    request = service.events().patch(
+        calendarId=calendar_id, eventId=event_id, sendUpdates="all",
+        body={"start": _event_boundary(start_utc, current["start"]),
+              "end": _event_boundary(end_utc, current["end"])})
+    request.headers["If-Match"] = version
+    result = request.execute()
+    if not isinstance(result, dict) or result.get("id") != event_id:
+        raise CalendarIncomplete("Calendar did not confirm the update.")
+    return result
+
+
+def update_dates(service, calendar_id, event_id, version, start, end):
+    """Conditionally move or resize one all-day occurrence using exclusive end dates."""
+    if not all(isinstance(v, str) and v for v in (calendar_id, event_id, version)):
+        raise ValueError("A selected event and version are required.")
+    from intelliplan.services.event_edit_times import validate_dates
+    validate_dates(start, end)
+    current = service.events().get(calendarId=calendar_id, eventId=event_id).execute()
+    if (not isinstance(current, dict) or current.get("id") != event_id
+            or current.get("etag") != version or current.get("status") == "cancelled"):
+        raise EventChanged("This event changed. Refresh and review it again.")
+    if (current.get("locked") is True or current.get("eventType", "default") != "default"
+            or not isinstance(current.get("start"), dict) or not current["start"].get("date")
+            or not isinstance(current.get("end"), dict) or not current["end"].get("date")
+            or current["start"].get("dateTime") or current["end"].get("dateTime")
+            or current.get("recurrence")):
+        raise UnsupportedEvent("This event needs to be edited in its calendar.")
+    request = service.events().patch(calendarId=calendar_id, eventId=event_id, sendUpdates="all",
+                                     body={"start": {"date": start}, "end": {"date": end}})
+    request.headers["If-Match"] = version
+    result = request.execute()
+    if not isinstance(result, dict) or result.get("id") != event_id:
+        raise CalendarIncomplete("Calendar did not confirm the update.")
+    return result
+
+
+def series_details(service, calendar_id, event_id, version):
+    """Resolve an occurrence to its series without trusting a client-supplied parent."""
+    event = service.events().get(calendarId=calendar_id, eventId=event_id).execute()
+    if (not isinstance(event, dict) or event.get("id") != event_id or event.get("etag") != version
+            or event.get("status") == "cancelled"):
+        raise EventChanged("This event changed. Refresh and review it again.")
+    series_id = event.get("recurringEventId")
+    if not isinstance(series_id, str) or not series_id:
+        raise UnsupportedEvent("This event is not part of a recurring series.")
+    series = service.events().get(calendarId=calendar_id, eventId=series_id).execute()
+    if (not isinstance(series, dict) or series.get("id") != series_id
+            or not isinstance(series.get("etag"), str) or not series["etag"]
+            or series.get("status") == "cancelled" or series.get("locked") is True
+            or series.get("eventType", "default") != "default"):
+        raise EventChanged("This series is no longer available for editing.")
+    recurrence = series.get("recurrence")
+    if not isinstance(recurrence, list) or not all(isinstance(line, str) for line in recurrence):
+        raise UnsupportedEvent("This recurrence needs to be edited in its calendar.")
+    rules = [line for line in recurrence if line.startswith("RRULE:")]
+    if len(rules) != 1:
+        raise UnsupportedEvent("This recurrence needs to be edited in its calendar.")
+    parts = rules[0][6:].split(";")
+    pairs = [part.split("=", 1) for part in parts]
+    if (any(len(pair) != 2 or not pair[0] or not pair[1] for pair in pairs)
+            or len({pair[0] for pair in pairs}) != len(pairs)):
+        raise UnsupportedEvent("This recurrence needs to be edited in its calendar.")
+    rule = dict(pairs)
+    frequency = rule.get("FREQ")
+    if frequency not in ("DAILY", "WEEKLY", "MONTHLY", "YEARLY"):
+        raise UnsupportedEvent("This recurrence needs to be edited in its calendar.")
+    try:
+        interval = int(rule.get("INTERVAL", "1"))
+    except ValueError:
+        raise UnsupportedEvent("This recurrence needs to be edited in its calendar.") from None
+    if not 1 <= interval <= 365:
+        raise UnsupportedEvent("This recurrence needs to be edited in its calendar.")
+    from datetime import date
+    boundary = series.get("start") if isinstance(series.get("start"), dict) else {}
+    anchor = str(boundary.get("date") or boundary.get("dateTime") or "")[:10]
+    try:
+        if date.fromisoformat(anchor).isoformat() != anchor:
+            anchor = None
+    except ValueError:
+        anchor = None
+    switchable = bool(anchor and len(recurrence) == 1 and set(rule) <= {"FREQ", "INTERVAL", "COUNT", "UNTIL"})
+    choices = ["daily", "weekly", "monthly", "yearly"] if switchable else [frequency.lower()]
+    return {"series_id": series_id, "version": series["etag"], "frequency": frequency.lower(),
+            "interval": interval, "has_attendees": bool(series.get("attendees")), "recurrence": recurrence,
+            "frequencies": choices, "anchor_date": anchor}
+
+
+def update_interval(service, calendar_id, event_id, version, series_version, interval, frequency=None):
+    """Update a supported recurrence without discarding complex rule details."""
+    if type(interval) is not int or not 1 <= interval <= 365:
+        raise ValueError("Choose an interval between 1 and 365.")
+    info = series_details(service, calendar_id, event_id, version)
+    if info["version"] != series_version:
+        raise EventChanged("This series changed. Refresh and review it again.")
+    frequency = frequency or info["frequency"]
+    if frequency not in info["frequencies"]:
+        raise UnsupportedEvent("This recurrence needs to be edited in its calendar.")
+    recurrence = []
+    for line in info["recurrence"]:
+        if line.startswith("RRULE:"):
+            parts = line[6:].split(";")
+            parts = [f"FREQ={frequency.upper()}" if part.startswith("FREQ=") else part for part in parts]
+            if any(part.startswith("INTERVAL=") for part in parts):
+                parts = [f"INTERVAL={interval}" if part.startswith("INTERVAL=") else part for part in parts]
+            else:
+                parts.append(f"INTERVAL={interval}")
+            line = "RRULE:" + ";".join(parts)
+        recurrence.append(line)
+    request = service.events().patch(calendarId=calendar_id, eventId=info["series_id"],
+                                     sendUpdates="all", body={"recurrence": recurrence})
+    request.headers["If-Match"] = series_version
+    result = request.execute()
+    if not isinstance(result, dict) or result.get("id") != info["series_id"]:
+        raise CalendarIncomplete("Calendar did not confirm the update.")
+    return result

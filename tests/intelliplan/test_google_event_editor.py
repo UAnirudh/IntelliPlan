@@ -1,0 +1,212 @@
+from types import SimpleNamespace
+
+import pytest
+
+from intelliplan.services import google_event_editor as editor
+
+
+class Request:
+    def __init__(self, result):
+        self.result = result
+        self.headers = {}
+
+    def execute(self):
+        return self.result
+
+
+class Events:
+    def __init__(self):
+        self.calls = []
+        self.patch_request = Request({"id": "occurrence"})
+        self.current = {"id": "occurrence", "etag": '"v1"',
+                        "start": {"dateTime": "2026-12-02T14:00:00-08:00"},
+                        "end": {"dateTime": "2026-12-02T15:00:00-08:00"}}
+
+    def list(self, **kwargs):
+        self.calls.append(kwargs)
+        if kwargs["pageToken"] is None:
+            return Request({"items": [{"id": "occurrence", "etag": '"v1"',
+                                       "summary": "Practice", "start": {"dateTime": "2026-12-02T14:00:00-08:00"},
+                                       "end": {"dateTime": "2026-12-02T15:00:00-08:00"},
+                                       "recurringEventId": "series"}], "nextPageToken": "p2"})
+        return Request({"items": []})
+
+    def patch(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.patch_request
+
+    def get(self, **kwargs):
+        return Request(self.current)
+
+
+def test_lists_occurrences_across_pages_with_versions():
+    events = Events()
+    service = SimpleNamespace(events=lambda: events)
+    rows = editor.list_events(service, "calendar", "2026-12-01T00:00:00Z", "2026-12-03T00:00:00Z")
+    assert len(rows) == 1 and rows[0]["series_id"] == "series" and rows[0]["version"] == '"v1"'
+    assert events.calls[0]["singleEvents"] is True and events.calls[1]["pageToken"] == "p2"
+
+
+def test_update_only_selected_occurrence_with_conditional_version():
+    events = Events()
+    service = SimpleNamespace(events=lambda: events)
+    editor.update_times(service, "calendar", "occurrence", '"v1"',
+                        "2026-12-02T14:00:00-08:00", "2026-12-02T14:30:00-08:00", "America/Los_Angeles")
+    assert events.patch_request.headers["If-Match"] == '"v1"'
+    assert events.calls[0]["eventId"] == "occurrence"
+    assert set(events.calls[0]["body"]) == {"start", "end"}
+    assert events.calls[0]["sendUpdates"] == "all"
+
+
+def test_invalid_time_does_not_send_provider_write():
+    events = Events()
+    with pytest.raises(ValueError):
+        editor.update_times(SimpleNamespace(events=lambda: events), "calendar", "occurrence", '"v1"',
+                            "2026-03-08T02:30:00-08:00", "2026-03-08T04:00:00-07:00", "America/Los_Angeles")
+    assert not events.calls
+
+
+def test_provider_conflict_is_not_reported_as_success():
+    class ConflictRequest(Request):
+        def execute(self):
+            raise RuntimeError("precondition failed")
+
+    events = Events()
+    events.patch_request = ConflictRequest(None)
+    with pytest.raises(RuntimeError, match="precondition failed"):
+        editor.update_times(SimpleNamespace(events=lambda: events), "calendar", "occurrence", '"v1"',
+                            "2026-12-02T14:00:00-08:00", "2026-12-02T14:30:00-08:00", "America/Los_Angeles")
+    assert events.patch_request.headers["If-Match"] == '"v1"'
+
+
+def test_timed_edit_preserves_source_zone_when_device_zone_differs():
+    events = Events()
+    events.current["start"]["timeZone"] = "America/Los_Angeles"
+    events.current["end"]["timeZone"] = "America/Los_Angeles"
+    editor.update_times(SimpleNamespace(events=lambda: events), "calendar", "occurrence", '"v1"',
+                        "2026-12-02T22:00:00+00:00", "2026-12-02T22:30:00+00:00", "UTC")
+    assert events.calls[0]["body"]["start"] == {"dateTime": "2026-12-02T14:00:00-08:00", "timeZone": "America/Los_Angeles"}
+    assert events.calls[0]["body"]["end"] == {"dateTime": "2026-12-02T14:30:00-08:00", "timeZone": "America/Los_Angeles"}
+
+
+def test_repeated_page_token_is_an_error():
+    with pytest.raises(editor.CalendarIncomplete):
+        list(editor._pages(lambda page: Request({"items": [], "nextPageToken": "same"})))
+
+
+def test_calendar_listing_keeps_only_writable_calendars():
+    class Calendars:
+        def list(self, **kwargs):
+            assert kwargs["minAccessRole"] == "writer"
+            return Request({"items": [{"id": "a", "summary": "Work", "accessRole": "writer"},
+                                      {"id": "b", "summary": "Read only", "accessRole": "reader"}]})
+
+    service = SimpleNamespace(calendarList=lambda: Calendars())
+    assert editor.list_calendars(service, list_scope=True) == [{"id": "a", "name": "Work"}]
+    assert editor.list_calendars(service, list_scope=False) == [{"id": "primary", "name": "Primary calendar"}]
+
+
+@pytest.mark.parametrize("change", [
+    {"etag": '"new"'}, {"status": "cancelled"}, {"eventType": "outOfOffice"}, {"locked": True},
+    {"start": {"date": "2026-12-02"}}, {"recurrence": ["RRULE:FREQ=DAILY"]},
+])
+def test_changed_or_unsupported_event_is_not_written(change):
+    events = Events()
+    events.current.update(change)
+    with pytest.raises(editor.EventChanged):
+        editor.update_times(SimpleNamespace(events=lambda: events), "calendar", "occurrence", '"v1"',
+                            "2026-12-02T14:00:00-08:00", "2026-12-02T14:30:00-08:00", "America/Los_Angeles")
+    assert not events.calls
+
+
+def test_series_interval_preserves_rule_components_and_exceptions():
+    class SeriesEvents(Events):
+        def __init__(self):
+            super().__init__()
+            self.current["recurringEventId"] = "series"
+            self.patch_request = Request({"id": "series"})
+
+        def get(self, **kwargs):
+            if kwargs["eventId"] == "series":
+                return Request({"id": "series", "etag": '"series-v1"',
+                                "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=12", "EXDATE:20261214T220000Z"]})
+            return Request(self.current)
+
+    events = SeriesEvents()
+    service = SimpleNamespace(events=lambda: events)
+    info = editor.series_details(service, "cal", "occurrence", '"v1"')
+    assert info["frequency"] == "weekly" and info["interval"] == 1
+    editor.update_interval(service, "cal", "occurrence", '"v1"', '"series-v1"', 2)
+    assert events.calls[0]["eventId"] == "series"
+    assert events.calls[0]["body"] == {"recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=12;INTERVAL=2", "EXDATE:20261214T220000Z"]}
+    assert events.patch_request.headers["If-Match"] == '"series-v1"'
+
+
+def test_series_edit_refuses_stale_or_invalid_interval():
+    class SeriesEvents(Events):
+        def get(self, **kwargs):
+            if kwargs["eventId"] == "series":
+                return Request({"id": "series", "etag": '"new"', "recurrence": ["RRULE:FREQ=DAILY"]})
+            return Request({**self.current, "recurringEventId": "series"})
+    events = SeriesEvents()
+    service = SimpleNamespace(events=lambda: events)
+    with pytest.raises(editor.EventChanged):
+        editor.update_interval(service, "cal", "occurrence", '"v1"', '"old"', 2)
+    with pytest.raises(ValueError):
+        editor.update_interval(service, "cal", "occurrence", '"v1"', '"new"', True)
+    assert not events.calls
+
+
+def test_all_day_edit_preserves_date_boundaries_and_occurrence_identity():
+    events = Events()
+    events.current.update(start={"date": "2026-12-02"}, end={"date": "2026-12-03"}, recurringEventId="series")
+    editor.update_dates(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', "2026-12-05", "2026-12-07")
+    assert events.calls[0]["body"] == {"start": {"date": "2026-12-05"}, "end": {"date": "2026-12-07"}}
+    assert events.calls[0]["eventId"] == "occurrence" and events.patch_request.headers["If-Match"] == '"v1"'
+
+
+def test_all_day_edit_refuses_to_convert_timed_event():
+    events = Events()
+    with pytest.raises(editor.EventChanged):
+        editor.update_dates(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', "2026-12-05", "2026-12-06")
+    assert not events.calls
+
+
+def test_simple_recurrence_can_change_frequency_without_losing_end():
+    class SeriesEvents(Events):
+        def __init__(self):
+            super().__init__()
+            self.patch_request = Request({"id": "series"})
+        def get(self, **kwargs):
+            if kwargs["eventId"] == "series":
+                return Request({"id": "series", "etag": '"s1"', "start": {"dateTime": "2026-12-02T14:00:00-08:00"},
+                                "recurrence": ["RRULE:FREQ=DAILY;COUNT=12"]})
+            return Request({**self.current, "recurringEventId": "series"})
+    events = SeriesEvents()
+    service = SimpleNamespace(events=lambda: events)
+    info = editor.series_details(service, "cal", "occurrence", '"v1"')
+    assert info["anchor_date"] == "2026-12-02" and "weekly" in info["frequencies"]
+    editor.update_interval(service, "cal", "occurrence", '"v1"', '"s1"', 2, "weekly")
+    assert events.calls[0]["body"] == {"recurrence": ["RRULE:FREQ=WEEKLY;COUNT=12;INTERVAL=2"]}
+
+
+def test_complex_recurrence_does_not_silently_lose_specific_days():
+    class SeriesEvents(Events):
+        def get(self, **kwargs):
+            if kwargs["eventId"] == "series":
+                return Request({"id": "series", "etag": '"s1"', "start": {"date": "2026-12-02"},
+                                "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE"]})
+            return Request({**self.current, "recurringEventId": "series"})
+    events = SeriesEvents()
+    service = SimpleNamespace(events=lambda: events)
+    assert editor.series_details(service, "cal", "occurrence", '"v1"')["frequencies"] == ["weekly"]
+    with pytest.raises(editor.EventChanged):
+        editor.update_interval(service, "cal", "occurrence", '"v1"', '"s1"', 1, "monthly")
+    assert not events.calls
+
+
+def test_cancelled_instance_without_version_does_not_break_listing():
+    class CancelledEvents:
+        def list(self, **kwargs):
+            return Request({"items": [{"status": "cancelled", "id": "old"}]})
+    assert editor.list_events(SimpleNamespace(events=lambda: CancelledEvents()), "cal", "start", "end") == []

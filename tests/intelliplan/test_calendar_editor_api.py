@@ -1,0 +1,217 @@
+import json
+from types import SimpleNamespace
+
+import pytest
+from flask import Flask
+
+from intelliplan.api import calendar_editor as api
+
+
+@pytest.fixture
+def fixture(monkeypatch):
+    scope = "https://www.googleapis.com/auth/calendar.events"
+    row = SimpleNamespace(id=7, user_id=42, account_email="synthetic@example.test", account_name="Example",
+                          connected_at="date", token_data=json.dumps({"token": "synthetic", "scopes": [scope]}))
+
+    class Repo:
+        def list(self, uid):
+            assert uid == 42
+            return [row]
+
+        def refresh(self, *args):
+            return True
+
+    monkeypatch.setattr(api, "current_user", SimpleNamespace(id=42, is_authenticated=True))
+    monkeypatch.setattr(api, "google_accounts", lambda: Repo())
+    monkeypatch.setattr(api, "outlook_accounts", lambda: SimpleNamespace(get=lambda uid: None))
+    monkeypatch.setattr(api, "_app", lambda: SimpleNamespace(_calendar_policy_allowed=lambda uid: uid == 42))
+    monkeypatch.setattr(api, "_google_service", lambda grant: (object(), SimpleNamespace(token="synthetic"),
+                                                               json.loads(grant.token_data)))
+    monkeypatch.setattr(api.google_event_editor, "list_calendars", lambda service, list_scope: [{"id": "primary", "name": "Primary"}])
+    app = Flask(__name__)
+    app.register_blueprint(api.bp)
+    return app.test_client(), monkeypatch, row
+
+
+def test_account_listing_is_owned_and_not_cached(fixture):
+    client, _, _ = fixture
+    response = client.get("/api/calendar/editor/accounts")
+    assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+    assert response.get_json()["accounts"][0]["id"] == "7"
+    assert "synthetic" not in response.get_data(as_text=True).replace("synthetic@example.test", "")
+
+
+def test_event_selection_requires_connected_account_and_writable_calendar(fixture):
+    client, _, _ = fixture
+    assert client.post("/api/calendar/editor/events", json={"account": "8", "calendar": "primary", "date": "2026-12-02", "tz": "UTC"}).status_code == 400
+    assert client.post("/api/calendar/editor/events", json={"account": "7", "calendar": "other", "date": "2026-12-02", "tz": "UTC"}).status_code == 403
+
+
+def test_move_requires_confirmation_and_passes_selected_identity(fixture):
+    client, monkeypatch, _ = fixture
+    seen = []
+    monkeypatch.setattr(api.google_event_editor, "update_times", lambda *args: seen.append(args))
+    body = {"account": "7", "calendar": "primary", "event": "event-1", "version": '"v1"',
+            "start": "2026-12-02T14:00:00-08:00", "end": "2026-12-02T14:30:00-08:00", "tz": "America/Los_Angeles"}
+    assert client.post("/api/calendar/editor/move", json=body).status_code == 400
+    response = client.post("/api/calendar/editor/move", json={**body, "confirm": True})
+    assert response.status_code == 200 and response.get_json()["saved"] is True
+    assert seen[0][1:4] == ("primary", "event-1", '"v1"')
+
+
+def test_connection_change_stops_write(fixture):
+    client, monkeypatch, _ = fixture
+    monkeypatch.setattr(api, "_same_google_grant", lambda row: False)
+    monkeypatch.setattr(api.google_event_editor, "update_times", lambda *args: pytest.fail("must not write"))
+    response = client.post("/api/calendar/editor/move", json={"account": "7", "calendar": "primary", "event": "e",
+                                                               "version": "v", "confirm": True,
+                                                               "start": "2026-12-02T14:00:00Z", "end": "2026-12-02T15:00:00Z", "tz": "UTC"})
+    assert response.status_code == 409
+
+
+def test_uncertain_provider_write_requires_refresh_not_blind_retry(fixture):
+    client, monkeypatch, _ = fixture
+    def lost_response(*args):
+        raise TimeoutError("synthetic timeout")
+    monkeypatch.setattr(api.google_event_editor, "update_times", lost_response)
+    response = client.post("/api/calendar/editor/move", json={"account": "7", "calendar": "primary", "event": "e",
+                                                               "version": "v", "confirm": True,
+                                                               "start": "2026-12-02T14:00:00Z", "end": "2026-12-02T15:00:00Z", "tz": "UTC"})
+    assert response.status_code == 502
+    assert response.get_json()["error_code"] == "write_unconfirmed"
+    assert "Refresh" in response.get_json()["message"]
+
+
+def test_unsupported_event_is_not_misreported_as_a_stale_version(fixture):
+    client, monkeypatch, _ = fixture
+    def unsupported(*args):
+        raise api.outlook_event_editor.UnsupportedEvent("Choose a time outside the clock change.")
+    monkeypatch.setattr(api.google_event_editor, "update_times", unsupported)
+    response = client.post("/api/calendar/editor/move", json={"account": "7", "calendar": "primary", "event": "e",
+        "version": "v", "confirm": True, "start": "2026-12-02T14:00:00Z", "end": "2026-12-02T15:00:00Z", "tz": "UTC"})
+    assert response.status_code == 422 and response.get_json()["error_code"] == "unsupported_event"
+    assert response.get_json()["message"] == "Choose a time outside the clock change."
+
+
+def test_anonymous_and_policy_denied(fixture):
+    client, monkeypatch, _ = fixture
+    monkeypatch.setattr(api, "current_user", SimpleNamespace(is_authenticated=False))
+    assert client.get("/api/calendar/editor/accounts").status_code == 401
+    monkeypatch.setattr(api, "current_user", SimpleNamespace(is_authenticated=True, id=42))
+    monkeypatch.setattr(api, "_app", lambda: SimpleNamespace(_calendar_policy_allowed=lambda uid: False))
+    assert client.get("/api/calendar/editor/accounts").status_code == 403
+
+
+def test_outlook_selected_event_uses_connected_grant(fixture):
+    client, monkeypatch, _ = fixture
+    row = SimpleNamespace(id=4, user_id=42, token_data=json.dumps({"access_token": "synthetic"}), account_email="outlook@example.test",
+                          account_name="Outlook", connected_at="date")
+    monkeypatch.setattr(api, "outlook_accounts", lambda: SimpleNamespace(get=lambda uid: row))
+    monkeypatch.setattr(api, "_app", lambda: SimpleNamespace(_calendar_policy_allowed=lambda uid: True,
+                                                             get_outlook_token=lambda user_id: {"access_token": "synthetic"}))
+    monkeypatch.setattr(api.outlook_event_editor, "list_calendars", lambda token: [{"id": "outlook-cal", "name": "Work"}])
+    calls = []
+    monkeypatch.setattr(api.outlook_event_editor, "update_times", lambda *args: calls.append(args))
+    response = client.post("/api/calendar/editor/move", json={"provider": "outlook", "account": "4", "calendar": "outlook-cal",
+                                                               "event": "e", "version": "v", "start": "2026-12-02T14:00:00Z", "end": "2026-12-02T15:00:00Z", "tz": "UTC", "confirm": True})
+    assert response.status_code == 200 and response.get_json()["saved"] is True
+    assert calls[0][1:4] == ("outlook-cal", "e", "v")
+    assert len(client.get("/api/calendar/editor/accounts").get_json()["accounts"]) == 2
+
+
+def test_outlook_reconnect_cannot_reuse_a_previous_grant_token(fixture):
+    client, monkeypatch, _ = fixture
+    old = SimpleNamespace(id=4, user_id=42, token_data=json.dumps({"access_token": "old"}), account_email="old@example.test",
+                          account_name="Example", connected_at="first")
+    new = SimpleNamespace(id=4, user_id=42, token_data=json.dumps({"access_token": "new"}), account_email="new@example.test",
+                          account_name="Example", connected_at="second")
+    rows = iter([old, new])
+    monkeypatch.setattr(api, "outlook_accounts", lambda: SimpleNamespace(get=lambda uid: next(rows)))
+    monkeypatch.setattr(api, "_app", lambda: SimpleNamespace(_calendar_policy_allowed=lambda uid: True,
+                                                             get_outlook_token=lambda user_id: {"access_token": "old"}))
+    monkeypatch.setattr(api.outlook_event_editor, "list_calendars", lambda token: pytest.fail("old grant must not be used"))
+    response = client.get("/api/calendar/editor/calendars?provider=outlook&account=4")
+    assert response.status_code == 409 and response.get_json()["error_code"] == "event_changed"
+
+
+def test_outlook_token_refresh_keeps_the_same_grant(fixture):
+    client, monkeypatch, _ = fixture
+    old = SimpleNamespace(id=4, user_id=42, token_data=json.dumps({"access_token": "old"}), account_email="same@example.test",
+                          account_name="Example", connected_at="first")
+    new = SimpleNamespace(**{**vars(old), "token_data": json.dumps({"access_token": "new"})})
+    rows = iter([old, new, new])
+    monkeypatch.setattr(api, "outlook_accounts", lambda: SimpleNamespace(get=lambda uid: next(rows)))
+    monkeypatch.setattr(api, "_app", lambda: SimpleNamespace(_calendar_policy_allowed=lambda uid: True,
+                                                             get_outlook_token=lambda user_id: {"access_token": "new"}))
+    monkeypatch.setattr(api.outlook_event_editor, "list_calendars", lambda token: [{"id": "cal", "name": "Calendar"}])
+    response = client.get("/api/calendar/editor/calendars?provider=outlook&account=4")
+    assert response.status_code == 200 and response.get_json()["calendars"][0]["id"] == "cal"
+
+
+def test_series_preview_and_confirmed_interval_use_both_versions(fixture):
+    client, monkeypatch, _ = fixture
+    monkeypatch.setattr(api.google_event_editor, "series_details", lambda *args: {
+        "version": '"series-v1"', "frequency": "weekly", "interval": 1,
+        "has_attendees": True, "frequencies": ["weekly"], "anchor_date": "2026-12-02", "recurrence": ["private provider details"]})
+    writes = []
+    monkeypatch.setattr(api.google_event_editor, "update_interval", lambda *args: writes.append(args))
+    selected = {"provider": "google", "account": "7", "calendar": "primary", "event": "e", "version": '"v1"'}
+    result = client.post("/api/calendar/editor/series/preview", json=selected)
+    assert result.status_code == 200
+    assert result.get_json()["series"] == {"version": '"series-v1"', "frequency": "weekly", "interval": 1, "has_attendees": True,
+                                            "frequencies": ["weekly"], "anchor_date": "2026-12-02"}
+    assert not writes
+    assert client.post("/api/calendar/editor/series/interval", json={**selected, "interval": 2, "series_version": '"series-v1"'}).status_code == 400
+    assert client.post("/api/calendar/editor/series/interval", json={**selected, "confirm": True, "interval": True, "series_version": '"series-v1"'}).status_code == 400
+    saved = client.post("/api/calendar/editor/series/interval", json={**selected, "confirm": True, "interval": 2, "series_version": '"series-v1"'})
+    assert saved.get_json()["saved"] is True
+    assert writes[0][1:] == ("primary", "e", '"v1"', '"series-v1"', 2)
+
+
+def test_all_day_update_uses_date_path_only_after_confirmation(fixture):
+    client, monkeypatch, _ = fixture
+    writes = []
+    monkeypatch.setattr(api.google_event_editor, "update_dates", lambda *args: writes.append(args))
+    monkeypatch.setattr(api.google_event_editor, "update_times", lambda *args: pytest.fail("timed path"))
+    data = {"account": "7", "calendar": "primary", "event": "e", "version": "v", "confirm": True,
+            "all_day": True, "start": "2026-12-02", "end": "2026-12-03"}
+    assert client.post("/api/calendar/editor/move", json={**data, "all_day": "true"}).status_code == 400
+    assert client.post("/api/calendar/editor/move", json={**data, "end": "2026-12-02"}).status_code == 400
+    assert client.post("/api/calendar/editor/move", json=data).get_json()["saved"] is True
+    assert writes[0][1:] == ("primary", "e", "v", "2026-12-02", "2026-12-03")
+
+
+def test_google_api_through_provider_adapter_rejects_stale_replay(fixture):
+    client, monkeypatch, row = fixture
+    class Request:
+        def __init__(self, value):
+            self.value, self.headers = value, {}
+        def execute(self):
+            if callable(self.value):
+                return self.value(self.headers)
+            return self.value
+
+    class Events:
+        def __init__(self):
+            self.version, self.writes = '"v1"', []
+        def get(self, **kwargs):
+            return Request({"id": "e", "etag": self.version,
+                            "start": {"dateTime": "2026-12-02T14:00:00-08:00", "timeZone": "America/Los_Angeles"},
+                            "end": {"dateTime": "2026-12-02T15:00:00-08:00", "timeZone": "America/Los_Angeles"}})
+        def patch(self, **kwargs):
+            def save(headers):
+                assert headers["If-Match"] == self.version
+                self.writes.append(kwargs)
+                self.version = '"v2"'
+                return {"id": "e"}
+            return Request(save)
+    events = Events()
+    service = SimpleNamespace(events=lambda: events)
+    monkeypatch.setattr(api, "_google_service", lambda grant: (service, SimpleNamespace(token="synthetic"), json.loads(row.token_data)))
+    body = {"account": "7", "calendar": "primary", "event": "e", "version": '"v1"', "confirm": True,
+            "start": "2026-12-02T22:00:00+00:00", "end": "2026-12-02T22:30:00+00:00", "tz": "UTC"}
+    assert client.post("/api/calendar/editor/move", json=body).get_json()["saved"] is True
+    assert events.writes[0]["body"]["start"]["timeZone"] == "America/Los_Angeles"
+    replay = client.post("/api/calendar/editor/move", json=body)
+    assert replay.status_code == 409 and replay.get_json()["error_code"] == "event_changed"
+    assert len(events.writes) == 1

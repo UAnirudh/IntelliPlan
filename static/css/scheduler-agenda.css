@@ -132,9 +132,11 @@
 .agenda-activity form { display: grid; gap: 12px; padding-block: 12px; }
 .agenda-activity label { display: grid; gap: 4px; font-size: .88rem; }
 .agenda-activity-time label { min-width: 0; flex: 1 1 128px; }
+#eventEditor .form-input { box-sizing: border-box; min-width: 0; max-width: 100%; }
 .agenda-pack-option { display: flex; gap: 8px; align-items: center; font-size: .88rem; align-self: center; }
 
 @media (max-width: 600px) {
+  #eventEditor .agenda-activity-time { display: grid; grid-template-columns: minmax(0, 1fr); }
   .agenda-item { grid-template-columns: 94px minmax(0, 1fr); gap: 5px 12px; }
   .agenda-item-start { grid-column: 2; }
   .agenda-date-nav { gap: 5px; }

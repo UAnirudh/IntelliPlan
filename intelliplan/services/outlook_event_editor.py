@@ -1,0 +1,262 @@
+"""Selected-event operations for a connected Outlook account."""
+
+from copy import deepcopy
+from datetime import date, timezone
+from urllib.parse import quote
+
+import requests
+import outlook_calendar_helper as graph
+
+from intelliplan.services.event_edit_times import validate_times
+
+MAX_PAGES = 10
+
+
+class CalendarIncomplete(RuntimeError):
+    pass
+
+
+class EventChanged(RuntimeError):
+    pass
+
+
+class UnsupportedEvent(EventChanged):
+    pass
+
+
+def _pages(token, path, params=None):
+    seen = set()
+    for _ in range(MAX_PAGES):
+        # Validate even if graph_get is replaced by a test adapter.
+        graph._graph_url(path)
+        result = graph.graph_get(token, path, params)
+        if not isinstance(result, dict) or not isinstance(result.get("value"), list):
+            raise CalendarIncomplete("Calendar listing is incomplete.")
+        yield from result["value"]
+        next_link = result.get("@odata.nextLink")
+        if not next_link:
+            return
+        if not isinstance(next_link, str) or next_link in seen:
+            break
+        seen.add(next_link)
+        path, params = next_link, None
+    raise CalendarIncomplete("Calendar listing is incomplete.")
+
+
+def _calendar_path(calendar_id):
+    if not isinstance(calendar_id, str) or not 0 < len(calendar_id) <= 1024:
+        raise ValueError("Select a calendar.")
+    return "/me/calendars/" + quote(calendar_id, safe="")
+
+
+def list_calendars(token):
+    rows = _pages(token, "/me/calendars", {"$select": "id,name,canEdit", "$top": "250"})
+    calendars = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]:
+            raise CalendarIncomplete("Calendar listing is incomplete.")
+        if row.get("canEdit") is True:
+            calendars.append({"id": row["id"], "name": row.get("name") or "Calendar"})
+    return calendars
+
+
+def list_events(token, calendar_id, start, end):
+    path = _calendar_path(calendar_id) + "/calendarView"
+    rows = _pages(token, path, {"startDateTime": start, "endDateTime": end,
+                                 "$select": "id,subject,start,end,isAllDay,isCancelled,type,seriesMasterId,changeKey,attendees,originalStartTimeZone,originalEndTimeZone",
+                                 "$top": "250", "$orderby": "start/dateTime"})
+    events = []
+    for row in rows:
+        if isinstance(row, dict) and row.get("isCancelled"):
+            continue
+        if not isinstance(row, dict) or not row.get("id") or not row.get("@odata.etag"):
+            raise CalendarIncomplete("Calendar listing is incomplete.")
+        if not isinstance(row.get("start"), dict) or not isinstance(row.get("end"), dict):
+            raise CalendarIncomplete("Calendar listing is incomplete.")
+        all_day_dates = None
+        if row.get("isAllDay") is True:
+            try:
+                all_day_dates = _all_day_dates(row)
+            except (TypeError, ValueError, OverflowError):
+                pass
+        events.append({"id": row["id"], "version": row["@odata.etag"],
+                       "title": row.get("subject") or "Untitled", "start": row["start"], "end": row["end"],
+                       "series_id": row.get("seriesMasterId"), "event_type": row.get("type"),
+                       "all_day": row.get("isAllDay") is True, "has_attendees": bool(row.get("attendees")),
+                       "start_date": all_day_dates[0] if all_day_dates else None,
+                       "end_date": all_day_dates[1] if all_day_dates else None})
+    return events
+
+
+def _all_day_dates(event):
+    start_zone, end_zone = event.get("originalStartTimeZone"), event.get("originalEndTimeZone")
+    if not isinstance(start_zone, str) or not start_zone or start_zone != end_zone:
+        raise ValueError("The all-day event's calendar time zone is unavailable.")
+    zone = graph._graph_zone(start_zone)
+    boundaries = []
+    for key in ("start", "end"):
+        boundary = event[key]
+        if not isinstance(boundary, dict) or not isinstance(boundary.get("timeZone"), str) or not boundary["timeZone"]:
+            raise ValueError("The all-day event has an unknown time zone.")
+        local = graph._graph_datetime(boundary).replace(tzinfo=timezone.utc).astimezone(zone)
+        if local.hour or local.minute or local.second or local.microsecond:
+            raise ValueError("The all-day event has unsupported boundaries.")
+        boundaries.append(local.date().isoformat())
+    from intelliplan.services.event_edit_times import validate_dates
+    validate_dates(*boundaries)
+    return boundaries[0], boundaries[1], start_zone
+
+
+def _local_boundary(instant, zone_name):
+    """Preserve the event's zone, refusing a wall time Graph cannot disambiguate."""
+    if not isinstance(zone_name, str) or not zone_name:
+        raise UnsupportedEvent("This event's time zone is unavailable.")
+    try:
+        zone = graph._graph_zone(zone_name)
+        local = instant.astimezone(zone)
+        wall = local.replace(tzinfo=None)
+        candidates = set()
+        for fold in (0, 1):
+            candidate = wall.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc)
+            if candidate.astimezone(zone).replace(tzinfo=None) == wall:
+                candidates.add(candidate)
+        if len(candidates) != 1:
+            raise UnsupportedEvent("Choose a time outside the clock change.")
+    except (ValueError, OverflowError):
+        raise UnsupportedEvent("This event's time zone is unavailable.") from None
+    return {"dateTime": wall.isoformat(), "timeZone": zone_name}
+
+
+def update_times(token, calendar_id, event_id, version, start, end, zone):
+    if not all(isinstance(v, str) and 0 < len(v) <= 1024 for v in (event_id, version)):
+        raise ValueError("Select an event and version.")
+    start_utc, end_utc = validate_times(start, end, zone)
+    path = _calendar_path(calendar_id) + "/events/" + quote(event_id, safe="")
+    url = graph._graph_url(path)
+    current = graph.graph_get(token, path)
+    if (not isinstance(current, dict) or current.get("id") != event_id
+            or current.get("@odata.etag") != version or current.get("isCancelled")):
+        raise EventChanged("This event changed. Refresh and review it again.")
+    if current.get("isAllDay") or current.get("type") == "seriesMaster":
+        raise UnsupportedEvent("This event needs to be edited in its calendar.")
+    headers = {**graph._headers(token), "If-Match": version}
+    body = {"start": _local_boundary(start_utc, current.get("originalStartTimeZone")),
+            "end": _local_boundary(end_utc, current.get("originalEndTimeZone"))}
+    response = requests.patch(url, json=body, headers=headers, timeout=15, allow_redirects=False)
+    if 300 <= response.status_code < 400:
+        raise CalendarIncomplete("Calendar returned an unexpected redirect.")
+    response.raise_for_status()
+    result = response.json()
+    if not isinstance(result, dict) or result.get("id") != event_id:
+        raise CalendarIncomplete("Calendar did not confirm the update.")
+    return result
+
+
+def update_dates(token, calendar_id, event_id, version, start, end):
+    from intelliplan.services.event_edit_times import validate_dates
+    validate_dates(start, end)
+    if not all(isinstance(v, str) and 0 < len(v) <= 1024 for v in (event_id, version)):
+        raise ValueError("Select an event and version.")
+    path = _calendar_path(calendar_id) + "/events/" + quote(event_id, safe="")
+    url = graph._graph_url(path)
+    current = graph.graph_get(token, path)
+    if (not isinstance(current, dict) or current.get("id") != event_id
+            or current.get("@odata.etag") != version or current.get("isCancelled")):
+        raise EventChanged("This event changed. Refresh and review it again.")
+    if current.get("isAllDay") is not True or current.get("type") == "seriesMaster":
+        raise UnsupportedEvent("This event needs to be edited in its calendar.")
+    try:
+        _old_start, _old_end, zone = _all_day_dates(current)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        raise UnsupportedEvent("This all-day event needs to be edited in its calendar.") from None
+    body = {"start": {"dateTime": start + "T00:00:00", "timeZone": zone},
+            "end": {"dateTime": end + "T00:00:00", "timeZone": zone}}
+    response = requests.patch(url, json=body, headers={**graph._headers(token), "If-Match": version},
+                              timeout=15, allow_redirects=False)
+    if 300 <= response.status_code < 400:
+        raise CalendarIncomplete("Calendar returned an unexpected redirect.")
+    response.raise_for_status()
+    result = response.json()
+    if not isinstance(result, dict) or result.get("id") != event_id:
+        raise CalendarIncomplete("Calendar did not confirm the update.")
+    return result
+
+
+def series_details(token, calendar_id, event_id, version):
+    """Resolve the provider-owned series for the selected occurrence."""
+    base = _calendar_path(calendar_id) + "/events/"
+    event = graph.graph_get(token, base + quote(event_id, safe=""))
+    if (not isinstance(event, dict) or event.get("id") != event_id
+            or event.get("@odata.etag") != version or event.get("isCancelled")):
+        raise EventChanged("This event changed. Refresh and review it again.")
+    series_id = event.get("seriesMasterId")
+    if not isinstance(series_id, str) or not series_id:
+        raise UnsupportedEvent("This event is not part of a recurring series.")
+    series = graph.graph_get(token, base + quote(series_id, safe=""))
+    if (not isinstance(series, dict) or series.get("id") != series_id or series.get("type") != "seriesMaster"
+            or not isinstance(series.get("@odata.etag"), str) or not series["@odata.etag"] or series.get("isCancelled")):
+        raise EventChanged("This series is no longer available for editing.")
+    recurrence = series.get("recurrence")
+    if not isinstance(recurrence, dict) or not isinstance(recurrence.get("pattern"), dict) or not isinstance(recurrence.get("range"), dict):
+        raise UnsupportedEvent("This recurrence needs to be edited in its calendar.")
+    pattern = recurrence["pattern"]
+    interval, frequency = pattern.get("interval"), pattern.get("type")
+    if type(interval) is not int or not 1 <= interval <= 365 or frequency not in (
+            "daily", "weekly", "absoluteMonthly", "relativeMonthly", "absoluteYearly", "relativeYearly"):
+        raise UnsupportedEvent("This recurrence needs to be edited in its calendar.")
+    family = {"daily": "daily", "weekly": "weekly", "absoluteMonthly": "monthly", "relativeMonthly": "monthly",
+              "absoluteYearly": "yearly", "relativeYearly": "yearly"}[frequency]
+    anchor = recurrence["range"].get("startDate")
+    try:
+        parsed_anchor = date.fromisoformat(anchor)
+        if parsed_anchor.isoformat() != anchor:
+            raise ValueError
+    except (TypeError, ValueError):
+        parsed_anchor = None
+        anchor = None
+    weekdays = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+    simple = bool(parsed_anchor and (
+        frequency == "daily" or
+        (frequency == "weekly" and pattern.get("daysOfWeek") == [weekdays[parsed_anchor.weekday()]]) or
+        (frequency == "absoluteMonthly" and pattern.get("dayOfMonth") == parsed_anchor.day) or
+        (frequency == "absoluteYearly" and pattern.get("dayOfMonth") == parsed_anchor.day and pattern.get("month") == parsed_anchor.month)))
+    return {"series_id": series_id, "version": series["@odata.etag"], "frequency": family,
+            "interval": interval, "has_attendees": bool(series.get("attendees")), "recurrence": recurrence,
+            "frequencies": ["daily", "weekly", "monthly", "yearly"] if simple else [family], "anchor_date": anchor}
+
+
+def update_interval(token, calendar_id, event_id, version, series_version, interval, frequency=None):
+    if type(interval) is not int or not 1 <= interval <= 365:
+        raise ValueError("Choose an interval between 1 and 365.")
+    info = series_details(token, calendar_id, event_id, version)
+    if info["version"] != series_version:
+        raise EventChanged("This series changed. Refresh and review it again.")
+    recurrence = deepcopy(info["recurrence"])
+    frequency = frequency or info["frequency"]
+    if frequency not in info["frequencies"]:
+        raise UnsupportedEvent("This recurrence needs to be edited in its calendar.")
+    if frequency == info["frequency"]:
+        recurrence["pattern"]["interval"] = interval
+    else:
+        anchor = date.fromisoformat(info["anchor_date"])
+        weekdays = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+        kind = {"daily": "daily", "weekly": "weekly", "monthly": "absoluteMonthly", "yearly": "absoluteYearly"}[frequency]
+        pattern = {"type": kind, "interval": interval}
+        if frequency == "weekly":
+            pattern.update(daysOfWeek=[weekdays[anchor.weekday()]], firstDayOfWeek="sunday")
+        if frequency in ("monthly", "yearly"):
+            pattern["dayOfMonth"] = anchor.day
+        if frequency == "yearly":
+            pattern["month"] = anchor.month
+        recurrence["pattern"] = pattern
+    path = _calendar_path(calendar_id) + "/events/" + quote(info["series_id"], safe="")
+    response = requests.patch(graph._graph_url(path), json={"recurrence": recurrence},
+                              headers={**graph._headers(token), "If-Match": series_version},
+                              timeout=15, allow_redirects=False)
+    if 300 <= response.status_code < 400:
+        raise CalendarIncomplete("Calendar returned an unexpected redirect.")
+    response.raise_for_status()
+    result = response.json()
+    if not isinstance(result, dict) or result.get("id") != info["series_id"]:
+        raise CalendarIncomplete("Calendar did not confirm the update.")
+    return result
