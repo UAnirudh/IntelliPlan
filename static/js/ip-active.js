@@ -487,6 +487,10 @@
       reasons: [],
       task_id: session.task_id,
       block_id: session.block_id,
+      // Resuming used to drop the assignment's medium, which read as an
+      // unknown assignment and hid the camera check-in it had just offered.
+      // Keep the medium we already know for this block.
+      study_medium: session.study_medium || planContext?.study_medium,
       date: planContext?.date
     });
     if (session.state === 'paused') {
@@ -494,6 +498,23 @@
       startPausedHeartbeat();
       setControls('paused');
       status('Paused. Picking up where you left off.');
+      // A pre-enabled check-in asks for permission as soon as the session
+      // comes back, so the camera can start the moment the timer runs instead
+      // of after a second round trip. The camera itself waits for the timer.
+      if ($('ipaFocusToggle').checked) {
+        var checking = session;
+        api('/api/active/focus-permission').then(function (permission) {
+          if (IPA.session !== checking || !$('ipaFocusToggle').checked) return;
+          if (!permission || permission.allowed !== true) {
+            if (permission) denyCameraCheckIn(permission.reason);
+            return;
+          }
+          $('ipaFocusNote').textContent = 'Camera check-in is approved. It starts when your timer runs.';
+        }).catch(function () {
+          // The next resume or toggle asks again; a failed pre-check is not
+          // worth interrupting a paused session over.
+        });
+      }
     } else {
       beginTicking();
       if ($('ipaFocusToggle').checked) startTracker();
@@ -579,14 +600,20 @@
       sendHeartbeat('paused');
       startPausedHeartbeat();
     } else {
-      if (IPA.pausedAt) IPA.pausedTotal += Math.max(0, Math.round((Date.now() - IPA.pausedAt) / 1000));
-      IPA.pausedAt = 0;
-      beginTicking();
-      if ($('ipaFocusToggle').checked) startTracker();
-      setControls('running');
-      status('Back to it.');
-      sendHeartbeat('running');
+      resumeTicking();
     }
+  }
+
+  // Resuming is shared by the pause button and the camera switch: the camera
+  // runs only with the timer, so turning the check-in back on resumes both.
+  function resumeTicking() {
+    if (IPA.pausedAt) IPA.pausedTotal += Math.max(0, Math.round((Date.now() - IPA.pausedAt) / 1000));
+    IPA.pausedAt = 0;
+    beginTicking();
+    if ($('ipaFocusToggle').checked) startTracker();
+    setControls('running');
+    status('Back to it.');
+    sendHeartbeat('running');
   }
 
   function saveOnPageHide() {
@@ -1125,7 +1152,7 @@
     var stopButton = $('ipaFocusStop');
     if (stopButton) stopButton.hidden = false;
     return api('/api/active/focus-permission').then(function (permission) {
-      if (generation !== cameraPolicyGeneration || !$('ipaFocusToggle').checked || !IPA.running) return;
+      if (generation !== cameraPolicyGeneration || !$('ipaFocusToggle').checked || !IPA.session || !IPA.running) return;
       if (permission.allowed !== true) { denyCameraCheckIn(permission.reason); return; }
       startTrackerAllowed();
     }).catch(function () {
@@ -1348,12 +1375,17 @@
     if (focusStop) focusStop.addEventListener('click', stopCameraCheckIn);
 
     $('ipaFocusToggle').addEventListener('change', function () {
-      if (this.checked) {
-        if (IPA.session && IPA.running) startTracker();
-        else $('ipaFocusNote').textContent = 'Camera check-in will start when you start or resume your session.';
-      } else {
-        stopCameraCheckIn();
+      if (!this.checked) { stopCameraCheckIn(); return; }
+      if (!IPA.session) {
+        $('ipaFocusNote').textContent = 'Camera check-in will start when you start or resume your session.';
+        return;
       }
+      if (IPA.running) { startTracker(); return; }
+      // A returning tab comes back to a paused session, and the note the page
+      // just showed tells the student to turn this on to resume. The camera
+      // stays tied to the running timer, so turning the check-in on resumes
+      // both rather than capturing time while the timer is paused.
+      resumeTicking();
     });
 
     var cameraSource = $('ipaCameraSource');

@@ -101,7 +101,8 @@ with sync_playwright() as p:
                                            body=response.get_data(as_text=True))
                 body = {'status': 'ok'}
                 plan = {'title': 'Algebra practice', 'course': 'Math', 'planned_minutes': 25,
-                        'block_id': 'fixture-block', 'task_id': 'fixture-task'}
+                        'block_id': 'fixture-block', 'task_id': 'fixture-task',
+                        'study_medium': 'paper'}
                 if parsed.path == '/api/active/next':
                     body = {'next': plan, 'has_plan': True}
                 if parsed.path == '/api/focus/enforcement':

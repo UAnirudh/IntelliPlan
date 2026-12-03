@@ -261,7 +261,8 @@ try:
                 data = {'status': 'ok'}
                 if parsed.path == '/api/active/next':
                     data = {'next': {'title': 'Synthetic RTSP camera study', 'course': 'Math',
-                                     'planned_minutes': 25, 'block_id': 'test', 'task_id': 'test'}, 'has_plan': True}
+                                     'planned_minutes': 25, 'block_id': 'test', 'task_id': 'test',
+                                     'study_medium': 'paper'}, 'has_plan': True}
                 if parsed.path == '/api/focus/enforcement':
                     data = {'mode': 'off'}
                 return handler.fulfill(status=200, json=data)
