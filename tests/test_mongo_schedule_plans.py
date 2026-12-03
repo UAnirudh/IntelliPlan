@@ -11,6 +11,7 @@ from intelliplan.persistence.codec import pack_document, unpack_document
 from intelliplan.persistence.mongo import MongoStore
 from intelliplan.persistence.mongo_accounts import MongoAccounts
 from intelliplan.persistence.mongo_schedule_plans import MongoPlans
+import App
 
 
 @pytest.fixture
@@ -30,6 +31,9 @@ def environment(monkeypatch):
     app.register_blueprint(api.bp)
     monkeypatch.setattr(api, '_after_change', lambda uid: None)
     monkeypatch.setattr(api, '_calendar_busy', lambda day: [])
+    # Moving a block requires complete calendar availability; no calendar is
+    # connected in this synthetic environment, so report every day as free.
+    monkeypatch.setattr(App, '_calendar_busy_by_date', lambda *args, **kwargs: {})
     browser = app.test_client()
     with browser.session_transaction() as cookie:
         cookie['_user_id'] = '1'
