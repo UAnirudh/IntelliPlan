@@ -175,8 +175,9 @@ def create_adjust_blueprint(deps: AdjustDeps) -> Blueprint:
         try:
             data, new_progress = deps.finalize(data, schedule_data, progress, today)
         except Exception as exc:
-            logger.warning("finalize failed (non-fatal): %s", exc)
-            new_progress = {}
+            logger.exception("adjust finalization failed: %s", exc)
+            return jsonify({"status": "error", "message": "Couldn't prepare the adjusted plan. Your saved plan has not changed.",
+                            "error_code": "finalize_failed"}), 500
 
         saved = False
         if not preview:
@@ -186,7 +187,14 @@ def create_adjust_blueprint(deps: AdjustDeps) -> Blueprint:
                 deps.record_outcomes(uid, gid, schedule_data, progress, today)
             except Exception as exc:
                 logger.warning("outcome logging failed (non-fatal): %s", exc)
-            saved = bool(deps.save_plan(uid, gid, data, new_progress))
+            try:
+                saved = bool(deps.save_plan(uid, gid, data, new_progress))
+            except Exception as exc:
+                logger.exception("adjust save could not be confirmed: %s", exc)
+                saved = False
+            if not saved:
+                return jsonify({"status": "error", "error_code": "save_unconfirmed",
+                                "message": "Could not confirm the plan was saved. Refresh your plan before trying again."}), 503
             if uid is not None and saved:
                 try:
                     deps.record_version(uid, result, data)

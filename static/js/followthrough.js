@@ -37,6 +37,7 @@
     assignmentsReady: false,
     autopilotNote: null,       // {headline, reasons[], undo}
     calendarWarning: null,
+    saveUnconfirmed: false,
     calendarEpoch: 0,
     forecastGeneration: 0,
   };
@@ -405,6 +406,10 @@
     var applyBtn = document.querySelector('#ftOverlay .ft-apply');
     applyBtn.disabled = true;
     state.preview = null;
+    if (state.saveUnconfirmed) {
+      result.innerHTML = '<div class="ft-error">Could not confirm the plan was saved. Refresh your plan before trying again.</div>';
+      return;
+    }
     if (!ready()) { result.innerHTML = ''; return; }
     result.innerHTML = '<div class="ft-muted">Working out what changes…</div>';
     var seq = (state.seq = (state.seq || 0) + 1);
@@ -472,10 +477,15 @@
     post(wire(state.payload))
       .then(function (body) {
         applyBtn.textContent = 'Apply';
+        if (!body || (body.status === 'ok' && (body.saved !== true || !body.data))) {
+          body = { status: 'error', error_code: 'save_unconfirmed',
+            message: 'Could not confirm the plan was saved. Refresh your plan before trying again.' };
+        }
         if (!body || body.status !== 'ok' || !body.data) {
           document.getElementById('ftResult').innerHTML =
             '<div class="ft-error">' + esc((body && body.message) || 'Could not apply that. Your plan is unchanged.') + '</div>';
-          applyBtn.disabled = false;
+          if (body && body.error_code === 'save_unconfirmed') { state.preview = null; state.saveUnconfirmed = true; }
+          else applyBtn.disabled = false;
           return;
         }
         adopt(body);
@@ -485,8 +495,9 @@
       })
       .catch(function () {
         applyBtn.textContent = 'Apply';
-        applyBtn.disabled = false;
-        document.getElementById('ftResult').innerHTML = '<div class="ft-error">You look offline. Nothing was changed.</div>';
+        state.preview = null;
+        state.saveUnconfirmed = true;
+        document.getElementById('ftResult').innerHTML = '<div class="ft-error">Could not confirm the plan was saved. Refresh your plan before trying again.</div>';
       });
   }
 
