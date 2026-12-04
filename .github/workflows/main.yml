@@ -2,18 +2,23 @@ name: Tests
 on: [push, pull_request]
 
 # Every step that used to live in one serial `test` job still runs; only the
-# grouping changed. The job below is the slowest one (the unit suite), so it is
-# the workflow's floor, and the browser, camera, live-site and PostgreSQL jobs
-# run beside it instead of after each other. A bare serial job spent
-# ~19 minutes on a push to main; the same steps split like this finish in
-# about the time of the unit suite.
+# grouping changed. The unit suite and the browser/camera/live-site/PostgreSQL
+# work now run in parallel instead of one after another, so the wall clock is
+# the slowest job rather than the sum: a push to main spent ~19 minutes
+# serial, and run #1820 with the split spent 14m48s while one job sat 12m35s
+# in Chromium's apt step (see the pinned runner image below).
+#
+# The shared setup is anchored once in the first job and aliased below.
+# GitHub Actions supports whole-value anchors and aliases (not merge keys).
 jobs:
   unit-tests:
     name: Unit tests and import smoke test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - &checkout
+        uses: actions/checkout@v4
+      - &setup-python
+        uses: actions/setup-python@v5
         with:
           # Match the production Docker image to catch runtime-version
           # incompatibilities before Railway deploys the same application.
@@ -31,7 +36,8 @@ jobs:
       # ~10s instead of crash-looping gunicorn in production. SECRET_KEY and
       # DATABASE_URL are safe ephemeral CI values; the app's db.create_all()
       # runs cleanly against in-memory SQLite at import time.
-      - name: Install app dependencies
+      - &install-deps
+        name: Install app dependencies
         # pytest explicitly: the unit-test step below must not depend on the
         # Playwright install for it.
         run: pip install -r requirements.txt -r requirements-mongodb.txt pytest
@@ -42,50 +48,18 @@ jobs:
         run: |
           python -c "import App; import sys; n = len(list(App.app.url_map.iter_rules())); print(f'OK: {n} routes registered'); sys.exit(0 if n > 0 else 1)"
 
-      # ── The unit suite. Bare `pytest`, not `pytest tests/`: pytest.ini's
-      # testpaths names the hermetic suites, which is tests/ plus
-      # test_streak_engine.py and test_streak_e2e.py. Those two predate
-      # tests/ and live at the root, so naming a directory here quietly left
-      # 25 tests running in no job at all. It still excludes
-      # test_intelliplan.py, which the live-site job runs on purpose against
-      # the live site.
-      #
-      # This is the longest job by far, so it sets the floor for the whole
-      # workflow; splitting the suite itself would need pytest-xdist, which the
-      # tests' shared in-memory SQLite makes unsafe.
-      - name: Unit tests
-        env:
-          DATABASE_URL: "sqlite:///:memory:"
-          SECRET_KEY: "ci-unit-test-key"
-        run: pytest -q
-
-  # ── Browser workflows, split by measured cost so the longest group runs in
-  # about two and a half minutes instead of five and a half. Every script is
-  # independent: each starts its own Flask test client and Chromium, so the
-  # grouping is arbitrary and nothing shared is lost by separating them.
-  browser-onboarding:
-    name: Onboarding, tool hub and workspace shell browser workflows
-    runs-on: ubuntu-latest
-    steps:
-      - &checkout
-        uses: actions/checkout@v4
-      - &setup-python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-          cache: 'pip'
-          cache-dependency-path: |
-            requirements.txt
-            requirements-mongodb.txt
-      - name: Install app dependencies
-        run: pip install -r requirements.txt -r requirements-mongodb.txt pytest
+      # Playwright belongs here exactly as it did before the split: two
+      # hermetic modules import it at module level (a collection error
+      # without it) and tests/test_extension_scrapers_browser.py only runs
+      # rather than skips when it is installed.
       - &install-playwright
         name: Install Playwright test dependencies
         id: playwright
         run: |
           pip install playwright pytest-playwright
           python -c "import importlib.metadata, os; open(os.environ['GITHUB_OUTPUT'], 'a').write('version=' + importlib.metadata.version('playwright') + chr(10))"
-      - name: Cache Playwright browsers
+      - &cache-playwright
+        name: Cache Playwright browsers
         uses: actions/cache@v4
         with:
           # Keyed on the installed Playwright version, not on a requirements
@@ -93,8 +67,57 @@ jobs:
           # without requirements.txt changing.
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ steps.playwright.outputs.version }}
-      - name: Install Chromium
+      - &install-chromium
+        name: Install Chromium
         run: playwright install --with-deps chromium
+
+      # ── Unit tests. Explicit paths, not a bare `pytest`: pytest.ini's
+      # testpaths names tests/ plus test_streak_engine.py and
+      # test_streak_e2e.py, which predate tests/ and live at the root, and
+      # an explicit argument list ignores testpaths. Those two root files are
+      # named here so their 28 tests still run. test_intelliplan.py is still
+      # excluded on purpose; the live-site job runs it against the live site.
+      #
+      # tests/intelliplan runs as its own job below. The two halves were
+      # measured independent (5597 and 987 passing on their own), and the
+      # module half takes ~20s, so leaving it here would only serialise it
+      # behind the four minutes of the rest of the suite.
+      - name: Unit tests
+        env:
+          DATABASE_URL: "sqlite:///:memory:"
+          SECRET_KEY: "ci-unit-test-key"
+        run: pytest -q tests test_streak_engine.py test_streak_e2e.py --ignore=tests/intelliplan
+
+  intelliplan-modules:
+    name: Intelliplan module tests
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - *setup-python
+      - *install-deps
+      - *install-playwright
+      - *cache-playwright
+      - *install-chromium
+      - name: Intelliplan module tests
+        env:
+          DATABASE_URL: "sqlite:///:memory:"
+          SECRET_KEY: "ci-unit-test-key"
+        run: pytest -q tests/intelliplan
+
+  # ── Browser workflows, split by measured cost so the longest group runs in
+  # about four minutes instead of five and a half. Every script is
+  # independent: each starts its own Flask test client and Chromium, so the
+  # grouping is arbitrary and nothing shared is lost by separating them.
+  browser-onboarding:
+    name: Onboarding, tool hub and workspace shell browser workflows
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - *setup-python
+      - *install-deps
+      - *install-playwright
+      - *cache-playwright
+      - *install-chromium
 
       # These three scripts existed but no workflow step ran them, so a
       # regression in onboarding recovery, the tool hub or the workspace shell
@@ -107,21 +130,14 @@ jobs:
 
   browser-study:
     name: Parent, premium and grade-modeler browser workflows
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - *checkout
       - *setup-python
-      - name: Install app dependencies
-        run: pip install -r requirements.txt -r requirements-mongodb.txt pytest
+      - *install-deps
       - *install-playwright
-      - name: Cache Playwright browsers
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ steps.playwright.outputs.version }}
-      - name: Install Chromium
-        run: playwright install --with-deps chromium
-
+      - *cache-playwright
+      - *install-chromium
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -151,20 +167,14 @@ jobs:
 
   browser-scheduler:
     name: Tutor, calendar and photo browser workflows
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - *checkout
       - *setup-python
-      - name: Install app dependencies
-        run: pip install -r requirements.txt -r requirements-mongodb.txt pytest
+      - *install-deps
       - *install-playwright
-      - name: Cache Playwright browsers
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ steps.playwright.outputs.version }}
-      - name: Install Chromium
-        run: playwright install --with-deps chromium
+      - *cache-playwright
+      - *install-chromium
 
       - name: Tutor SVG, quiz and untrusted-content workflows
         env:
@@ -197,20 +207,14 @@ jobs:
 
   camera-workflows:
     name: Study and camera-gateway browser workflows
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - *checkout
       - *setup-python
-      - name: Install app dependencies
-        run: pip install -r requirements.txt -r requirements-mongodb.txt pytest
+      - *install-deps
       - *install-playwright
-      - name: Cache Playwright browsers
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ steps.playwright.outputs.version }}
-      - name: Install Chromium
-        run: playwright install --with-deps chromium
+      - *cache-playwright
+      - *install-chromium
 
       - name: Rendered study camera workflows
         env:
@@ -270,37 +274,23 @@ jobs:
   # the wait stays the step immediately before the suite in this job: a wait
   # that times out exits non-zero and the suite never runs.
   #
-  # Railway takes 1-3 minutes to roll out a push. Without the wait the tests
-  # race the deploy and see 502s on the very URLs that are about to be served
-  # fine. It polls /health for this exact commit and successful schema startup
+  # Railway takes 1-3 minutes to roll out a push; the wait returned on its
+  # first poll in run #1820 and took ~1s. Without it the tests race the
+  # deploy and see 502s on the very URLs that are about to be served fine.
+  # It polls /health for this exact commit and successful schema startup
   # every 10s for up to ~7 minutes, and accepts a newer main deployment only
   # once GitHub confirms it descends from this commit. Only runs on push to
   # main, since PRs don't trigger a Railway deploy.
   live-site:
     name: Live-site end-to-end suite
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-          cache: 'pip'
-          cache-dependency-path: |
-            requirements.txt
-            requirements-mongodb.txt
-      - name: Install test dependencies
-        run: pip install -r requirements.txt -r requirements-mongodb.txt pytest playwright pytest-playwright
-      - name: Install Playwright test dependencies
-        id: playwright
-        run: |
-          pip install playwright pytest-playwright
-          python -c "import importlib.metadata, os; open(os.environ['GITHUB_OUTPUT'], 'a').write('version=' + importlib.metadata.version('playwright') + chr(10))"
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ steps.playwright.outputs.version }}
-      - name: Install Chromium
-        run: playwright install --with-deps chromium
+      - *checkout
+      - *setup-python
+      - *install-deps
+      - *install-playwright
+      - *cache-playwright
+      - *install-chromium
 
       - name: Wait for production to be healthy
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -332,19 +322,12 @@ jobs:
       INTELLIPLAN_POSTGRES_VERIFICATION: "1"
       MIGRATION_TEST_PG_BIN: /usr/lib/postgresql/16/bin
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-          cache: 'pip'
-          cache-dependency-path: |
-            requirements.txt
-            requirements-mongodb.txt
+      - *checkout
+      - *setup-python
       - name: Install native backup tools
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y postgresql-16 postgresql-client-16
-      - name: Install test dependencies
-        run: pip install -r requirements.txt -r requirements-mongodb.txt pytest
+      - *install-deps
       - name: Verify transactions, retention, and native backup round trips
         run: python -m pytest tests/test_learning_postgres.py tests/test_mongo_migration_postgres.py -q -rs
