@@ -122,6 +122,49 @@ def test_quick_adjustments_preserve_duration_and_require_review(browser_page):
     assert calls[0]["end"] == "2026-12-03T14:45:00-08:00"
 
 
+def test_changing_start_moves_end_with_the_current_duration(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("[name=end]").fill("2026-12-02T14:30")
+    page.locator("[name=start]").fill("2026-12-03T09:00")
+    assert page.locator("[name=end]").input_value() == "2026-12-03T09:30"
+    assert "same length" in page.locator("#eventEditorStatus").inner_text()
+    page.locator("#eventEditorReview").click()
+    assert not calls
+    page.locator("#eventEditorSave").click()
+    page.locator("#eventEditorStatus").get_by_text("Event updated.").wait_for()
+    assert calls[0]["start"] == "2026-12-03T09:00:00-08:00"
+    assert calls[0]["end"] == "2026-12-03T09:30:00-08:00"
+
+
+def test_changing_start_rejects_a_nonexistent_local_time_without_moving_end(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("[name=start]").fill("2026-03-08T02:30")
+    assert "does not exist" in page.locator("#eventEditorStatus").inner_text()
+    assert page.locator("[name=end]").input_value() == "2026-12-02T15:00"
+    assert not calls
+
+
+def test_changing_start_preserves_elapsed_duration_across_spring_clock_change(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("[name=start]").fill("2026-03-07T01:30")
+    page.locator("[name=end]").fill("2026-03-07T03:30")
+    page.locator("[name=start]").fill("2026-03-08T01:30")
+    assert page.locator("[name=end]").input_value() == "2026-03-08T04:30"
+    assert not calls
+
+
 def test_move_and_review_preserve_seconds_and_milliseconds(browser_page):
     page, calls = browser_page
     page.route("**/api/calendar/editor/events**", lambda route: route.fulfill(
@@ -313,6 +356,9 @@ def test_all_day_dates_are_reviewed_and_sent_with_exclusive_end(browser_page):
     page.locator("[name=event]").select_option("0")
     assert page.locator("[name=lastDay]").input_value() == "2026-12-03"
     assert page.locator("#eventShorter").is_disabled()
+    page.locator("[name=firstDay]").fill("2026-12-06")
+    assert page.locator("[name=lastDay]").input_value() == "2026-12-07"
+    page.locator("[name=firstDay]").fill("2026-12-02")
     page.locator("#eventLater").click()
     assert page.locator("[name=firstDay]").input_value() == "2026-12-03"
     assert page.locator("[name=lastDay]").input_value() == "2026-12-04"

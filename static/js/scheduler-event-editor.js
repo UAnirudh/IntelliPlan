@@ -31,6 +31,7 @@
   let accounts = [], events = [], generation = 0, reviewed = null, busy = false;
   let seriesGeneration = 0, series = null, repeatDraft = null;
   let requiresRefresh = false;
+  let previousTimedStart = '', previousFirstDay = '';
 
   function placeholder(select, message) {
     select.replaceChildren(new Option(message, ''));
@@ -219,6 +220,7 @@
     }
     fields.start.value = fields.end.value = '';
     fields.firstDay.value = fields.lastDay.value = '';
+    previousTimedStart = previousFirstDay = '';
     timedFields.hidden = false;
     allDayFields.hidden = true;
     if (!hasSelection(fields.event)) { setBusy(false); return; }
@@ -236,11 +238,13 @@
       allDayFields.hidden = false;
       fields.firstDay.value = range.first;
       fields.lastDay.value = range.last;
+      previousFirstDay = range.first;
     } else {
       fields.start.step = start.getMilliseconds() ? '0.001' : start.getSeconds() ? '1' : '60';
       fields.end.step = end.getMilliseconds() ? '0.001' : end.getSeconds() ? '1' : '60';
       fields.start.value = localValue(start);
       fields.end.value = localValue(end);
+      previousTimedStart = fields.start.value;
     }
     repeatLoad.hidden = false;
     repeatLoad.textContent = item.series_id ? 'Change how often this repeats' : 'Make this repeat';
@@ -276,6 +280,7 @@
         if (last < first) throw new Error('Choose a last day on or after the first day.');
         fields.firstDay.value = first;
         fields.lastDay.value = last;
+        previousFirstDay = first;
       } else {
         const start = new Date(offsetTime(fields.start.value));
         const end = new Date(offsetTime(fields.end.value));
@@ -289,6 +294,7 @@
         if (new Date(offsetTime(nextEndValue)).getTime() !== nextEnd.getTime()) throw new Error('Choose an unambiguous end time.');
         fields.start.value = nextStartValue;
         fields.end.value = nextEndValue;
+        previousTimedStart = fields.start.value;
       }
       resetReview();
       status.textContent = 'Adjustment ready. Review the change before saving.';
@@ -319,6 +325,39 @@
   fields.end.addEventListener('input', resetReview);
   fields.firstDay.addEventListener('input', resetReview);
   fields.lastDay.addEventListener('input', resetReview);
+  fields.start.addEventListener('change', () => {
+    if (busy || !canReview() || !previousTimedStart || fields.start.value === previousTimedStart) return;
+    try {
+      const oldStart = new Date(offsetTime(previousTimedStart));
+      const oldEnd = new Date(offsetTime(fields.end.value));
+      const nextStart = new Date(offsetTime(fields.start.value));
+      const duration = oldEnd - oldStart;
+      if (duration <= 0) throw new Error('Choose an end time after the start.');
+      const nextEnd = new Date(nextStart.getTime() + duration);
+      const nextEndValue = localValue(nextEnd);
+      if (new Date(offsetTime(nextEndValue)).getTime() !== nextEnd.getTime()) throw new Error('Choose an unambiguous end time.');
+      fields.end.step = nextEnd.getMilliseconds() ? '0.001' : nextEnd.getSeconds() ? '1' : '60';
+      fields.end.value = nextEndValue;
+      previousTimedStart = fields.start.value;
+      status.textContent = 'End time moved to keep the same length. Review before saving.';
+    } catch (error) {
+      status.textContent = error.message + ' Check the end time before reviewing.';
+    }
+  });
+  fields.firstDay.addEventListener('change', () => {
+    if (busy || !canReview() || !previousFirstDay || fields.firstDay.value === previousFirstDay) return;
+    try {
+      const first = shiftDate(fields.firstDay.value, 0);
+      const last = shiftDate(fields.lastDay.value, 0);
+      if (last < previousFirstDay) throw new Error('Choose a last day on or after the first day.');
+      const delta = (new Date(first + 'T00:00:00Z') - new Date(previousFirstDay + 'T00:00:00Z')) / 86400000;
+      fields.lastDay.value = shiftDate(last, delta);
+      previousFirstDay = first;
+      status.textContent = 'Last day moved to keep the same length. Review before saving.';
+    } catch (error) {
+      status.textContent = error.message + ' Check the last day before reviewing.';
+    }
+  });
   form.addEventListener('submit', event => {
     event.preventDefault();
     if (busy || !canReview()) return;

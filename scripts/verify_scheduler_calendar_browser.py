@@ -296,6 +296,12 @@ def run_width(browser, width):
         page.locator('#eventEditorForm [name=account]').select_option('0')
         page.locator('#eventEditorForm [name=calendar]').select_option('primary')
         page.locator('#eventEditorForm [name=event]').select_option('0')
+        page.locator('#eventEditorForm [name=start]').fill('2026-11-03T09:00')
+        expect(page.locator('#eventEditorForm [name=end]')).to_have_value('2026-11-03T10:00')
+        page.locator('#eventEditorForm [name=start]').fill('2026-11-02T10:00')
+        expect(page.locator('#eventEditorForm [name=end]')).to_have_value('2026-11-02T11:00')
+        assert not event_edits
+        checks.append('Changing the start preserves the current event duration before review')
         page.locator('#eventLater').click()
         expect(page.locator('#eventEditorForm [name=start]')).to_have_value('2026-11-03T10:00')
         expect(page.locator('#eventEditorForm [name=end]')).to_have_value('2026-11-03T11:00')
