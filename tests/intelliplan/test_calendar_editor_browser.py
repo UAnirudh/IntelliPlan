@@ -14,6 +14,7 @@ HTML = """<!doctype html><html><body>
 <button id="agendaPrev">Previous</button><button id="agendaNext">Next</button><button id="agendaToday">Today</button>
 <details id="eventEditor"><summary>Edit</summary><form id="eventEditorForm">
 <select name="account"></select><select name="calendar"></select><select name="event"></select>
+<button id="eventEditorRefresh" type="button">Refresh events</button>
 <div id="eventEditorTimedFields"><input name="start" type="datetime-local" required><input name="end" type="datetime-local" required></div>
 <div id="eventEditorAllDayFields" hidden><input name="firstDay" type="date" required disabled><input name="lastDay" type="date" required disabled></div>
 <button id="eventEarlier" type="button">Earlier</button><button id="eventLater" type="button">Later</button><button id="eventShorter" type="button">Shorter</button>
@@ -218,6 +219,52 @@ def test_stale_event_does_not_claim_success(browser_page):
     page.locator("#eventEditorStatus").get_by_text("This event changed. Refresh and review it again.").wait_for()
     assert page.locator("#eventEditorSave").is_hidden()
     assert not calls
+
+
+@pytest.mark.parametrize("kind", ["move", "repeat"])
+@pytest.mark.parametrize("failure", ["provider", "network"])
+def test_unconfirmed_write_requires_a_successful_event_refresh(browser_page, kind, failure):
+    page, calls = browser_page
+    attempts = []
+    def fail_write(route):
+        attempts.append(route.request.post_data)
+        if failure == "network":
+            return route.abort()
+        return route.fulfill(status=502, content_type="application/json", body=json.dumps({
+            "error_code": "write_unconfirmed", "message": "The calendar did not confirm the change."}))
+    path = "move" if kind == "move" else "series/interval"
+    page.route("**/api/calendar/editor/" + path, fail_write)
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    if kind == "move":
+        page.locator("#eventEditorReview").click()
+        page.locator("#eventEditorSave").click()
+    else:
+        page.locator("#eventRepeatLoad").click()
+        page.locator("#eventRepeatReview").click()
+        page.locator("#eventRepeatSave").click()
+    page.locator("#eventEditorStatus").get_by_text("Refresh events before trying again.").wait_for()
+    assert page.locator("#eventEditorReview").is_disabled()
+    assert page.locator("#eventLater").is_disabled()
+    assert page.locator("#eventRepeatLoad").is_hidden()
+    assert len(attempts) == 1 and not calls
+    page.locator("[name=event]").select_option("")
+    page.locator("[name=event]").select_option("0")
+    assert page.locator("#eventEditorReview").is_disabled()
+    assert "Refresh events" in page.locator("#eventEditorStatus").inner_text()
+    def fail_refresh(route):
+        return route.fulfill(status=503, content_type="application/json", body=json.dumps({"message": "Refresh unavailable."}))
+    page.route("**/api/calendar/editor/events**", fail_refresh)
+    page.locator("#eventEditorRefresh").click()
+    page.locator("#eventEditorStatus").get_by_text("Refresh unavailable.").wait_for()
+    assert page.locator("#eventEditorReview").is_disabled()
+    page.unroute("**/api/calendar/editor/events**", fail_refresh)
+    page.locator("#eventEditorRefresh").click()
+    page.locator("[name=event]").select_option("0")
+    assert page.locator("#eventEditorReview").is_enabled()
+    assert len(attempts) == 1
 
 
 def test_unresolved_provider_time_cannot_be_reviewed_or_saved(browser_page):

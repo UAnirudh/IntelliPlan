@@ -8,6 +8,7 @@
   const preview = document.getElementById('eventEditorPreview');
   const review = document.getElementById('eventEditorReview');
   const save = document.getElementById('eventEditorSave');
+  const refresh = document.getElementById('eventEditorRefresh');
   const repeatLoad = document.getElementById('eventRepeatLoad');
   const repeatFields = document.getElementById('eventRepeatFields');
   const repeatCurrent = document.getElementById('eventRepeatCurrent');
@@ -29,6 +30,7 @@
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   let accounts = [], events = [], generation = 0, reviewed = null, busy = false;
   let seriesGeneration = 0, series = null, repeatDraft = null;
+  let requiresRefresh = false;
 
   function placeholder(select, message) {
     select.replaceChildren(new Option(message, ''));
@@ -53,8 +55,8 @@
   function hasSelection(select) { return select.value !== ''; }
   function canReview() {
     const item = hasSelection(fields.event) && selected();
-    if (!item || item.event_type && !['default', 'singleInstance', 'occurrence', 'exception'].includes(item.event_type)) return false;
-    return item.all_day ? !!allDayRange(item) : !!item.start.dateTime && !!item.end.dateTime;
+    if (requiresRefresh || !item || item.event_type && !['default', 'singleInstance', 'occurrence', 'exception'].includes(item.event_type)) return false;
+    return item.all_day ? !!allDayRange(item) : !!eventDate(item.start, account().provider) && !!eventDate(item.end, account().provider);
   }
   function setBusy(value) {
     busy = value;
@@ -63,14 +65,15 @@
     fields.account.disabled = value || !accounts.length;
     fields.calendar.disabled = value || fields.calendar.options.length <= 1;
     fields.event.disabled = value || fields.event.options.length <= 1;
+    refresh.disabled = value || !hasSelection(fields.account) || !fields.calendar.value;
     const isAllDay = hasSelection(fields.event) && !!selected().all_day;
-    fields.start.disabled = fields.end.disabled = value || isAllDay;
-    fields.firstDay.disabled = fields.lastDay.disabled = value || !isAllDay;
+    fields.start.disabled = fields.end.disabled = value || requiresRefresh || isAllDay;
+    fields.firstDay.disabled = fields.lastDay.disabled = value || requiresRefresh || !isAllDay;
     earlier.disabled = later.disabled = value || !canReview();
     shorter.disabled = value || !canReview() || isAllDay;
-    repeatLoad.disabled = repeatReview.disabled = repeatSave.disabled = repeatInterval.disabled = repeatFrequency.disabled = value;
-    repeatEndMode.disabled = value;
-    repeatEndDate.disabled = value || repeatEndMode.value !== 'on';
+    repeatLoad.disabled = repeatReview.disabled = repeatSave.disabled = repeatInterval.disabled = repeatFrequency.disabled = value || requiresRefresh;
+    repeatEndMode.disabled = value || requiresRefresh;
+    repeatEndDate.disabled = value || requiresRefresh || repeatEndMode.value !== 'on';
   }
   async function read(path, options) {
     const response = await fetch('/api/calendar/editor/' + path, options);
@@ -195,6 +198,7 @@
       const data = await read('events', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(query), cache: 'no-store' });
       if (request !== generation) return;
       events = data.events || [];
+      requiresRefresh = false;
       appendOptions(fields.event, 'Choose an event', events, row => {
         const start = eventDate(row.start, item.provider);
         const range = row.all_day && allDayRange(row);
@@ -208,6 +212,11 @@
   function chooseEvent() {
     resetReview();
     resetSeries();
+    if (requiresRefresh) {
+      status.textContent = 'Refresh events before trying again.';
+      setBusy(false);
+      return;
+    }
     fields.start.value = fields.end.value = '';
     fields.firstDay.value = fields.lastDay.value = '';
     timedFields.hidden = false;
@@ -298,6 +307,7 @@
   fields.account.addEventListener('change', loadCalendars);
   fields.calendar.addEventListener('change', loadEvents);
   fields.event.addEventListener('change', chooseEvent);
+  refresh.addEventListener('click', () => { if (!busy) { setBusy(true); loadEvents(); } });
   day.addEventListener('change', () => { if (panel.open && fields.calendar.value) loadEvents(); });
   ['agendaPrev', 'agendaNext', 'agendaToday'].forEach(id => {
     const button = document.getElementById(id);
@@ -311,6 +321,7 @@
   fields.lastDay.addEventListener('input', resetReview);
   form.addEventListener('submit', event => {
     event.preventDefault();
+    if (busy || !canReview()) return;
     try {
       reviewed = draft();
       const item = selected();
@@ -336,7 +347,12 @@
       status.textContent = data.reconnect_required ? 'Event updated. Reconnect your calendar before the next change.' :
         refreshed ? 'Event updated.' : 'Event updated, but the event list could not refresh.';
       document.dispatchEvent(new CustomEvent('scheduler:calendar'));
-    } catch (error) { resetReview(); status.textContent = error.message; }
+    } catch (error) {
+      requiresRefresh = true;
+      resetReview();
+      resetSeries();
+      status.textContent = error.message + ' Refresh events before trying again.';
+    }
     finally { setBusy(false); }
   });
   repeatLoad.addEventListener('click', async () => {
@@ -428,9 +444,10 @@
         refreshed ? (isNew ? 'Repeating series created.' : 'Repeat interval updated.') : 'Series updated, but the event list could not refresh.';
       document.dispatchEvent(new CustomEvent('scheduler:calendar'));
     } catch (error) {
-      repeatDraft = null;
-      repeatSave.hidden = repeatPreview.hidden = true;
-      status.textContent = error.message;
+      requiresRefresh = true;
+      resetReview();
+      resetSeries();
+      status.textContent = error.message + ' Refresh events before trying again.';
     } finally { setBusy(false); }
   });
 }());
