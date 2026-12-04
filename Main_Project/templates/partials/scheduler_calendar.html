@@ -54,6 +54,15 @@
         <p id="eventRepeatCurrent"></p>
         <label>Repeat interval <input class="form-input" id="eventRepeatInterval" type="number" min="1" max="365" step="1"></label>
         <label>Repeat unit <select class="form-input" id="eventRepeatFrequency"></select></label>
+        <fieldset id="eventRepeatWeekdays" class="agenda-repeat-days" hidden>
+          <legend>Repeat on</legend>
+          <div class="agenda-repeat-days-list">
+            <label><input type="checkbox" value="monday"> Mon</label><label><input type="checkbox" value="tuesday"> Tue</label>
+            <label><input type="checkbox" value="wednesday"> Wed</label><label><input type="checkbox" value="thursday"> Thu</label>
+            <label><input type="checkbox" value="friday"> Fri</label><label><input type="checkbox" value="saturday"> Sat</label>
+            <label><input type="checkbox" value="sunday"> Sun</label>
+          </div>
+        </fieldset>
         <label>End of repetition <select class="form-input" id="eventRepeatEndMode"></select></label>
         <label id="eventRepeatEndDateLabel" hidden>Last date <input class="form-input" id="eventRepeatEndDate" type="date" disabled></label>
         <p id="eventRepeatHelp">Changes apply to the whole series. Attendees may be notified.</p>

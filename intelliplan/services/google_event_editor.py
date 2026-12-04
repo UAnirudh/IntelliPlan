@@ -185,11 +185,12 @@ def series_details(service, calendar_id, event_id, version, zone=None):
                 raise ValueError
         except (TypeError, ValueError):
             raise UnsupportedEvent("This event's time zone or dates need to be reviewed in its calendar.") from None
+        from intelliplan.services.event_edit_times import WEEKDAYS
         return {"series_id": event_id, "version": version, "frequency": "none", "interval": 1,
                 "has_attendees": bool(event.get("attendees")), "recurrence": [], "anchor_date": anchor,
                 "frequencies": ["daily", "weekly", "monthly", "yearly"], "is_new": True,
                 "recurrence_zone": recurrence_zone, "event_start": start, "event_end": end,
-                "all_day": bool(start.get("date"))}
+                "all_day": bool(start.get("date")), "weekly_days": [WEEKDAYS[date.fromisoformat(anchor).weekday()]]}
     series = service.events().get(calendarId=calendar_id, eventId=series_id).execute()
     if (not isinstance(series, dict) or series.get("id") != series_id
             or not isinstance(series.get("etag"), str) or not series["etag"]
@@ -227,13 +228,25 @@ def series_details(service, calendar_id, event_id, version, zone=None):
         anchor = None
     switchable = bool(anchor and len(recurrence) == 1 and set(rule) <= {"FREQ", "INTERVAL", "COUNT", "UNTIL"})
     choices = ["daily", "weekly", "monthly", "yearly"] if switchable else [frequency.lower()]
+    from intelliplan.services.event_edit_times import WEEKDAYS
+    codes = dict(zip(("MO", "TU", "WE", "TH", "FR", "SA", "SU"), WEEKDAYS))
+    weekly_days = None
+    if anchor and switchable and frequency != "WEEKLY":
+        weekly_days = [WEEKDAYS[date.fromisoformat(anchor).weekday()]]
+    elif (anchor and frequency == "WEEKLY" and set(rule) <= {"FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "WKST"}
+          and all(line.startswith(("RRULE:", "EXDATE:", "EXDATE;")) for line in recurrence)):
+        byday = rule.get("BYDAY", "").split(",") if rule.get("BYDAY") else []
+        if not byday:
+            weekly_days = [WEEKDAYS[date.fromisoformat(anchor).weekday()]]
+        elif all(code in codes for code in byday) and len(set(byday)) == len(byday):
+            weekly_days = [day for day in WEEKDAYS if day in {codes[code] for code in byday}]
     return {"series_id": series_id, "version": series["etag"], "frequency": frequency.lower(),
             "interval": interval, "has_attendees": bool(series.get("attendees")), "recurrence": recurrence,
             "frequencies": choices, "anchor_date": anchor, "is_new": False,
-            "recurrence_zone": boundary.get("timeZone"), "all_day": bool(boundary.get("date"))}
+            "recurrence_zone": boundary.get("timeZone"), "all_day": bool(boundary.get("date")), "weekly_days": weekly_days}
 
 
-def update_interval(service, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None, end_date=None, remove_end=False):
+def update_interval(service, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None, end_date=None, remove_end=False, weekdays=None):
     """Update a supported recurrence without discarding complex rule details."""
     if type(interval) is not int or not 1 <= interval <= 365:
         raise ValueError("Choose an interval between 1 and 365.")
@@ -245,6 +258,12 @@ def update_interval(service, calendar_id, event_id, version, series_version, int
     frequency = frequency or info["frequency"]
     if frequency not in info["frequencies"]:
         raise UnsupportedEvent("This recurrence needs to be edited in its calendar.")
+    if weekdays is not None:
+        from intelliplan.services.event_edit_times import WEEKDAYS, validate_weekdays
+        weekdays = validate_weekdays(weekdays)
+        if frequency != "weekly" or info.get("weekly_days") is None:
+            raise UnsupportedEvent("These repeat days need to be edited in the calendar.")
+        byday = ",".join(dict(zip(WEEKDAYS, ("MO", "TU", "WE", "TH", "FR", "SA", "SU")))[day] for day in weekdays)
     until = None
     if (end_date is not None or remove_end) and any(
             not line.startswith(("RRULE:", "EXDATE:", "EXDATE;")) for line in info["recurrence"]):
@@ -271,11 +290,14 @@ def update_interval(service, calendar_id, event_id, version, series_version, int
                 raise UnsupportedEvent("This recurrence's time zone needs to be edited in its calendar.") from None
     recurrence = []
     if info["is_new"]:
-        recurrence.append(f"RRULE:FREQ={frequency.upper()};INTERVAL={interval}" + (f";UNTIL={until}" if until else ""))
+        recurrence.append(f"RRULE:FREQ={frequency.upper()};INTERVAL={interval}" + (f";BYDAY={byday}" if weekdays is not None else "") + (f";UNTIL={until}" if until else ""))
     for line in info["recurrence"]:
         if line.startswith("RRULE:"):
             parts = line[6:].split(";")
             parts = [f"FREQ={frequency.upper()}" if part.startswith("FREQ=") else part for part in parts]
+            if weekdays is not None:
+                parts = [part for part in parts if not part.startswith("BYDAY=")]
+                parts.append(f"BYDAY={byday}")
             if until or remove_end:
                 parts = [part for part in parts if not part.startswith(("COUNT=", "UNTIL="))]
             if until:

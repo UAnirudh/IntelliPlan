@@ -125,7 +125,7 @@ def run_width(browser, width):
             if state['single']:
                 return handler.fulfill(json={'series': {'version': '"v1"', 'frequency': 'none', 'interval': 1,
                     'has_attendees': True, 'frequencies': ['daily', 'weekly', 'monthly', 'yearly'],
-                    'anchor_date': '2026-11-02', 'is_new': True, 'recurrence_zone': 'Asia/Tokyo'}})
+                    'anchor_date': '2026-11-02', 'is_new': True, 'recurrence_zone': 'Asia/Tokyo', 'weekly_days': ['monday']}})
             return handler.fulfill(json={'series': {'version': '"s1"', 'frequency': 'weekly', 'interval': 1, 'has_attendees': True,
                                                    'frequencies': ['daily', 'weekly', 'monthly', 'yearly'], 'anchor_date': '2026-11-02'}})
         if parsed.path == '/api/calendar/editor/series/interval':
@@ -344,8 +344,11 @@ def run_width(browser, width):
         expect(page.locator('#eventRepeatLoad')).to_have_text('Make this repeat')
         page.locator('#eventRepeatLoad').click()
         page.locator('#eventRepeatFrequency').select_option('weekly')
+        page.locator('#eventRepeatWeekdays input[value=friday]').check()
+        expect(page.locator('#eventRepeatWeekdays')).to_be_visible()
         page.locator('#eventRepeatReview').click()
         expect(page.locator('#eventRepeatPreview')).to_contain_text('no end date')
+        expect(page.locator('#eventRepeatPreview')).to_contain_text('Monday, Friday')
         expect(page.locator('#eventRepeatPreview')).to_contain_text('Asia/Tokyo')
         assert len(event_edits) == 2
         capture('event-editor-new-repeat-review')

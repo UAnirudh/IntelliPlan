@@ -287,3 +287,44 @@ def test_remove_end_preserves_outlook_pattern_and_zone(monkeypatch, range_type, 
     assert changed["range"] == {"type": "noEnd", "startDate": "2026-03-01", "recurrenceTimeZone": "Pacific Standard Time"}
     assert changed["pattern"]["daysOfWeek"] == ["monday", "wednesday"] and changed["pattern"]["interval"] == 2
     assert recurrence["range"]["type"] == range_type and writes[0]["headers"]["If-Match"] == "s1"
+
+
+def test_series_interval_updates_days_of_week_correctly(monkeypatch):
+    recurrence = {"pattern": {"type": "weekly", "interval": 1, "daysOfWeek": ["monday", "wednesday"], "firstDayOfWeek": "sunday"},
+                  "range": {"type": "numbered", "startDate": "2026-12-01", "numberOfOccurrences": 12}}
+    def get(token, path, params=None):
+        if path.endswith("/series"):
+            return {"id": "series", "@odata.etag": 'W/"s1"', "type": "seriesMaster", "recurrence": recurrence}
+        return {"id": "occurrence", "@odata.etag": 'W/"v1"', "seriesMasterId": "series"}
+    monkeypatch.setattr(editor.graph, "graph_get", get)
+    calls = []
+    def patch(url, **kwargs):
+        calls.append((url, kwargs))
+        return SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {"id": "series"})
+    monkeypatch.setattr(editor.requests, "patch", patch)
+    token = {"access_token": "synthetic"}
+    editor.update_interval(token, "cal", "occurrence", 'W/"v1"', 'W/"s1"', 1, weekdays=["monday", "friday"])
+    body = calls[0][1]["json"]["recurrence"]
+    assert body["pattern"]["daysOfWeek"] == ["monday", "friday"]
+    assert body["range"] == recurrence["range"]
+    assert body["pattern"]["interval"] == 1
+    assert body["pattern"]["firstDayOfWeek"] == "sunday"
+    assert calls[0][1]["headers"]["If-Match"] == 'W/"s1"'
+
+
+def test_update_interval_weekly_custom_days(monkeypatch):
+    event = {"id": "e", "@odata.etag": "v", "type": "singleInstance", "isAllDay": False,
+             "originalStartTimeZone": "Pacific Standard Time", "originalEndTimeZone": "Pacific Standard Time",
+             "start": {"dateTime": "2026-12-02T22:00:00", "timeZone": "UTC"},
+             "end": {"dateTime": "2026-12-02T23:00:00", "timeZone": "UTC"}}
+    monkeypatch.setattr(editor.graph, "graph_get", lambda *args: event)
+    writes = []
+    monkeypatch.setattr(editor.requests, "patch", lambda url, **kwargs: (
+        writes.append(kwargs) or SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {"id": "e"})))
+
+    token = {"access_token": "synthetic"}
+    editor.update_interval(token, "cal", "e", "v", "v", 1, frequency="weekly", weekdays=["monday", "friday"])
+
+    recurrence = writes[0]["json"]["recurrence"]
+    assert recurrence["pattern"]["daysOfWeek"] == ["monday", "friday"]
+    assert recurrence["pattern"]["firstDayOfWeek"] == "sunday"

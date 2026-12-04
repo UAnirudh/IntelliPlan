@@ -302,3 +302,36 @@ def test_remove_end_requires_confirmation_and_cannot_conflict_with_date(fixture)
     assert client.post("/api/calendar/editor/series/interval", json={**body, "confirm": True, "remove_end": "true"}).status_code == 400
     assert client.post("/api/calendar/editor/series/interval", json={**body, "confirm": True}).get_json()["saved"] is True
     assert writes == [{"frequency": "weekly", "remove_end": True}]
+
+
+def test_series_interval_validation_and_writes(fixture):
+    client, monkeypatch, _ = fixture
+    writes = []
+    monkeypatch.setattr(api.google_event_editor, "update_interval", lambda *args, **kwargs: writes.append(kwargs))
+    body = {"account": "7", "calendar": "primary", "event": "e", "version": "v", "series_version": "s",
+            "interval": 1, "frequency": "weekly", "confirm": True}
+
+    # Assert empty weekdays rejected
+    assert client.post("/api/calendar/editor/series/interval", json={**body, "weekdays": []}).status_code == 400
+    assert len(writes) == 0
+
+    # Assert duplicate monday rejected
+    assert client.post("/api/calendar/editor/series/interval", json={**body, "weekdays": ["monday", "monday"]}).status_code == 400
+    assert len(writes) == 0
+
+    # Assert invalid weekday rejected
+    assert client.post("/api/calendar/editor/series/interval", json={**body, "weekdays": ["notaday"]}).status_code == 400
+    assert len(writes) == 0
+
+    # Assert daily frequency rejected (when weekdays are provided)
+    assert client.post("/api/calendar/editor/series/interval", json={**body, "frequency": "daily", "weekdays": ["monday"]}).status_code == 400
+    assert len(writes) == 0
+
+    # Assert valid weekdays succeed
+    response = client.post("/api/calendar/editor/series/interval", json={**body, "weekdays": ["monday", "friday"]})
+    assert response.status_code == 200
+    assert response.get_json()["saved"] is True
+
+    # Assert forwarded weekdays list matches
+    assert response.status_code == 200
+    assert writes == [{"frequency": "weekly", "weekdays": ["monday", "friday"]}]

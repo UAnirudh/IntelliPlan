@@ -252,7 +252,8 @@ def series_details(token, calendar_id, event_id, version, zone=None):
         return {"series_id": event_id, "version": version, "frequency": "none", "interval": 1,
                 "has_attendees": bool(event.get("attendees")), "recurrence": None, "anchor_date": anchor,
                 "frequencies": ["daily", "weekly", "monthly", "yearly"], "is_new": True,
-                "recurrence_zone": source_zone}
+                "recurrence_zone": source_zone,
+                "weekly_days": [("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")[date.fromisoformat(anchor).weekday()]]}
     series = graph.graph_get(token, base + quote(series_id, safe=""))
     if (not isinstance(series, dict) or series.get("id") != series_id or series.get("type") != "seriesMaster"
             or not isinstance(series.get("@odata.etag"), str) or not series["@odata.etag"] or series.get("isCancelled")):
@@ -281,14 +282,21 @@ def series_details(token, calendar_id, event_id, version, zone=None):
         (frequency == "weekly" and pattern.get("daysOfWeek") == [weekdays[parsed_anchor.weekday()]]) or
         (frequency == "absoluteMonthly" and pattern.get("dayOfMonth") == parsed_anchor.day) or
         (frequency == "absoluteYearly" and pattern.get("dayOfMonth") == parsed_anchor.day and pattern.get("month") == parsed_anchor.month)))
+    weekly_days = None
+    if parsed_anchor and frequency == "weekly":
+        days = pattern.get("daysOfWeek")
+        if isinstance(days, list) and days and all(day in weekdays for day in days) and len(set(days)) == len(days):
+            weekly_days = [day for day in weekdays if day in days]
+    elif parsed_anchor and simple:
+        weekly_days = [weekdays[parsed_anchor.weekday()]]
     return {"series_id": series_id, "version": series["@odata.etag"], "frequency": family,
             "interval": interval, "has_attendees": bool(series.get("attendees")), "recurrence": recurrence,
             "frequencies": ["daily", "weekly", "monthly", "yearly"] if simple else [family], "anchor_date": anchor,
             "recurrence_zone": recurrence["range"].get("recurrenceTimeZone") or series.get("originalStartTimeZone"),
-            "is_new": False}
+            "is_new": False, "weekly_days": weekly_days}
 
 
-def update_interval(token, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None, end_date=None, remove_end=False):
+def update_interval(token, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None, end_date=None, remove_end=False, weekdays=None):
     if type(interval) is not int or not 1 <= interval <= 365:
         raise ValueError("Choose an interval between 1 and 365.")
     if type(remove_end) is not bool or (remove_end and end_date is not None):
@@ -301,6 +309,11 @@ def update_interval(token, calendar_id, event_id, version, series_version, inter
     frequency = frequency or info["frequency"]
     if frequency not in info["frequencies"]:
         raise UnsupportedEvent("This recurrence needs to be edited in its calendar.")
+    if weekdays is not None:
+        from intelliplan.services.event_edit_times import validate_weekdays
+        weekdays = validate_weekdays(weekdays)
+        if frequency != "weekly" or info.get("weekly_days") is None:
+            raise UnsupportedEvent("These repeat days need to be edited in the calendar.")
     if end_date is not None:
         from intelliplan.services.event_edit_times import validate_repeat_end
         validate_repeat_end(end_date, info["anchor_date"])
@@ -315,16 +328,18 @@ def update_interval(token, calendar_id, event_id, version, series_version, inter
         recurrence["pattern"]["interval"] = interval
     else:
         anchor = date.fromisoformat(info["anchor_date"])
-        weekdays = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+        day_names = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
         kind = {"daily": "daily", "weekly": "weekly", "monthly": "absoluteMonthly", "yearly": "absoluteYearly"}[frequency]
         pattern = {"type": kind, "interval": interval}
         if frequency == "weekly":
-            pattern.update(daysOfWeek=[weekdays[anchor.weekday()]], firstDayOfWeek="sunday")
+            pattern.update(daysOfWeek=[day_names[anchor.weekday()]], firstDayOfWeek="sunday")
         if frequency in ("monthly", "yearly"):
             pattern["dayOfMonth"] = anchor.day
         if frequency == "yearly":
             pattern["month"] = anchor.month
         recurrence["pattern"] = pattern
+    if weekdays is not None:
+        recurrence["pattern"]["daysOfWeek"] = weekdays
     path = _calendar_path(calendar_id) + "/events/" + quote(info["series_id"], safe="")
     response = requests.patch(graph._graph_url(path), json={"recurrence": recurrence},
                               headers={**graph._headers(token), "If-Match": series_version},

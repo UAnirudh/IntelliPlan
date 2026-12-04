@@ -132,6 +132,10 @@
 .agenda-activity form { display: grid; gap: 12px; padding-block: 12px; }
 .agenda-activity label { display: grid; gap: 4px; font-size: .88rem; }
 .agenda-activity-time label { min-width: 0; flex: 1 1 128px; }
+.agenda-repeat-days { border: 0; padding: 0; margin: 0; min-width: 0; }
+.agenda-repeat-days legend { font-size: .88rem; margin-bottom: 6px; }
+.agenda-repeat-days-list { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.agenda-activity .agenda-repeat-days-list label { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; }
 #eventEditor .form-input { box-sizing: border-box; min-width: 0; max-width: 100%; }
 .agenda-pack-option { display: flex; gap: 8px; align-items: center; font-size: .88rem; align-self: center; }
 

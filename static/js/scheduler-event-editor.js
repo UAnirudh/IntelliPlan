@@ -14,6 +14,8 @@
   const repeatCurrent = document.getElementById('eventRepeatCurrent');
   const repeatInterval = document.getElementById('eventRepeatInterval');
   const repeatFrequency = document.getElementById('eventRepeatFrequency');
+  const repeatWeekdays = document.getElementById('eventRepeatWeekdays');
+  const weekdayInputs = Array.from(repeatWeekdays.querySelectorAll('input[type=checkbox]'));
   const repeatHelp = document.getElementById('eventRepeatHelp');
   const repeatEndMode = document.getElementById('eventRepeatEndMode');
   const repeatEndDate = document.getElementById('eventRepeatEndDate');
@@ -75,6 +77,7 @@
     repeatLoad.disabled = repeatReview.disabled = repeatSave.disabled = repeatInterval.disabled = repeatFrequency.disabled = value || requiresRefresh;
     repeatEndMode.disabled = value || requiresRefresh;
     repeatEndDate.disabled = value || requiresRefresh || repeatEndMode.value !== 'on';
+    weekdayInputs.forEach(input => { input.disabled = value || requiresRefresh; });
   }
   async function read(path, options) {
     const response = await fetch('/api/calendar/editor/' + path, options);
@@ -409,6 +412,8 @@
       const options = series.frequencies || [series.frequency];
       repeatFrequency.replaceChildren(...options.map(value => new Option(unit(value, 1), value)));
       repeatFrequency.value = series.is_new ? options[0] : series.frequency;
+      weekdayInputs.forEach(input => { input.checked = (series.weekly_days || []).includes(input.value); });
+      repeatWeekdays.hidden = repeatFrequency.value !== 'weekly' || !Array.isArray(series.weekly_days);
       repeatEndMode.replaceChildren(new Option(series.is_new ? 'No end date' : 'Keep current end rule', 'keep'), new Option('End on a date', 'on'));
       if (!series.is_new) repeatEndMode.add(new Option('Repeat without an end date', 'never'));
       repeatEndDate.value = '';
@@ -418,7 +423,7 @@
         'This will create a repeating series. It starts on ' + series.anchor_date +
         (series.recurrence_zone ? ' in ' + series.recurrence_zone : '') + '. Attendees may be notified.' : options.length > 1 ?
         'Changes apply to the whole series. Changing the unit uses the series start date. Occurrence dates may change. Attendees may be notified.' :
-        'Changes apply to the whole series. Existing weekdays stay, but occurrence dates may change. Change complex patterns in your calendar. Attendees may be notified.';
+        'Changes apply to the whole series. Occurrence dates may change. Change complex patterns in your calendar. Attendees may be notified.';
       repeatCurrent.textContent = series.is_new ? 'This event does not currently repeat.' :
         'Currently repeats every ' + series.interval + ' ' + unit(series.frequency, series.interval) + '.';
       repeatFields.hidden = false;
@@ -426,7 +431,13 @@
     } catch (error) { if (request === seriesGeneration) status.textContent = error.message; }
   });
   repeatInterval.addEventListener('input', () => { repeatDraft = null; repeatSave.hidden = repeatPreview.hidden = true; });
-  repeatFrequency.addEventListener('change', () => { repeatDraft = null; repeatSave.hidden = repeatPreview.hidden = true; });
+  repeatFrequency.addEventListener('change', () => {
+    repeatDraft = null; repeatSave.hidden = repeatPreview.hidden = true;
+    repeatWeekdays.hidden = repeatFrequency.value !== 'weekly' || !Array.isArray(series && series.weekly_days);
+  });
+  weekdayInputs.forEach(input => input.addEventListener('change', () => {
+    repeatDraft = null; repeatSave.hidden = repeatPreview.hidden = true;
+  }));
   repeatEndMode.addEventListener('change', () => {
     repeatDraft = null;
     repeatSave.hidden = repeatPreview.hidden = true;
@@ -443,6 +454,13 @@
     }
     const frequency = repeatFrequency.value;
     repeatDraft = { ...selection(), series_version: series.version, interval, frequency, confirm: true };
+    let daysDescription = '';
+    if (frequency === 'weekly' && !repeatWeekdays.hidden) {
+      const days = weekdayInputs.filter(input => input.checked).map(input => input.value);
+      if (!days.length) { repeatDraft = null; status.textContent = 'Choose at least one weekday.'; return; }
+      repeatDraft.weekdays = days;
+      daysDescription = ' on ' + days.map(day => day.charAt(0).toUpperCase() + day.slice(1)).join(', ');
+    }
     let ending = series.is_new ? ' It has no end date.' : ' The current end rule stays.';
     if (repeatEndMode.value === 'never') {
       repeatDraft.remove_end = true;
@@ -462,10 +480,10 @@
         return;
       }
     }
-    repeatPreview.textContent = 'Repeat every ' + interval + ' ' + unit(frequency, interval) +
+    repeatPreview.textContent = 'Repeat every ' + interval + ' ' + unit(frequency, interval) + daysDescription +
       (series.is_new ? '. This creates a series starting ' + series.anchor_date + '.' + ending +
         (series.recurrence_zone ? ' Time zone: ' + series.recurrence_zone + '.' : '') :
-        '. This changes the whole series.' + ending + (frequency !== series.frequency ? ' The new pattern uses the series start date ' + series.anchor_date + '.' : '')) +
+        '. This changes the whole series. Occurrences, including the selected one, may move or disappear.' + ending + (frequency !== series.frequency ? ' The new pattern uses the series start date ' + series.anchor_date + '.' : '')) +
       (series.has_attendees ? ' Attendees may be notified.' : '');
     repeatPreview.hidden = repeatSave.hidden = false;
     status.textContent = 'Review the repeat change, then confirm.';

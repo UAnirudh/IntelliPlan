@@ -22,6 +22,7 @@ HTML = """<!doctype html><html><body>
 <p id="eventEditorPreview" hidden></p>
 <button id="eventRepeatLoad" type="button" hidden>Change repeat</button><div id="eventRepeatFields" hidden>
 <p id="eventRepeatCurrent"></p><input id="eventRepeatInterval" type="number" min="1" max="365"><select id="eventRepeatFrequency"></select>
+<fieldset id="eventRepeatWeekdays" hidden><input type="checkbox" value="monday"><input type="checkbox" value="tuesday"><input type="checkbox" value="wednesday"><input type="checkbox" value="thursday"><input type="checkbox" value="friday"><input type="checkbox" value="saturday"><input type="checkbox" value="sunday"></fieldset>
 <select id="eventRepeatEndMode"></select><label id="eventRepeatEndDateLabel" hidden><input id="eventRepeatEndDate" type="date" disabled></label><p id="eventRepeatHelp"></p>
 <button id="eventRepeatReview" type="button">Review repeat</button><button id="eventRepeatSave" type="button" hidden>Confirm repeat</button>
 <p id="eventRepeatPreview" hidden></p></div><p id="eventEditorStatus" role="status"></p>
@@ -428,3 +429,65 @@ def test_removing_series_end_is_reviewed_before_a_write(browser_page):
     page.locator("#eventRepeatSave").click()
     page.locator("#eventEditorStatus").get_by_text("Repeat interval updated.").wait_for()
     assert calls[0]["remove_end"] is True
+
+
+def test_series_repeat_modification_updates_calls(browser_page):
+    page, calls = browser_page
+    page.route("**/api/calendar/editor/series/preview", lambda route: route.fulfill(
+        content_type="application/json",
+        body=json.dumps({
+            "series": {
+                "version": "s1",
+                "frequency": "weekly",
+                "interval": 1,
+                "has_attendees": False,
+                "frequencies": ["weekly"],
+                "anchor_date": "2026-12-02",
+                "weekly_days": ["monday", "wednesday"]
+            }
+        })
+    ))
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("#eventRepeatLoad").click()
+    page.locator("#eventRepeatWeekdays").wait_for(state="visible")
+    page.locator("#eventRepeatWeekdays input[value=monday]").uncheck()
+    page.locator("#eventRepeatWeekdays input[value=friday]").check()
+    page.locator("#eventRepeatReview").click()
+    assert "Friday" in page.locator("#eventRepeatPreview").inner_text()
+    assert len(calls) == 0
+    page.locator("#eventRepeatSave").click()
+    page.wait_for_selector("text=Repeat interval updated")
+    assert calls[0]["weekdays"] == ["wednesday", "friday"]
+
+
+def test_series_preview_empty_weekdays_shows_error(browser_page):
+    page, calls = browser_page
+    page.route("**/api/calendar/editor/series/preview", lambda route: route.fulfill(
+        content_type="application/json",
+        body=json.dumps({
+            "series": {
+                "version": "s1",
+                "frequency": "weekly",
+                "interval": 1,
+                "has_attendees": False,
+                "frequencies": ["weekly"],
+                "anchor_date": "2026-12-02",
+                "weekly_days": ["monday", "wednesday"]
+            }
+        })
+    ))
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("#eventRepeatLoad").click()
+    page.wait_for_selector("#eventRepeatWeekdays")
+    page.locator("#eventRepeatWeekdays input[value=monday]").uncheck()
+    page.locator("#eventRepeatWeekdays input[value=wednesday]").uncheck()
+    page.locator("#eventRepeatReview").click()
+    assert "Choose at least one weekday" in page.locator("#eventEditorStatus").inner_text()
+    assert len(calls) == 0
+    assert page.locator("#eventRepeatSave").is_hidden()

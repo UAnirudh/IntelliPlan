@@ -8,6 +8,18 @@ class InvalidRepeatEnd(ValueError):
     pass
 
 
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def validate_weekdays(days):
+    """Return a canonical nonempty set of weekday names."""
+    if (not isinstance(days, list) or not days or len(days) > 7
+            or any(not isinstance(day, str) or day not in WEEKDAYS for day in days)
+            or len(set(days)) != len(days)):
+        raise ValueError("Choose at least one valid weekday.")
+    return [day for day in WEEKDAYS if day in days]
+
+
 def validate_times(start, end, zone_name):
     """Return UTC instants for two offset-bearing local times in an IANA zone.
 

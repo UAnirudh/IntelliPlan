@@ -321,6 +321,8 @@ def series_preview():
             _persist_refresh(row, creds, token)
         result = {key: info[key] for key in ("version", "frequency", "interval", "has_attendees", "frequencies", "anchor_date")}
         result.update(is_new=info.get("is_new", False), recurrence_zone=info.get("recurrence_zone"))
+        if "weekly_days" in info:
+            result["weekly_days"] = info["weekly_days"]
         return jsonify(status="ok", series=result)
     except Exception as exc:
         return _provider_error(exc)
@@ -340,6 +342,14 @@ def series_interval():
             or (body.get("remove_end") is True and body.get("end_date") is not None)
             or (body.get("tz") is not None and (not isinstance(body["tz"], str) or not 0 < len(body["tz"]) <= 128))):
         return _error("Review and confirm a repeat interval from 1 to 365.", 400)
+    if "weekdays" in body:
+        try:
+            from intelliplan.services.event_edit_times import validate_weekdays
+            validate_weekdays(body["weekdays"])
+            if body.get("frequency") != "weekly":
+                raise ValueError
+        except ValueError:
+            return _error("Choose at least one valid weekday for a weekly repeat.", 400)
     write_possible = False
     try:
         provider, client, row, creds, token = _series_context(body)
@@ -353,6 +363,8 @@ def series_interval():
             options["end_date"] = body["end_date"]
         if body.get("remove_end") is True:
             options["remove_end"] = True
+        if "weekdays" in body:
+            options["weekdays"] = body["weekdays"]
         adapter.update_interval(*args, **options)
         refreshed = _persist_refresh(row, creds, token) if provider == "google" else True
         return jsonify(status="ok", saved=True, reconnect_required=not refreshed)

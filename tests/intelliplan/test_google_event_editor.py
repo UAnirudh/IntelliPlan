@@ -301,3 +301,47 @@ def test_repeat_end_before_first_day_never_writes():
         editor.update_interval(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', '"v1"',
                                1, frequency="daily", end_date="2026-12-01")
     assert not events.calls
+
+
+def test_update_interval_with_weekdays_and_exdate():
+    class SeriesEvents(Events):
+        def __init__(self):
+            super().__init__()
+            self.current["recurringEventId"] = "series"
+            self.patch_request = Request({"id": "series"})
+
+        def get(self, **kwargs):
+            if kwargs["eventId"] == "series":
+                return Request({"id": "series", "etag": '"series-v1"',
+                                "start": {"date": "2026-12-02"}, "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=12", "EXDATE:20261214T220000Z"]})
+            return Request(self.current)
+
+    events = SeriesEvents()
+    service = SimpleNamespace(events=lambda: events)
+    editor.update_interval(service, "cal", "occurrence", '"v1"', '"series-v1"', 1, weekdays=["monday", "friday"])
+    assert events.calls[0]["body"] == {"recurrence": ["RRULE:FREQ=WEEKLY;COUNT=12;BYDAY=MO,FR;INTERVAL=1", "EXDATE:20261214T220000Z"]}
+
+
+def test_update_interval_refuses_mismatched_weekdays():
+    class SeriesEvents(Events):
+        def get(self, **kwargs):
+            if kwargs["eventId"] == "series":
+                return Request({"id": "series", "etag": "s1", "start": {"date": "2026-03-01"},
+                                "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE", "RDATE;VALUE=DATE:20270401"]})
+            return Request({**self.current, "recurringEventId": "series"})
+    events = SeriesEvents()
+    with pytest.raises(editor.UnsupportedEvent):
+        editor.update_interval(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', "s1", 1, weekdays=["monday", "friday"])
+    assert not events.calls
+
+
+def test_one_time_all_day_event_to_weekly_series_with_weekdays():
+    events = Events()
+    events.current.update(start={"date": "2026-12-02"}, end={"date": "2026-12-03"})
+    editor.update_interval(
+        SimpleNamespace(events=lambda: events),
+        "cal", "occurrence", '"v1"', '"v1"', 1,
+        frequency="weekly", weekdays=["monday", "friday"], zone="America/Los_Angeles"
+    )
+    body = events.calls[0]["body"]
+    assert body["recurrence"] == ["RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,FR"]
