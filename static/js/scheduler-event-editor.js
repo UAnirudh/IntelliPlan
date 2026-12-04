@@ -20,6 +20,8 @@
   const repeatEndMode = document.getElementById('eventRepeatEndMode');
   const repeatEndDate = document.getElementById('eventRepeatEndDate');
   const repeatEndDateLabel = document.getElementById('eventRepeatEndDateLabel');
+  const repeatEndCount = document.getElementById('eventRepeatEndCount');
+  const repeatEndCountLabel = document.getElementById('eventRepeatEndCountLabel');
   const repeatReview = document.getElementById('eventRepeatReview');
   const repeatSave = document.getElementById('eventRepeatSave');
   const repeatPreview = document.getElementById('eventRepeatPreview');
@@ -77,6 +79,7 @@
     repeatLoad.disabled = repeatReview.disabled = repeatSave.disabled = repeatInterval.disabled = repeatFrequency.disabled = value || requiresRefresh;
     repeatEndMode.disabled = value || requiresRefresh;
     repeatEndDate.disabled = value || requiresRefresh || repeatEndMode.value !== 'on';
+    repeatEndCount.disabled = value || requiresRefresh || repeatEndMode.value !== 'count';
     weekdayInputs.forEach(input => { input.disabled = value || requiresRefresh; });
   }
   async function read(path, options) {
@@ -414,11 +417,14 @@
       repeatFrequency.value = series.is_new ? options[0] : series.frequency;
       weekdayInputs.forEach(input => { input.checked = (series.weekly_days || []).includes(input.value); });
       repeatWeekdays.hidden = repeatFrequency.value !== 'weekly' || !Array.isArray(series.weekly_days);
-      repeatEndMode.replaceChildren(new Option(series.is_new ? 'No end date' : 'Keep current end rule', 'keep'), new Option('End on a date', 'on'));
+      repeatEndMode.replaceChildren(new Option(series.is_new ? 'No end date' : 'Keep current end rule', 'keep'), new Option('End on a date', 'on'), new Option('After a number of occurrences', 'count'));
       if (!series.is_new) repeatEndMode.add(new Option('Repeat without an end date', 'never'));
       repeatEndDate.value = '';
       repeatEndDate.disabled = true;
       repeatEndDateLabel.hidden = true;
+      repeatEndCount.value = '';
+      repeatEndCount.disabled = true;
+      repeatEndCountLabel.hidden = true;
       repeatHelp.textContent = series.is_new ?
         'This will create a repeating series. It starts on ' + series.anchor_date +
         (series.recurrence_zone ? ' in ' + series.recurrence_zone : '') + '. Attendees may be notified.' : options.length > 1 ?
@@ -441,10 +447,15 @@
   repeatEndMode.addEventListener('change', () => {
     repeatDraft = null;
     repeatSave.hidden = repeatPreview.hidden = true;
-    repeatEndDateLabel.hidden = repeatEndMode.value !== 'on';
-    repeatEndDate.disabled = repeatEndMode.value !== 'on';
+    const isOn = repeatEndMode.value === 'on';
+    const isCount = repeatEndMode.value === 'count';
+    repeatEndDateLabel.hidden = !isOn;
+    repeatEndDate.disabled = !isOn;
+    repeatEndCountLabel.hidden = !isCount;
+    repeatEndCount.disabled = !isCount;
   });
   repeatEndDate.addEventListener('input', () => { repeatDraft = null; repeatSave.hidden = repeatPreview.hidden = true; });
+  repeatEndCount.addEventListener('input', () => { repeatDraft = null; repeatSave.hidden = repeatPreview.hidden = true; });
   repeatReview.addEventListener('click', () => {
     if (!series || busy) return;
     const interval = Number(repeatInterval.value);
@@ -479,6 +490,16 @@
         status.textContent = error.message;
         return;
       }
+    }
+    if (repeatEndMode.value === 'count') {
+      const count = Number(repeatEndCount.value);
+      if (!Number.isInteger(count) || count < 1 || count > 9999) {
+        repeatDraft = null;
+        status.textContent = 'Choose a count from 1 to 9999.';
+        return;
+      }
+      repeatDraft.occurrence_count = count;
+      ending = ' The repeat rule ends after ' + count + ' occurrences from the series start. Excluded dates may reduce the number shown; changing the end may add or remove occurrences.';
     }
     repeatPreview.textContent = 'Repeat every ' + interval + ' ' + unit(frequency, interval) + daysDescription +
       (series.is_new ? '. This creates a series starting ' + series.anchor_date + '.' + ending +

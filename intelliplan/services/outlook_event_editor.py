@@ -296,11 +296,13 @@ def series_details(token, calendar_id, event_id, version, zone=None):
             "is_new": False, "weekly_days": weekly_days}
 
 
-def update_interval(token, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None, end_date=None, remove_end=False, weekdays=None):
+def update_interval(token, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None, end_date=None, remove_end=False, weekdays=None, occurrence_count=None):
     if type(interval) is not int or not 1 <= interval <= 365:
         raise ValueError("Choose an interval between 1 and 365.")
     if type(remove_end) is not bool or (remove_end and end_date is not None):
         raise ValueError("Choose one repeat end rule.")
+    if occurrence_count is not None and (type(occurrence_count) is not int or not 1 <= occurrence_count <= 9999 or end_date is not None or remove_end):
+        raise ValueError("Choose one valid repeat end rule.")
     info = series_details(token, calendar_id, event_id, version, zone=zone)
     if info["version"] != series_version:
         raise EventChanged("This series changed. Refresh and review it again.")
@@ -324,6 +326,10 @@ def update_interval(token, calendar_id, event_id, version, series_version, inter
         recurrence["range"]["type"] = "noEnd"
         recurrence["range"].pop("endDate", None)
         recurrence["range"].pop("numberOfOccurrences", None)
+    elif occurrence_count is not None:
+        recurrence["range"]["type"] = "numbered"
+        recurrence["range"]["numberOfOccurrences"] = occurrence_count
+        recurrence["range"].pop("endDate", None)
     if frequency == info["frequency"]:
         recurrence["pattern"]["interval"] = interval
     else:

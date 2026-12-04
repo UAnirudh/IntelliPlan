@@ -246,12 +246,14 @@ def series_details(service, calendar_id, event_id, version, zone=None):
             "recurrence_zone": boundary.get("timeZone"), "all_day": bool(boundary.get("date")), "weekly_days": weekly_days}
 
 
-def update_interval(service, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None, end_date=None, remove_end=False, weekdays=None):
+def update_interval(service, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None, end_date=None, remove_end=False, weekdays=None, occurrence_count=None):
     """Update a supported recurrence without discarding complex rule details."""
     if type(interval) is not int or not 1 <= interval <= 365:
         raise ValueError("Choose an interval between 1 and 365.")
     if type(remove_end) is not bool or (remove_end and end_date is not None):
         raise ValueError("Choose one repeat end rule.")
+    if occurrence_count is not None and (type(occurrence_count) is not int or not 1 <= occurrence_count <= 9999 or end_date is not None or remove_end):
+        raise ValueError("Choose one valid repeat end rule.")
     info = series_details(service, calendar_id, event_id, version, zone=zone)
     if info["version"] != series_version:
         raise EventChanged("This series changed. Refresh and review it again.")
@@ -265,7 +267,7 @@ def update_interval(service, calendar_id, event_id, version, series_version, int
             raise UnsupportedEvent("These repeat days need to be edited in the calendar.")
         byday = ",".join(dict(zip(WEEKDAYS, ("MO", "TU", "WE", "TH", "FR", "SA", "SU")))[day] for day in weekdays)
     until = None
-    if (end_date is not None or remove_end) and any(
+    if (end_date is not None or remove_end or occurrence_count is not None) and any(
             not line.startswith(("RRULE:", "EXDATE:", "EXDATE;")) for line in info["recurrence"]):
         raise UnsupportedEvent("This recurrence's end date needs to be edited in its calendar.")
     if end_date is not None:
@@ -290,7 +292,7 @@ def update_interval(service, calendar_id, event_id, version, series_version, int
                 raise UnsupportedEvent("This recurrence's time zone needs to be edited in its calendar.") from None
     recurrence = []
     if info["is_new"]:
-        recurrence.append(f"RRULE:FREQ={frequency.upper()};INTERVAL={interval}" + (f";BYDAY={byday}" if weekdays is not None else "") + (f";UNTIL={until}" if until else ""))
+        recurrence.append(f"RRULE:FREQ={frequency.upper()};INTERVAL={interval}" + (f";BYDAY={byday}" if weekdays is not None else "") + (f";UNTIL={until}" if until else "") + (f";COUNT={occurrence_count}" if occurrence_count is not None else ""))
     for line in info["recurrence"]:
         if line.startswith("RRULE:"):
             parts = line[6:].split(";")
@@ -298,10 +300,12 @@ def update_interval(service, calendar_id, event_id, version, series_version, int
             if weekdays is not None:
                 parts = [part for part in parts if not part.startswith("BYDAY=")]
                 parts.append(f"BYDAY={byday}")
-            if until or remove_end:
+            if until or remove_end or occurrence_count is not None:
                 parts = [part for part in parts if not part.startswith(("COUNT=", "UNTIL="))]
             if until:
                 parts.append(f"UNTIL={until}")
+            if occurrence_count is not None:
+                parts.append(f"COUNT={occurrence_count}")
             if any(part.startswith("INTERVAL=") for part in parts):
                 parts = [f"INTERVAL={interval}" if part.startswith("INTERVAL=") else part for part in parts]
             else:

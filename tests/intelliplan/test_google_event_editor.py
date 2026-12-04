@@ -345,3 +345,62 @@ def test_one_time_all_day_event_to_weekly_series_with_weekdays():
     )
     body = events.calls[0]["body"]
     assert body["recurrence"] == ["RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,FR"]
+
+
+def test_update_interval_with_occurrence_count():
+    class SeriesEvents(Events):
+        def __init__(self):
+            super().__init__()
+            self.patch_request = Request({"id": "series"})
+        def get(self, **kwargs):
+            if kwargs["eventId"] == "series":
+                return Request({
+                    "id": "series",
+                    "etag": "s1",
+                    "start": {"date": "2026-03-01"},
+                    "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20260401", "EXDATE;VALUE=DATE:20260309"]
+                })
+            return Request({**self.current, "recurringEventId": "series"})
+
+    events = SeriesEvents()
+    editor.update_interval(
+        SimpleNamespace(events=lambda: events),
+        "cal",
+        "occurrence",
+        '"v1"',
+        "s1",
+        1,
+        occurrence_count=5
+    )
+
+    assert events.patch_request.headers["If-Match"] == "s1"
+    assert events.calls[0]["body"]["recurrence"] == ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=5;INTERVAL=1", "EXDATE;VALUE=DATE:20260309"]
+
+
+def test_update_interval_with_daily_frequency_and_count():
+    events = Events()
+    events.current.update(start={"date": "2026-12-02"}, end={"date": "2026-12-03"})
+    editor.update_interval(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', '"v1"', 1, frequency="daily", occurrence_count=5)
+    assert events.calls[0]["body"]["recurrence"] == ["RRULE:FREQ=DAILY;INTERVAL=1;COUNT=5"]
+
+
+@pytest.mark.parametrize("invalid_count", [True, 0, 10000])
+def test_update_interval_invalid_count(invalid_count):
+    events = Events()
+    events.current.update(start={"date": "2026-12-02"}, end={"date": "2026-12-03"})
+    with pytest.raises(ValueError):
+        editor.update_interval(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', '"v1"', 1, frequency="daily", occurrence_count=invalid_count)
+    assert not events.calls
+
+
+def test_update_interval_with_occurrence_count_raises_unsupported_event():
+    class SeriesEvents(Events):
+        def get(self, **kwargs):
+            if kwargs["eventId"] == "series":
+                return Request({"id": "series", "etag": "s1", "start": {"date": "2027-01-01"},
+                                "recurrence": ["RRULE:FREQ=WEEKLY", "RDATE;VALUE=DATE:20270401"]})
+            return Request({**self.current, "recurringEventId": "series"})
+    events = SeriesEvents()
+    with pytest.raises(editor.UnsupportedEvent):
+        editor.update_interval(SimpleNamespace(events=lambda: events), "cal", "occurrence", '"v1"', "s1", 1, occurrence_count=5)
+    assert not events.calls

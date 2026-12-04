@@ -328,3 +328,31 @@ def test_update_interval_weekly_custom_days(monkeypatch):
     recurrence = writes[0]["json"]["recurrence"]
     assert recurrence["pattern"]["daysOfWeek"] == ["monday", "friday"]
     assert recurrence["pattern"]["firstDayOfWeek"] == "sunday"
+
+
+def test_update_interval_converts_date_range_to_numbered_occurrences(monkeypatch):
+    recurrence = {
+        "pattern": {"type": "weekly", "interval": 1, "daysOfWeek": ["monday", "wednesday"], "firstDayOfWeek": "sunday"},
+        "range": {"type": "endDate", "startDate": "2026-03-01", "endDate": "2026-04-01", "recurrenceTimeZone": "Pacific Standard Time"}
+    }
+    def get(token, path, params=None):
+        if path.endswith("/series"):
+            return {"id": "series", "@odata.etag": "s1", "type": "seriesMaster", "recurrence": recurrence}
+        return {"id": "e", "@odata.etag": "v1", "seriesMasterId": "series"}
+
+    monkeypatch.setattr(editor.graph, "graph_get", get)
+    writes = []
+    monkeypatch.setattr(editor.requests, "patch", lambda url, **kwargs: (
+        writes.append(kwargs) or SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {"id": "series"})))
+
+    editor.update_interval({"access_token": "synthetic"}, "cal", "e", "v1", "s1", 1, occurrence_count=5)
+
+    result = writes[0]["json"]["recurrence"]
+    new_range = result["range"]
+
+    assert result["pattern"] == {"type": "weekly", "interval": 1, "daysOfWeek": ["monday", "wednesday"], "firstDayOfWeek": "sunday"}
+    assert new_range["type"] == "numbered"
+    assert new_range["numberOfOccurrences"] == 5
+    assert "endDate" not in new_range
+    assert new_range["startDate"] == "2026-03-01"
+    assert writes[0]["headers"]["If-Match"] == "s1"

@@ -23,7 +23,7 @@ HTML = """<!doctype html><html><body>
 <button id="eventRepeatLoad" type="button" hidden>Change repeat</button><div id="eventRepeatFields" hidden>
 <p id="eventRepeatCurrent"></p><input id="eventRepeatInterval" type="number" min="1" max="365"><select id="eventRepeatFrequency"></select>
 <fieldset id="eventRepeatWeekdays" hidden><input type="checkbox" value="monday"><input type="checkbox" value="tuesday"><input type="checkbox" value="wednesday"><input type="checkbox" value="thursday"><input type="checkbox" value="friday"><input type="checkbox" value="saturday"><input type="checkbox" value="sunday"></fieldset>
-<select id="eventRepeatEndMode"></select><label id="eventRepeatEndDateLabel" hidden><input id="eventRepeatEndDate" type="date" disabled></label><p id="eventRepeatHelp"></p>
+<select id="eventRepeatEndMode"></select><label id="eventRepeatEndDateLabel" hidden><input id="eventRepeatEndDate" type="date" disabled></label><label id="eventRepeatEndCountLabel" hidden><input id="eventRepeatEndCount" type="number" min="1" max="9999" step="1" disabled></label><p id="eventRepeatHelp"></p>
 <button id="eventRepeatReview" type="button">Review repeat</button><button id="eventRepeatSave" type="button" hidden>Confirm repeat</button>
 <p id="eventRepeatPreview" hidden></p></div><p id="eventEditorStatus" role="status"></p>
 </form></details></body></html>"""
@@ -491,3 +491,23 @@ def test_series_preview_empty_weekdays_shows_error(browser_page):
     assert "Choose at least one weekday" in page.locator("#eventEditorStatus").inner_text()
     assert len(calls) == 0
     assert page.locator("#eventRepeatSave").is_hidden()
+
+
+def test_repeat_count_review(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("#eventRepeatLoad").click()
+    page.locator("#eventRepeatEndMode").wait_for(state="visible")
+    page.locator("#eventRepeatEndMode").select_option("count")
+    page.locator("#eventRepeatEndCount").fill("5")
+    page.locator("#eventRepeatReview").click()
+    preview_text = page.locator("#eventRepeatPreview").inner_text()
+    assert "after 5 occurrences" in preview_text
+    assert "Excluded dates" in preview_text
+    assert not calls
+    page.locator("#eventRepeatSave").click()
+    page.locator("#eventEditorStatus").get_by_text("Repeat interval updated.").wait_for()
+    assert calls[0]["occurrence_count"] == 5

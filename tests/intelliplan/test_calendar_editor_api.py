@@ -335,3 +335,33 @@ def test_series_interval_validation_and_writes(fixture):
     # Assert forwarded weekdays list matches
     assert response.status_code == 200
     assert writes == [{"frequency": "weekly", "weekdays": ["monday", "friday"]}]
+
+
+def test_occurrence_count_validation_and_writes(fixture):
+    client, monkeypatch, _ = fixture
+    writes = []
+    monkeypatch.setattr(api.google_event_editor, "update_interval", lambda *args, **kwargs: writes.append(kwargs))
+    body = {"account": "7", "calendar": "primary", "event": "e", "version": "v", "series_version": "s",
+            "interval": 1, "frequency": "weekly", "confirm": True}
+
+    # Assert occurrence_count zero rejected
+    assert client.post("/api/calendar/editor/series/interval", json={**body, "occurrence_count": 0}).status_code == 400
+    assert len(writes) == 0
+
+    # Assert occurrence_count 10000 rejected
+    assert client.post("/api/calendar/editor/series/interval", json={**body, "occurrence_count": 10000}).status_code == 400
+    assert len(writes) == 0
+
+    # Assert conflict with end_date rejected
+    assert client.post("/api/calendar/editor/series/interval", json={**body, "occurrence_count": 5, "end_date": "2026-12-31"}).status_code == 400
+    assert len(writes) == 0
+
+    # Assert conflict with remove_end rejected
+    assert client.post("/api/calendar/editor/series/interval", json={**body, "occurrence_count": 5, "remove_end": True}).status_code == 400
+    assert len(writes) == 0
+
+    # Assert valid occurrence_count 5 succeeds
+    response = client.post("/api/calendar/editor/series/interval", json={**body, "occurrence_count": 5})
+    assert response.status_code == 200
+    assert response.get_json()["saved"] is True
+    assert writes == [{"frequency": "weekly", "occurrence_count": 5}]

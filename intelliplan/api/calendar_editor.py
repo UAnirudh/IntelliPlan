@@ -340,7 +340,8 @@ def series_interval():
             or (body.get("end_date") is not None and (not isinstance(body["end_date"], str) or len(body["end_date"]) != 10))
             or type(body.get("remove_end", False)) is not bool
             or (body.get("remove_end") is True and body.get("end_date") is not None)
-            or (body.get("tz") is not None and (not isinstance(body["tz"], str) or not 0 < len(body["tz"]) <= 128))):
+            or (body.get("tz") is not None and (not isinstance(body["tz"], str) or not 0 < len(body["tz"]) <= 128))
+            or (body.get("occurrence_count") is not None and (type(body["occurrence_count"]) is not int or not 1 <= body["occurrence_count"] <= 9999 or body.get("end_date") is not None or body.get("remove_end") is True))):
         return _error("Review and confirm a repeat interval from 1 to 365.", 400)
     if "weekdays" in body:
         try:
@@ -363,6 +364,8 @@ def series_interval():
             options["end_date"] = body["end_date"]
         if body.get("remove_end") is True:
             options["remove_end"] = True
+        if body.get("occurrence_count") is not None:
+            options["occurrence_count"] = body["occurrence_count"]
         if "weekdays" in body:
             options["weekdays"] = body["weekdays"]
         adapter.update_interval(*args, **options)

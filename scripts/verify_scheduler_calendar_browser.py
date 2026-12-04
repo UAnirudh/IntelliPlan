@@ -358,6 +358,12 @@ def run_width(browser, width):
         checks.append('Creating a synthetic recurring series discloses its time zone and open end before saving')
         page.locator('#eventEditorForm [name=event]').select_option('0')
         page.locator('#eventRepeatLoad').click()
+        page.locator('#eventRepeatEndMode').select_option('count')
+        page.locator('#eventRepeatEndCount').fill('5')
+        page.locator('#eventRepeatReview').click()
+        expect(page.locator('#eventRepeatPreview')).to_contain_text('after 5 occurrences')
+        assert len(event_edits) == 3
+        capture('event-editor-repeat-count-review')
         page.locator('#eventRepeatEndMode').select_option('on')
         page.locator('#eventRepeatEndDate').fill('2026-12-15')
         page.locator('#eventRepeatReview').click()
