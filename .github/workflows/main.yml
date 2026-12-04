@@ -1,15 +1,29 @@
 name: Tests
 on: [push, pull_request]
+
+# Every step that used to live in one serial `test` job still runs; only the
+# grouping changed. The job below is the slowest one (the unit suite), so it is
+# the workflow's floor, and the browser, camera, live-site and PostgreSQL jobs
+# run beside it instead of after each other. A bare serial job spent
+# ~19 minutes on a push to main; the same steps split like this finish in
+# about the time of the unit suite.
 jobs:
-  test:
+  unit-tests:
+    name: Unit tests and import smoke test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-python@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           # Match the production Docker image to catch runtime-version
           # incompatibilities before Railway deploys the same application.
           python-version: '3.13'
+          # requirements*.txt changes rarely, so the wheel cache is reused
+          # across builds instead of re-downloading every dependency.
+          cache: 'pip'
+          cache-dependency-path: |
+            requirements.txt
+            requirements-mongodb.txt
 
       # ── Pre-deploy guard: catch import-time bugs before they reach Railway.
       # The duplicate-route outage on 2026-06-09 (two `def uk_landing` blocks
@@ -18,8 +32,8 @@ jobs:
       # DATABASE_URL are safe ephemeral CI values; the app's db.create_all()
       # runs cleanly against in-memory SQLite at import time.
       - name: Install app dependencies
-        # pytest explicitly: the unit-test step below runs before the
-        # Playwright install that used to be the only thing pulling it in.
+        # pytest explicitly: the unit-test step below must not depend on the
+        # Playwright install for it.
         run: pip install -r requirements.txt -r requirements-mongodb.txt pytest
       - name: Import smoke test (catches dup routes, syntax errors, missing imports)
         env:
@@ -28,35 +42,85 @@ jobs:
         run: |
           python -c "import App; import sys; n = len(list(App.app.url_map.iter_rules())); print(f'OK: {n} routes registered'); sys.exit(0 if n > 0 else 1)"
 
-      # Install before pytest so the scraper regressions run instead of skip.
-      - name: Install Playwright test dependencies
-        run: pip install playwright pytest-playwright
-      - name: Install Chromium
-        run: playwright install --with-deps chromium
-
-      # ── The unit suite. This ran nowhere until now: the only pytest
-      # invocation in this workflow was the Playwright file at the bottom,
-      # which drives *live* intelliplan.tech and so tests whatever is
-      # currently deployed rather than the diff under review. Every test
-      # under tests/ — around 1500 of them, including the guard that stops
-      # account deletion silently missing a table — was invisible to CI, so
-      # a PR could go green while breaking any of them.
+      # ── The unit suite. Bare `pytest`, not `pytest tests/`: pytest.ini's
+      # testpaths names the hermetic suites, which is tests/ plus
+      # test_streak_engine.py and test_streak_e2e.py. Those two predate
+      # tests/ and live at the root, so naming a directory here quietly left
+      # 25 tests running in no job at all. It still excludes
+      # test_intelliplan.py, which the live-site job runs on purpose against
+      # the live site.
       #
-      # Placed before the Playwright steps deliberately: it is the fast,
-      # hermetic one, and a failure here should not wait on a browser
-      # download and a deploy poll to be reported.
-      #
-      # Bare `pytest`, not `pytest tests/`: pytest.ini's testpaths names the
-      # hermetic suites, which is tests/ plus test_streak_engine.py and
-      # test_streak_e2e.py. Those two predate tests/ and live at the root, so
-      # naming a directory here quietly left 25 tests running in no job at
-      # all. It still excludes test_intelliplan.py, which the step at the
-      # bottom runs on purpose against the live site.
+      # This is the longest job by far, so it sets the floor for the whole
+      # workflow; splitting the suite itself would need pytest-xdist, which the
+      # tests' shared in-memory SQLite makes unsafe.
       - name: Unit tests
         env:
           DATABASE_URL: "sqlite:///:memory:"
           SECRET_KEY: "ci-unit-test-key"
         run: pytest -q
+
+  # ── Browser workflows, split by measured cost so the longest group runs in
+  # about two and a half minutes instead of five and a half. Every script is
+  # independent: each starts its own Flask test client and Chromium, so the
+  # grouping is arbitrary and nothing shared is lost by separating them.
+  browser-onboarding:
+    name: Onboarding, tool hub and workspace shell browser workflows
+    runs-on: ubuntu-latest
+    steps:
+      - &checkout
+        uses: actions/checkout@v4
+      - &setup-python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+          cache-dependency-path: |
+            requirements.txt
+            requirements-mongodb.txt
+      - name: Install app dependencies
+        run: pip install -r requirements.txt -r requirements-mongodb.txt pytest
+      - &install-playwright
+        name: Install Playwright test dependencies
+        id: playwright
+        run: |
+          pip install playwright pytest-playwright
+          python -c "import importlib.metadata, os; open(os.environ['GITHUB_OUTPUT'], 'a').write('version=' + importlib.metadata.version('playwright') + chr(10))"
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          # Keyed on the installed Playwright version, not on a requirements
+          # hash: Playwright is installed unpinned, so its version can move
+          # without requirements.txt changing.
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium
+        run: playwright install --with-deps chromium
+
+      # These three scripts existed but no workflow step ran them, so a
+      # regression in onboarding recovery, the tool hub or the workspace shell
+      # could never fail a build.
+      - name: Onboarding recovery, tool hub and workspace shell workflows
+        run: |
+          python scripts/verify_onboarding_recovery_browser.py
+          python scripts/verify_tool_routes_browser.py
+          python scripts/verify_workspace_v2_browser.py
+
+  browser-study:
+    name: Parent, premium and grade-modeler browser workflows
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - *setup-python
+      - name: Install app dependencies
+        run: pip install -r requirements.txt -r requirements-mongodb.txt pytest
+      - *install-playwright
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium
+        run: playwright install --with-deps chromium
 
       - uses: actions/setup-node@v4
         with:
@@ -74,14 +138,33 @@ jobs:
           python scripts/verify_signup_workspace_browser.py
           python scripts/verify_ai_connection_browser.py
 
-      # These three scripts existed but no workflow step ran them, so a
-      # regression in onboarding recovery, the tool hub or the workspace shell
-      # could never fail a build.
-      - name: Onboarding recovery, tool hub and workspace shell workflows
-        run: |
-          python scripts/verify_onboarding_recovery_browser.py
-          python scripts/verify_tool_routes_browser.py
-          python scripts/verify_workspace_v2_browser.py
+      - name: Premium study, response rendering and quiz persistence workflows
+        env:
+          PREMIUM_BROWSER_OUTPUT: ${{ runner.temp }}/tutor-browser-proof/premium-workspace
+        run: python scripts/verify_premium_workspace_browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: premium-browser-proof
+          path: ${{ runner.temp }}/tutor-browser-proof/premium-workspace
+          if-no-files-found: ignore
+
+  browser-scheduler:
+    name: Tutor, calendar and photo browser workflows
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - *setup-python
+      - name: Install app dependencies
+        run: pip install -r requirements.txt -r requirements-mongodb.txt pytest
+      - *install-playwright
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium
+        run: playwright install --with-deps chromium
 
       - name: Tutor SVG, quiz and untrusted-content workflows
         env:
@@ -91,10 +174,6 @@ jobs:
           python scripts/verify_tutor_page_browser.py
           python scripts/verify_chemical_rendering_browser.py
           python scripts/verify_tutor_runtime_browser.py
-      - name: Premium study, response rendering and quiz persistence workflows
-        env:
-          PREMIUM_BROWSER_OUTPUT: ${{ runner.temp }}/tutor-browser-proof/premium-workspace
-        run: python scripts/verify_premium_workspace_browser.py
       - name: Calendar outage warning and stale-response workflows
         env:
           CALENDAR_BROWSER_OUTPUT: ${{ runner.temp }}/tutor-browser-proof/calendar-health
@@ -116,6 +195,23 @@ jobs:
           path: ${{ runner.temp }}/tutor-browser-proof
           if-no-files-found: ignore
 
+  camera-workflows:
+    name: Study and camera-gateway browser workflows
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - *setup-python
+      - name: Install app dependencies
+        run: pip install -r requirements.txt -r requirements-mongodb.txt pytest
+      - *install-playwright
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium
+        run: playwright install --with-deps chromium
+
       - name: Rendered study camera workflows
         env:
           STUDY_CAMERA_OUTPUT: ${{ runner.temp }}/study-camera-proof
@@ -124,14 +220,34 @@ jobs:
         env:
           PHONE_CAMERA_OUTPUT: ${{ runner.temp }}/study-camera-proof/paired-phone
         run: python scripts/verify_phone_camera_browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: study-camera-browser-proof
+          path: ${{ runner.temp }}/study-camera-proof
+          if-no-files-found: ignore
+
+      # The pinned gateway tarball is cached; the sha256 check below still
+      # runs on every build, so a tampered or truncated cache entry falls
+      # through to a fresh download instead of being trusted blindly.
+      - name: Cache the pinned camera gateway release
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mediamtx
+          key: mediamtx-v1.21.2-linux-amd64
       - name: Install pinned local camera gateway and synthetic publisher
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y ffmpeg
-          mkdir -p "$RUNNER_TEMP/camera-gateway"
-          curl --fail --silent --show-error --location https://github.com/bluenviron/mediamtx/releases/download/v1.21.2/mediamtx_v1.21.2_linux_amd64.tar.gz -o "$RUNNER_TEMP/camera-gateway/release.tar.gz"
-          echo "121be6e00397e473a95d83c75f4fcd3819a6af3b0e1a50889cba43ab4fab6a27  $RUNNER_TEMP/camera-gateway/release.tar.gz" | sha256sum --check
-          tar -xzf "$RUNNER_TEMP/camera-gateway/release.tar.gz" -C "$RUNNER_TEMP/camera-gateway"
+          # ffmpeg ships with the Ubuntu runner image; the apt round trip is
+          # the slowest part of this step, so it only runs when ffmpeg is
+          # genuinely missing.
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y ffmpeg; }
+          mkdir -p "$RUNNER_TEMP/camera-gateway" "$HOME/.cache/mediamtx"
+          ARCHIVE="$HOME/.cache/mediamtx/mediamtx_v1.21.2_linux_amd64.tar.gz"
+          if ! echo "121be6e00397e473a95d83c75f4fcd3819a6af3b0e1a50889cba43ab4fab6a27  $ARCHIVE" | sha256sum --check --status 2>/dev/null; then
+            curl --fail --silent --show-error --location https://github.com/bluenviron/mediamtx/releases/download/v1.21.2/mediamtx_v1.21.2_linux_amd64.tar.gz -o "$ARCHIVE"
+          fi
+          echo "121be6e00397e473a95d83c75f4fcd3819a6af3b0e1a50889cba43ab4fab6a27  $ARCHIVE" | sha256sum --check
+          tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP/camera-gateway"
       - name: Real RTSP to HTTPS WHEP camera workflow
         env:
           MEDIA_MTX_BINARY: ${{ runner.temp }}/camera-gateway/mediamtx
@@ -147,19 +263,45 @@ jobs:
             ${{ runner.temp }}/network-camera-proof/**/*.png
             ${{ runner.temp }}/network-camera-proof/**/result.json
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: study-camera-browser-proof
-          path: ${{ runner.temp }}/study-camera-proof
-          if-no-files-found: ignore
 
-      # ── Deploy-wait guard: Railway takes 1-3 minutes to roll out a push.
-      # The Playwright suite hits LIVE intelliplan.tech, so without this
-      # wait the tests race the deploy and see 502s on the very URLs that
-      # are about to be served fine. Polls /health for this exact commit and
-      # successful schema startup every 10s for up to ~7 minutes. Only runs on push to
-      # main, since PRs don't trigger a Railway deploy.
+  # ── The live-site suite hits intelliplan.tech, so it reports on whatever
+  # Railway has deployed rather than on the working tree. It keeps its own job
+  # because the deploy wait would otherwise hold everything else hostage, but
+  # the wait stays the step immediately before the suite in this job: a wait
+  # that times out exits non-zero and the suite never runs.
+  #
+  # Railway takes 1-3 minutes to roll out a push. Without the wait the tests
+  # race the deploy and see 502s on the very URLs that are about to be served
+  # fine. It polls /health for this exact commit and successful schema startup
+  # every 10s for up to ~7 minutes, and accepts a newer main deployment only
+  # once GitHub confirms it descends from this commit. Only runs on push to
+  # main, since PRs don't trigger a Railway deploy.
+  live-site:
+    name: Live-site end-to-end suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+          cache-dependency-path: |
+            requirements.txt
+            requirements-mongodb.txt
+      - name: Install test dependencies
+        run: pip install -r requirements.txt -r requirements-mongodb.txt pytest playwright pytest-playwright
+      - name: Install Playwright test dependencies
+        id: playwright
+        run: |
+          pip install playwright pytest-playwright
+          python -c "import importlib.metadata, os; open(os.environ['GITHUB_OUTPUT'], 'a').write('version=' + importlib.metadata.version('playwright') + chr(10))"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium
+        run: playwright install --with-deps chromium
+
       - name: Wait for production to be healthy
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
@@ -191,9 +333,13 @@ jobs:
       MIGRATION_TEST_PG_BIN: /usr/lib/postgresql/16/bin
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+          cache: 'pip'
+          cache-dependency-path: |
+            requirements.txt
+            requirements-mongodb.txt
       - name: Install native backup tools
         run: |
           sudo apt-get update -qq
