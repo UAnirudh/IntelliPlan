@@ -17,6 +17,7 @@ Postgres instead of in-memory SQLite.
 """
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -51,3 +52,45 @@ def finish_welcome_delivery_before_request_continues(monkeypatch):
         return result
 
     monkeypatch.setattr(threading.Thread, "start", start)
+
+
+def _onedrive_conflict_copy(path):
+    """Is ``path`` a conflict copy of a file that still exists beside it?
+
+    OneDrive writes its conflicted copy as "<name>-<COMPUTERNAME><suffix>"
+    (the copies in this checkout end in "-Sigma_Ani_PC"), so the test is the
+    shape rather than this machine's name: strip the last "-<part>" and
+    require the remaining name to be a real sibling. Anything that stands on
+    its own is left alone, however it is named.
+    """
+    if path.suffix != ".py" or not path.is_file():
+        return False
+    stem = path.stem
+    if "-" not in stem:
+        return False
+    base = stem.rsplit("-", 1)[0]
+    if not base:
+        return False
+    return path.with_name(base + path.suffix).exists()
+
+
+def pytest_ignore_collect(collection_path, config):
+    """Skip conflict copies while walking the tree, before collecting them.
+
+    A copy of a test module keeps whatever that test looked like when the
+    conflict was written, so it runs old assertions against new code and
+    turns the suite red locally for a file the repository does not contain
+    and CI therefore never sees.
+    """
+    return True if _onedrive_conflict_copy(collection_path) else None
+
+
+def pytest_collection_modifyitems(config, items):
+    """Drop conflict copies that were named on the command line directly.
+
+    pytest honours pytest_ignore_collect only while it walks a directory; a
+    path given as an argument is collected regardless, so the same files are
+    filtered out of the item list too.
+    """
+    items[:] = [item for item in items
+                if not _onedrive_conflict_copy(Path(str(item.path)))]
