@@ -178,7 +178,7 @@ def _due_items(user_id: int) -> list[dict[str, str]]:
     items: list[dict[str, str]] = []
     # A failed authoritative task read must not look like an empty task list:
     # subscription clients could remove deadlines from a successful response.
-    for t in ManualTask.query.filter_by(user_id=user_id, done=False).limit(500).all():
+    for t in ManualTask.query.filter_by(user_id=user_id, done=False).all():
         if t.due_date:
             items.append({"title": t.title, "course": t.course or "", "due_date": t.due_date})
     # The collector rechecks owner policy and connection filters on cache

@@ -1017,3 +1017,20 @@ def test_only_a_hash_is_used_for_lookup(client, user_id):
         row = CalendarFeedToken.query.filter_by(user_id=user_id).first()
         assert row.token_hash == calendar_feed_glue.hash_token(token)
         assert row.token_hash != token
+
+
+def test_calendar_includes_more_than_500_manual_deadlines(client, user_id):
+    from App import ManualTask, app, db
+    tasks = []
+    with app.app_context():
+        for i in range(505):
+            task = ManualTask(user_id=user_id, title=f'Synthetic deadline {i:03d}', course='Synthetic Course', due_date=(date.today() + timedelta(days=2)).isoformat())
+            tasks.append(task)
+        db.session.add_all(tasks)
+        db.session.commit()
+    login(client, user_id)
+    response = client.get(feed_path(create(client)['urls']))
+    assert response.status_code == 200
+    response_text = unfold(response.get_data(as_text=True))
+    for i in range(505):
+        assert f'Synthetic deadline {i:03d}' in response_text
