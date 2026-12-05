@@ -119,13 +119,32 @@ def _json(text: Any, default):
 
 
 def _load_plan(user_id: int | None, guest_id: str | None) -> tuple[dict | None, dict]:
+    from flask import g
+
+    key = (user_id, guest_id)
+    # Clear any prior snapshot for this key before loading
+    snapshots = getattr(g, "_followthrough_plan_snapshots", None)
+    if snapshots is None:
+        snapshots = {}
+        g._followthrough_plan_snapshots = snapshots
+    snapshots.pop(key, None)
+
     try:
         row = _active_row(user_id, guest_id)
     except Exception as exc:
         logger.warning("plan load failed: %s", exc)
         return None, {}
+
     if row is None:
         return None, {}
+
+    # Store snapshot keyed by (user_id, guest_id)
+    snapshots[key] = {
+        "id": row.id,
+        "schedule_data": row.schedule_data,
+        "progress_json": row.progress_json,
+    }
+
     return _json(row.schedule_data, {}) or None, _json(row.progress_json, {})
 
 
@@ -134,17 +153,54 @@ def _save_plan(user_id: int | None, guest_id: str | None, data: dict, progress: 
 
     Progress is replaced, not merged: every block in the adjusted plan has a
     fresh id (see :func:`_finalize`), so the old progress keys refer to
-    blocks that no longer exist — and, keyed by position as they were, would
-    otherwise light up the wrong blocks as done.
+    blocks that no longer exist — and, keyed by position as they were,
+    would otherwise light up the wrong blocks as done.
     """
+    from flask import g
     from App import db, invalidate_schedule_cache
+    from App import SavedSchedule
+
+    key = (user_id, guest_id)
+    snapshot = getattr(g, "_followthrough_plan_snapshots", {}).pop(key, None)
+    if snapshot is None:
+        return False
 
     try:
-        row = _active_row(user_id, guest_id)
-        if row is None:
+        query = SavedSchedule.query.filter_by(
+            id=snapshot["id"],
+            is_active=True
+        )
+
+        # Filter by owner user_id or guest_session_id
+        if user_id is not None:
+            query = query.filter(SavedSchedule.user_id == user_id)
+        if guest_id is not None:
+            query = query.filter(SavedSchedule.guest_session_id == guest_id)
+
+        # Filter exact raw schedule_data and progress_json from snapshot
+        # None must work as SQL IS NULL
+        if snapshot["schedule_data"] is None:
+            query = query.filter(SavedSchedule.schedule_data.is_(None))
+        else:
+            query = query.filter(SavedSchedule.schedule_data == snapshot["schedule_data"])
+
+        if snapshot["progress_json"] is None:
+            query = query.filter(SavedSchedule.progress_json.is_(None))
+        else:
+            query = query.filter(SavedSchedule.progress_json == snapshot["progress_json"])
+
+        row_count = query.update(
+            {
+                SavedSchedule.schedule_data: json.dumps(data),
+                SavedSchedule.progress_json: json.dumps(progress or {}),
+            },
+            synchronize_session=False
+        )
+
+        if row_count != 1:
+            db.session.rollback()
             return False
-        row.schedule_data = json.dumps(data)
-        row.progress_json = json.dumps(progress or {})
+
         db.session.commit()
     except Exception as exc:
         logger.warning("plan save failed: %s", exc)
@@ -153,6 +209,7 @@ def _save_plan(user_id: int | None, guest_id: str | None, data: dict, progress: 
         except Exception:
             pass
         return False
+
     try:
         invalidate_schedule_cache(user_id=user_id, guest_id=guest_id)
     except Exception:

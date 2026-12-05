@@ -613,3 +613,72 @@ def test_reflow_uses_the_verified_busy_result_without_a_second_fetch(client, mon
     response = client.post('/schedule/reflow', json={'schedule_data': data})
     assert response.status_code == 200
     assert calls == [{'require_complete': True}]
+
+
+@pytest.mark.parametrize("change", ["progress", "plan", "replacement"])
+def test_concurrent_change_persists(client, change):
+    import followthrough_glue
+
+    uid = make_user()
+    original = plan_data()
+    save(uid, original, {"x": {"done": True}})
+
+    with App.app.test_request_context():
+        followthrough_glue._load_plan(uid, None)
+
+        row = SavedSchedule.query.filter_by(user_id=uid, is_active=True).first()
+        if change == "progress":
+            row.progress_json = json.dumps({"y": {"done": True}})
+        elif change == "plan":
+            data = json.loads(row.schedule_data)
+            data["schedule"][0]["blocks"].append({"block_id": "extra", "title": "Extra"})
+            row.schedule_data = json.dumps(data)
+        else:
+            row.is_active = False
+            db.session.add(SavedSchedule(
+                user_id=uid, name="Plan", schedule_data=json.dumps(original),
+                progress_json=json.dumps({"z": {"done": True}}), is_active=True,
+            ))
+        db.session.commit()
+
+        assert followthrough_glue._save_plan(uid, None, {"schedule": [{"blocks": []}]}, {}) is False
+
+    data, progress = saved(uid)
+    if change == "progress":
+        assert progress == {"y": {"done": True}}
+    elif change == "plan":
+        assert any(b.get("block_id") == "extra" for b in data["schedule"][0]["blocks"])
+    else:
+        assert progress == {"z": {"done": True}}
+
+
+def test_null_progress_compare_save(client):
+    import followthrough_glue
+    uid = make_user()
+    original = plan_data()
+    save(uid, original)
+    with App.app.test_request_context():
+        row = SavedSchedule.query.filter_by(user_id=uid, is_active=True).first()
+        row.progress_json = None
+        db.session.commit()
+        followthrough_glue._load_plan(uid, None)
+        assert followthrough_glue._save_plan(uid, None, original, {}) is True
+
+
+def test_guest_compare_save(client):
+    import followthrough_glue
+
+    original = plan_data()
+
+    with App.app.test_request_context():
+        row = SavedSchedule(guest_session_id="guest-fixture", name="Plan", schedule_data=json.dumps(original), progress_json=None, is_active=True)
+        db.session.add(row)
+        db.session.commit()
+
+        followthrough_glue._load_plan(None, "guest-fixture")
+
+        row.progress_json = json.dumps({"recent": {"done": True}})
+        db.session.commit()
+
+        assert followthrough_glue._save_plan(None, "guest-fixture", original, {}) is False
+        assert json.loads(row.progress_json) == {"recent": {"done": True}}
