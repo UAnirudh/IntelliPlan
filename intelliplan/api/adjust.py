@@ -101,6 +101,15 @@ class AdjustDeps:
     build_background_rows: Callable[[list], list] | None = None
 
 
+def _preview_fingerprint(schedule_data, progress, payload, proposal, summary):
+    import hashlib
+    import json
+    filtered_payload = {key: value for key, value in payload.items() if key != "preview" and key != "preview_token"}
+    data = {"schedule": schedule_data, "progress": progress, "payload": filtered_payload, "proposal": proposal, "summary": summary}
+    encoded = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("UTF-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def _task_ids(schedule_data: Mapping[str, Any] | None) -> set[str]:
     return {
         str(b.get("task_id"))
@@ -172,6 +181,12 @@ def create_adjust_blueprint(deps: AdjustDeps) -> Blueprint:
                 "retryable": True,
             }), 500
 
+        summary = result.summary()
+        token = _preview_fingerprint(schedule_data, progress, payload, data, summary)
+
+        if not preview and "preview_token" in payload and payload["preview_token"] != token:
+            return jsonify(status="error", error_code="preview_changed", message="Review the updated suggestion."), 409
+
         try:
             data, new_progress = deps.finalize(data, schedule_data, progress, today)
         except Exception as exc:
@@ -216,6 +231,7 @@ def create_adjust_blueprint(deps: AdjustDeps) -> Blueprint:
             "saved": saved,
             "data": data,
             "progress": new_progress,
+            "preview_token": token if preview else None,
             **result.summary(),
         })
 

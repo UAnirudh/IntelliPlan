@@ -420,6 +420,10 @@
           result.innerHTML = '<div class="ft-error">' + esc((body && body.message) || 'Could not work that out right now.') + '</div>';
           return;
         }
+        if (typeof body.preview_token !== "string" || !/^[a-f0-9]{64}$/.test(body.preview_token)) {
+          result.textContent = "Could not verify the preview. Please try again.";
+          return;
+        }
         state.preview = body;
         result.innerHTML = previewMarkup(body);
         applyBtn.disabled = false;
@@ -474,9 +478,14 @@
     if (!state.preview) return;
     applyBtn.disabled = true;
     applyBtn.textContent = 'Applying…';
-    post(wire(state.payload))
+    post(Object.assign(wire(state.payload), { preview_token: state.preview.preview_token }))
       .then(function (body) {
         applyBtn.textContent = 'Apply';
+        if (body && body.error_code === "preview_changed") {
+          state.preview = null;
+          document.getElementById("ftResult").textContent = "Your plan or availability changed. Close and reopen this panel to review it again.";
+          return;
+        }
         if (!body || (body.status === 'ok' && (body.saved !== true || !body.data))) {
           body = { status: 'error', error_code: 'save_unconfirmed',
             message: 'Could not confirm the plan was saved. Refresh your plan before trying again.' };

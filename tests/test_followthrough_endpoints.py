@@ -682,3 +682,67 @@ def test_guest_compare_save(client):
 
         assert followthrough_glue._save_plan(None, "guest-fixture", original, {}) is False
         assert json.loads(row.progress_json) == {"recent": {"done": True}}
+
+
+def test_reviewed_preview_rejects_changed_progress(client):
+    uid = make_user()
+    login(client, uid)
+    original_plan = plan_data()
+    save(uid, original_plan)
+
+    response = adjust(client, action="skip_day", preview=True)
+    preview_token = response.get_json()["preview_token"]
+
+    with App.app.app_context():
+        active_row = SavedSchedule.query.filter_by(user_id=uid, is_active=True).first()
+        active_row.progress_json = json.dumps({"recent": {"done": True}})
+        db.session.commit()
+
+    response = adjust(client, action="skip_day", preview_token=preview_token)
+    assert response.status_code == 409
+    assert response.get_json()["error_code"] == "preview_changed"
+    assert saved(uid)[1] == {"recent": {"done": True}}
+
+
+
+def test_reviewed_preview_can_be_applied(client):
+    uid = make_user()
+    login(client, uid)
+    save(uid, plan_data())
+    preview = adjust(client, action="skip_day", preview=True)
+    assert preview.status_code == 200
+    token = preview.get_json()["preview_token"]
+    applied = adjust(client, action="skip_day", preview_token=token)
+    assert applied.status_code == 200
+    assert applied.get_json()["saved"] is True
+
+
+def test_reviewed_preview_rejects_changed_proposal(client, monkeypatch):
+    from intelliplan.services.scheduling import SchedulingService
+    uid = make_user()
+    login(client, uid)
+    original_data = plan_data()
+    save(uid, original_data)
+    response = adjust(client, action="skip_day", preview=True)
+    token = response.get_json()["preview_token"]
+    original_adjust = SchedulingService.adjust
+    def changed(self, *args, **kwargs):
+        result, data = original_adjust(self, *args, **kwargs)
+        data["synthetic_changed_proposal"] = True
+        return result, data
+    monkeypatch.setattr(SchedulingService, "adjust", changed)
+    response = adjust(client, action="skip_day", preview_token=token)
+    assert response.status_code == 409
+    assert response.get_json()["error_code"] == "preview_changed"
+    assert saved(uid)[0] == original_data
+
+
+def test_invalid_preview_token_does_not_save(client):
+    uid = make_user()
+    login(client, uid)
+    original = plan_data()
+    save(uid, original)
+    response = adjust(client, action="skip_day", preview_token="invalid")
+    assert response.status_code == 409
+    assert response.get_json()["error_code"] == "preview_changed"
+    assert saved(uid)[0] == original
