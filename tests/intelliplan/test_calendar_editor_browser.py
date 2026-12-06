@@ -17,7 +17,7 @@ HTML = """<!doctype html><html><body>
 <button id="eventEditorRefresh" type="button">Refresh events</button>
 <div id="eventEditorTimedFields"><input name="start" type="datetime-local" required><input name="end" type="datetime-local" required></div>
 <div id="eventEditorAllDayFields" hidden><input name="firstDay" type="date" required disabled><input name="lastDay" type="date" required disabled></div>
-<button id="eventEarlier" type="button">Earlier</button><button id="eventLater" type="button">Later</button><button id="eventShorter" type="button">Shorter</button>
+<button id="eventEarlier" type="button">Earlier</button><button id="eventLater" type="button">Later</button><button id="eventShorter" type="button">Shorter</button><button id="eventLonger" type="button">Longer</button>
 <button id="eventEditorReview" type="submit">Review</button><button id="eventEditorSave" type="button" hidden>Confirm</button>
 <p id="eventEditorPreview" hidden></p>
 <button id="eventRepeatLoad" type="button" hidden>Change repeat</button><div id="eventRepeatFields" hidden>
@@ -357,6 +357,7 @@ def test_all_day_dates_are_reviewed_and_sent_with_exclusive_end(browser_page):
     page.locator("[name=event]").select_option("0")
     assert page.locator("[name=lastDay]").input_value() == "2026-12-03"
     assert page.locator("#eventShorter").is_disabled()
+    assert page.locator("#eventLonger").is_disabled() is True
     page.locator("[name=firstDay]").fill("2026-12-06")
     assert page.locator("[name=lastDay]").input_value() == "2026-12-07"
     page.locator("[name=firstDay]").fill("2026-12-02")
@@ -511,3 +512,21 @@ def test_repeat_count_review(browser_page):
     page.locator("#eventRepeatSave").click()
     page.locator("#eventEditorStatus").get_by_text("Repeat interval updated.").wait_for()
     assert calls[0]["occurrence_count"] == 5
+
+
+def test_quick_lengthen_requires_review(browser_page):
+    page, calls = browser_page
+    page.locator('summary').click()
+    page.locator('[name=account]').nth(0).select_option(value="0")
+    page.locator('[name=calendar]').select_option(value="primary")
+    page.locator('[name=event]').nth(0).select_option(value="0")
+    page.locator('#eventEditorReview').click()
+    page.locator('#eventLonger').click()
+    assert page.locator('[name=start]').input_value() == '2026-12-02T14:00'
+    assert page.locator('[name=end]').input_value() == '2026-12-02T15:15'
+    assert page.locator('#eventEditorSave').is_hidden()
+    assert len(calls) == 0
+    page.locator('#eventEditorReview').click()
+    page.locator('#eventEditorSave').click()
+    page.locator('#eventEditorStatus').get_by_text('Event updated.').wait_for()
+    assert calls[0]['end'] == '2026-12-02T15:15:00-08:00'

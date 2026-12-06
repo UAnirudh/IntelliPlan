@@ -30,6 +30,7 @@
   const earlier = document.getElementById('eventEarlier');
   const later = document.getElementById('eventLater');
   const shorter = document.getElementById('eventShorter');
+  const longer = document.getElementById('eventLonger');
   const fields = form.elements;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   let accounts = [], events = [], generation = 0, reviewed = null, busy = false;
@@ -76,6 +77,7 @@
     fields.firstDay.disabled = fields.lastDay.disabled = value || requiresRefresh || !isAllDay;
     earlier.disabled = later.disabled = value || !canReview();
     shorter.disabled = value || !canReview() || isAllDay;
+    longer.disabled = value || !canReview() || isAllDay;
     repeatLoad.disabled = repeatReview.disabled = repeatSave.disabled = repeatInterval.disabled = repeatFrequency.disabled = value || requiresRefresh;
     repeatEndMode.disabled = value || requiresRefresh;
     repeatEndDate.disabled = value || requiresRefresh || repeatEndMode.value !== 'on';
@@ -236,7 +238,7 @@
     if ((!item.all_day && (!start || !end)) || (item.all_day && !range) || item.event_type && !['default', 'singleInstance', 'occurrence', 'exception'].includes(item.event_type)) {
       status.textContent = 'This event must be edited in its calendar.';
       review.disabled = true;
-      earlier.disabled = later.disabled = shorter.disabled = true;
+      earlier.disabled = later.disabled = shorter.disabled = longer.disabled = true;
       return;
     }
     if (item.all_day) {
@@ -309,6 +311,7 @@
   earlier.addEventListener('click', () => quickAdjust(-1, 0));
   later.addEventListener('click', () => quickAdjust(1, 0));
   shorter.addEventListener('click', () => quickAdjust(0, -15));
+  longer.addEventListener('click', () => quickAdjust(0, 15));
   function unit(frequency, count) {
     const units = {daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year',
                    absoluteMonthly: 'month', relativeMonthly: 'month', absoluteYearly: 'year', relativeYearly: 'year'};
