@@ -12275,21 +12275,84 @@ def _calendar_busy_by_date(horizon_days=14, start=None, *, user_id=None, require
         return {}
     combined = {}
     failed = []
+    from intelliplan.persistence.outlook import same_grant
+
+    google_combined = {}
+    google_failed = False
+    original_by_id = {}
     try:
-        stored_google = google_accounts().get(uid) if require_complete else None
-        token = (get_google_token(user_id=uid) if explicit_owner or stored_google
-                 else get_google_token())
-        if require_complete and stored_google and allowed() and (not token or not has_calendar_scope(token)):
-            failed.append('google')
-        if token and allowed() and has_calendar_scope(token):
+        rows = google_accounts().list(uid)
+    except Exception as exc:
+        _log_calendar_busy_failure('google', exc)
+        if require_complete:
+            google_failed = True
+        rows = []
+
+    for row in rows:
+        if not allowed():
+            break
+        try:
+            original_by_id[row.id] = row
+            token_data = json.loads(row.token_data) if isinstance(row.token_data, str) else row.token_data
+            if not isinstance(token_data, dict):
+                raise ValueError("Invalid token_data format")
+            if not has_calendar_scope(token_data):
+                raise ValueError('Calendar scope unavailable')
             from google_calendar_helper import busy_minutes_by_date
-            for day, intervals in busy_minutes_by_date(
-                token, start, days=horizon_days, utc_offset_minutes=offset, tz_name=zone,
+            result = busy_minutes_by_date(
+                token_data,
+                start,
+                days=horizon_days,
+                utc_offset_minutes=offset,
+                tz_name=zone,
                 **({'require_complete': True} if require_complete else {})
-            ).items():
-                combined.setdefault(day, []).extend(intervals)
-    except Exception as e:
-        _log_calendar_busy_failure('google', e)
+            )
+            if not isinstance(result, dict):
+                raise ValueError('Google calendar availability is incomplete.')
+            if result:
+                for date_str, minutes in result.items():
+                    if date_str in google_combined:
+                        google_combined[date_str] += minutes
+                    else:
+                        google_combined[date_str] = minutes
+        except Exception as exc:
+            _log_calendar_busy_failure('google', exc)
+            if require_complete:
+                google_failed = True
+            continue
+
+    if allowed() and not google_failed:
+        try:
+            fresh_rows = google_accounts().list(uid)
+            fresh_by_id = {row.id: row for row in fresh_rows}
+            original_ids = set(original_by_id.keys())
+            fresh_ids = set(fresh_by_id.keys())
+
+            if original_ids != fresh_ids:
+                if require_complete:
+                    google_failed = True
+                google_combined = {}
+            else:
+                for oid in original_ids:
+                    if not same_grant(fresh_by_id[oid], original_by_id[oid]):
+                        if require_complete:
+                            google_failed = True
+                        google_combined = {}
+                        break
+        except Exception as exc:
+            _log_calendar_busy_failure('google', exc)
+            if require_complete:
+                google_failed = True
+            google_combined = {}
+
+    if allowed() and not google_failed and google_combined:
+        for date_str, minutes in google_combined.items():
+            if date_str in combined:
+                combined[date_str] += minutes
+            else:
+                combined[date_str] = minutes
+
+    if google_failed:
         failed.append('google')
     try:
         outlook_token = ((get_outlook_token(user_id=uid) if explicit_owner else get_outlook_token())

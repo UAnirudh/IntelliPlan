@@ -182,7 +182,12 @@ def test_strict_planning_refuses_an_unavailable_connected_calendar(owners, monke
     import google_calendar_helper
     monkeypatch.setattr(google_calendar_helper, 'busy_minutes_by_date', lambda *a, **kw: {})
     monkeypatch.setattr(App.outlook_calendar_helper, 'busy_minutes_by_date', lambda *a, **kw: {})
-    monkeypatch.setattr(App, 'get_' + provider + '_token', lambda **kw: None)
+    if provider == 'google':
+        row = App.GoogleIntegration.query.filter_by(user_id=owners[0]).one()
+        row.token_data = 'invalid-synthetic-json'
+        App.db.session.commit()
+    else:
+        monkeypatch.setattr(App, 'get_outlook_token', lambda **kw: None)
     with App.app.test_request_context():
         with pytest.raises(CalendarUnavailable) as error:
             App._planner_busy_by_date(user_id=owners[0], require_complete=True)
@@ -243,3 +248,126 @@ def test_strict_read_rejects_a_stored_calendar_without_a_usable_scope(owners, mo
         with pytest.raises(CalendarUnavailable) as error:
             App._planner_busy_by_date(user_id=owners[0], require_complete=True)
     assert error.value.providers == ('google',)
+
+
+def test_strict_planning_considers_each_connected_google_account(owners, monkeypatch):
+    import google_calendar_helper
+    import json
+
+    second_google_integration = App.GoogleIntegration(
+        user_id=owners[0],
+        account_email='second@example.test',
+        is_active=False,
+        token_data=json.dumps({'access_token': 'second-fixture', 'scopes': ['https://www.googleapis.com/auth/calendar.events']})
+    )
+    App.db.session.add(second_google_integration)
+    App.db.session.commit()
+
+    def busy(token, start, **kwargs):
+        if token['access_token'] == 'second-fixture':
+            return {'2026-10-13': [(800, 830)]}
+        return {'2026-10-13': [(600, 630)]}
+
+    monkeypatch.setattr(google_calendar_helper, "busy_minutes_by_date", busy)
+    monkeypatch.setattr(App.outlook_calendar_helper, "busy_minutes_by_date", lambda *args, **kwargs: {})
+
+    with App.app.test_request_context():
+        result = App._planner_busy_by_date(user_id=owners[0], require_complete=True)
+        assert (800, 830) in result['2026-10-13']
+        assert (600, 630) in result['2026-10-13']
+
+
+def test_strict_planning_rejects_google_account_added_during_read(owners, monkeypatch):
+    import google_calendar_helper
+    from intelliplan.services.calendar_availability import CalendarUnavailable
+
+    called = []
+
+    def busy(token, start, **kwargs):
+        if not called:
+            called.append(True)
+            App.db.session.add(App.GoogleIntegration(
+                user_id=owners[0],
+                account_email='extra@example.test',
+                is_active=False,
+                token_data=json.dumps({
+                    'access_token': 'extra',
+                    'scopes': ['https://www.googleapis.com/auth/calendar.events']
+                })
+            ))
+            App.db.session.commit()
+        return {'2026-10-13': [(600, 630)]}
+
+    monkeypatch.setattr(google_calendar_helper, 'busy_minutes_by_date', busy)
+    monkeypatch.setattr(App.outlook_calendar_helper, 'busy_minutes_by_date', lambda *a, **kw: {})
+
+    with App.app.test_request_context():
+        with pytest.raises(CalendarUnavailable) as error:
+            App._planner_busy_by_date(user_id=owners[0], require_complete=True)
+        assert error.value.providers == ('google',)
+
+
+def test_strict_planning_rejects_unavailable_second_google_account(owners, monkeypatch):
+    import google_calendar_helper
+    from intelliplan.services.calendar_availability import CalendarUnavailable
+
+    second_google = App.GoogleIntegration(
+        user_id=owners[0],
+        account_email='second@example.test',
+        is_active=False,
+        token_data=json.dumps({
+            'access_token': 'second-fixture',
+            'scopes': ['https://www.googleapis.com/auth/calendar.events']
+        })
+    )
+    App.db.session.add(second_google)
+    App.db.session.commit()
+
+    def busy(token, start, **kwargs):
+        if token['access_token'] == 'second-fixture':
+            raise RuntimeError('private synthetic detail')
+        return {'2026-10-13': [(600, 630)]}
+
+    monkeypatch.setattr(google_calendar_helper, 'busy_minutes_by_date', busy)
+    monkeypatch.setattr(App.outlook_calendar_helper, 'busy_minutes_by_date', lambda *a, **kw: {})
+
+    with App.app.test_request_context():
+        with pytest.raises(CalendarUnavailable) as exc_info:
+            App._planner_busy_by_date(user_id=owners[0], require_complete=True)
+        assert exc_info.value.providers == ('google',)
+        assert 'private synthetic detail' not in str(exc_info.value.response())
+
+
+def test_strict_planning_rejects_google_reconnected_during_read(owners, monkeypatch):
+    import google_calendar_helper
+    from intelliplan.services.calendar_availability import CalendarUnavailable
+
+    def busy(token, start, **kwargs):
+        row = App.GoogleIntegration.query.filter_by(user_id=owners[0]).one()
+        row.token_data = json.dumps({
+            'access_token': 'replacement',
+            'scopes': ['https://www.googleapis.com/auth/calendar.events']
+        })
+        App.db.session.commit()
+        return {'2026-10-13': [(600, 630)]}
+
+    monkeypatch.setattr(google_calendar_helper, 'busy_minutes_by_date', busy)
+    monkeypatch.setattr(App.outlook_calendar_helper, 'busy_minutes_by_date', lambda *a, **kw: {})
+
+    with App.app.test_request_context():
+        with pytest.raises(CalendarUnavailable) as error:
+            App._planner_busy_by_date(user_id=owners[0], require_complete=True)
+        assert error.value.providers == ('google',)
+
+
+def test_strict_planning_rejects_invalid_google_availability(owners, monkeypatch):
+    import google_calendar_helper
+    from intelliplan.services.calendar_availability import CalendarUnavailable
+
+    monkeypatch.setattr(google_calendar_helper, "busy_minutes_by_date", lambda *a, **kw: None)
+    monkeypatch.setattr(App.outlook_calendar_helper, "busy_minutes_by_date", lambda *a, **kw: {})
+
+    with App.app.test_request_context():
+        with pytest.raises(CalendarUnavailable) as exc_info:
+            App._planner_busy_by_date(user_id=owners[0], require_complete=True)
+        assert exc_info.value.providers == ('google',)
