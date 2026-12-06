@@ -12,7 +12,7 @@ def demo():
     response.headers['Referrer-Policy'] = 'no-referrer'
     response.headers['Content-Security-Policy'] = (
         "default-src 'none'; script-src 'self'; style-src 'self'; "
-        "connect-src 'none'; img-src 'none'; font-src 'none'; "
+        "connect-src 'none'; img-src 'self'; font-src 'none'; "
         "base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
     )
     return response

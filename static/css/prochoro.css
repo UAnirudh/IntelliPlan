@@ -1,0 +1,21 @@
+.prochoro-page{width:min(100%,900px);margin-inline:auto;padding:clamp(36px,7vw,80px) 24px 80px;color:var(--text-primary)}
+.prochoro-page p{font-size:1rem;line-height:1.75;max-width:65ch;color:var(--text-secondary)}
+.prochoro-page .prochoro-eyebrow{font-size:.875rem;font-weight:600;color:var(--text-secondary);margin-bottom:20px}
+.prochoro-hero h1{font-family:var(--font-display);font-size:clamp(2.5rem,7vw,5rem);font-weight:500;line-height:1.1;letter-spacing:-.045em;margin:0 0 24px}
+.prochoro-page .prochoro-lead{font-size:clamp(1.25rem,3vw,1.65rem);color:var(--text-primary);line-height:1.5;margin-bottom:16px}
+.prochoro-actions{display:flex;align-items:center;flex-wrap:wrap;gap:20px 28px;margin-top:28px}
+.prochoro-actions .btn{min-height:44px;white-space:normal;gap:12px}
+.prochoro-page .prochoro-link,.prochoro-note a{color:var(--accent);text-decoration:underline;text-underline-offset:4px;line-height:1.6}
+.prochoro-page a:focus-visible{outline:2px solid var(--focus-ring,var(--accent));outline-offset:5px;border-radius:4px}
+.prochoro-section{margin-top:56px;padding-top:32px;border-top:1px solid var(--border)}
+.prochoro-page h2{font-size:clamp(1.35rem,3vw,1.8rem);font-weight:500;letter-spacing:-.025em;line-height:1.35;margin:0 0 16px}
+.prochoro-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;padding-left:24px;margin:28px 0}
+.prochoro-steps li{padding-left:4px}.prochoro-steps li::marker{color:var(--text-secondary)}
+.prochoro-steps h3{font-size:1rem;line-height:1.5;font-weight:600;margin:0 0 8px}.prochoro-steps p{margin:0}
+.prochoro-note{margin-top:48px;padding:24px;border:1px solid var(--border);border-radius:12px;background:var(--bg-card)}
+.prochoro-note h2{font-size:1.125rem}.prochoro-note p:last-child{font-size:.875rem;margin-bottom:0}
+@media(max-width:600px){.prochoro-steps{grid-template-columns:minmax(0,1fr);gap:20px}.prochoro-section{margin-top:40px}.prochoro-actions{align-items:flex-start;flex-direction:column}.prochoro-note{padding:20px}}
+.prochoro-home .prochoro-home__eyebrow{text-align:center;font-size:.875rem;font-weight:600;color:var(--text-secondary);margin-bottom:16px}
+.prochoro-home__links{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:16px 28px;margin-top:24px}
+.prochoro-home__links a{color:var(--accent);font-size:1rem;line-height:1.6;text-decoration:underline;text-underline-offset:4px}
+.prochoro-home__links a:focus-visible{outline:2px solid var(--focus-ring,var(--accent));outline-offset:5px;border-radius:4px}

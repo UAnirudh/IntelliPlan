@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block page_title %}Prochoro | AP Practice from a Friend of IntelliPlan{% endblock %}
+{% block meta_description %}Meet Prochoro, an AP practice site built by a friend of IntelliPlan. Explore short practice levels and make time for review in your study week.{% endblock %}
+{% block og_title %}Meet Prochoro | IntelliPlan{% endblock %}
+{% block og_description %}AP practice in small steps. Discover Prochoro, a project from a friend of IntelliPlan.{% endblock %}
+{% block twitter_title %}Meet Prochoro | IntelliPlan{% endblock %}
+{% block twitter_description %}Discover Prochoro's AP practice and a simple routine for your study week.{% endblock %}
+{% block head_extra %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/prochoro.css') }}?v={{ asset_v }}">
+{% endblock %}
+{% block content %}
+<article class="prochoro-page">
+  <header class="prochoro-hero">
+    <p class="prochoro-eyebrow">Friends of IntelliPlan</p>
+    <h1>Meet Prochoro.</h1>
+    <p class="prochoro-lead">A little practice can move a big goal forward.</p>
+    <p>An AP study site built by a friend of IntelliPlan, with short levels, explanations, and playful boss challenges to explore.</p>
+    <div class="prochoro-actions">
+      <a class="btn btn-primary" href="https://prochoro.net/">Visit Prochoro <span aria-hidden="true">↗</span></a>
+      <a class="prochoro-link" href="/blog/meet-prochoro">Read the introduction <span aria-hidden="true">→</span></a>
+    </div>
+  </header>
+  <section class="prochoro-section" aria-labelledby="prochoro-practice-title">
+    <h2 id="prochoro-practice-title">Find your next practice topic.</h2>
+    <p>Prochoro's website lists ten AP subjects and lets you start practising in a browser without an account. Sign in there if you want to save your progress.</p>
+    <a class="prochoro-link" href="https://prochoro.net/#how-it-works">See the practice format on Prochoro <span aria-hidden="true">↗</span></a>
+  </section>
+  <section class="prochoro-section" aria-labelledby="prochoro-routine-title">
+    <h2 id="prochoro-routine-title">Make a little room for review.</h2>
+    <ol class="prochoro-steps">
+      <li><h3>Pick a topic.</h3><p>Choose something from class that deserves another look.</p></li>
+      <li><h3>Find a study window.</h3><p>Add a short review task to your IntelliPlan week.</p></li>
+      <li><h3>Practise, then reflect.</h3><p>Open Prochoro, try a level, and note what you want to revisit.</p></li>
+    </ol>
+    <a class="prochoro-link" href="/demo/planner">Try the sample planner <span aria-hidden="true">→</span></a>
+  </section>
+  <aside class="prochoro-note" aria-label="About this feature">
+    <h2>A project from a friend.</h2>
+    <p>We're sharing Prochoro because it was built by a friend. It runs separately from IntelliPlan; accounts and progress aren't connected by this feature.</p>
+    <p>Feature details checked against <a href="https://prochoro.net/">Prochoro's website</a> on December 5, 2026.</p>
+  </aside>
+</article>
+{% endblock %}

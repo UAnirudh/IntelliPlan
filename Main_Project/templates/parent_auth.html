@@ -2,10 +2,10 @@
 <!doctype html>
 <html lang="en" data-theme="dark">
 <head>
+  {% include "partials/favicons.html" %}
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
   <title>{{ 'Create ' ~ adult_label ~ ' account' if mode == 'register' else 'Sign in to ' ~ adult_label }} | IntelliPlan</title>
-  <link rel="icon" href="/static/icons/icon-192.png">
   {% include "partials/site_theme_init.html" %}
   <link rel="stylesheet" href="/static/css/parent_portal.css?v={{ asset_v }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/site-material.css') }}?v={{ asset_v }}">
@@ -13,7 +13,7 @@
 <body class="family-auth-body">
   <main class="family-auth">
     <section class="family-auth-story">
-      <a class="family-brand" href="{{ '/teacher' if teacher_auth else family_home_url }}"><img src="/static/icons/icon-192.png" alt=""><span>IntelliPlan <em>{{ adult_label }}</em></span></a>
+      <a class="family-brand" href="{{ '/teacher' if teacher_auth else family_home_url }}"><img src="/static/icons/brand-mark.svg" alt=""><span>IntelliPlan <em>{{ adult_label }}</em></span></a>
       <div><p class="family-eyebrow">BE THERE FOR WHAT MATTERS</p><h1>Support that starts<br>with <i>understanding.</i></h1><p>A calm view of real work and recorded practice. Every student approves access first and can revoke it at any time.</p></div>
       <p class="family-auth-small">{{ 'For teachers supporting their students.' if teacher_auth else 'For parents and guardians of school and college students.' }}</p>
     </section>

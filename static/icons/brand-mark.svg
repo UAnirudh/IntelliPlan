@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 280" fill="none">
+  <title>IntelliPlan</title>
+  <defs><linearGradient id="brand" x1="25" y1="25" x2="255" y2="255" gradientUnits="userSpaceOnUse"><stop stop-color="#2854ff"/><stop offset=".52" stop-color="#399fe9"/><stop offset="1" stop-color="#4de0d0"/></linearGradient></defs>
+  <g stroke="url(#brand)" stroke-width="21" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="53" cy="58" r="28"/>
+    <path d="M53 86v103m0-45h137c18 0 36 17 36 41v6M82 225h26c28 0 45-19 45-45v-63c0-13 4-21 13-30l59-59M159 28h66v65"/>
+    <rect x="25" y="189" width="57" height="57" rx="6"/>
+    <circle cx="226" cy="219" r="28"/>
+  </g>
+</svg>

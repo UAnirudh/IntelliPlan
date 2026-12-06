@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en" data-theme="dark">
 <head>
+  {% include "partials/favicons.html" %}
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
   <title>{% block page_title %}Your students | IntelliPlan{% endblock %}</title>
-  <link rel="icon" href="/static/icons/icon-192.png">
   {% include "partials/site_theme_init.html" %}
   {% include "partials/page_motion.html" %}
   {% block head_extra %}{% endblock %}
@@ -18,7 +18,7 @@
   <a href="#adult-content" class="adult-skip">Skip to content</a>
   <div class="adult-layout">
     <aside class="adult-rail" aria-label="{{ 'Teacher' if adult_teacher else 'Family' }} navigation">
-      <a class="adult-brand" href="{{ adult_home }}" aria-label="IntelliPlan {{ 'Teacher' if adult_teacher else 'Family' }} home"><img src="/static/icons/icon-192.png" alt=""><span>IntelliPlan<small>{{ 'Teacher' if adult_teacher else 'Family' }}</small></span></a>
+      <a class="adult-brand" href="{{ adult_home }}" aria-label="IntelliPlan {{ 'Teacher' if adult_teacher else 'Family' }} home"><img src="/static/icons/brand-mark.svg" alt=""><span>IntelliPlan<small>{{ 'Teacher' if adult_teacher else 'Family' }}</small></span></a>
       <nav aria-label="Workspace">
         <a href="{{ adult_home }}" {% if active_page|default('parent') in ['teacher','parent'] %}aria-current="page"{% endif %}>Your students <span class="ip-arrow" data-direction="up-right" aria-hidden="true"></span></a>
         <a href="{{ adult_home }}#{{ 'invite' if adult_teacher else 'access' }}">Invite a student <span aria-hidden="true">+</span></a>

@@ -8,6 +8,7 @@
    the shared accent ring so keyboard users see where they are. #}
 <style>
   footer a { transition: opacity .18s var(--ease-out), color .18s var(--ease-out); }
+  footer a.sk-link { opacity: 1 !important; }
   footer a:hover { opacity: 1 !important; color: var(--footer-link) !important; }
   /* The footer nav uses the .sk-link underline wipe (ip-motion.css). Its
      ::before sits at bottom:-0.08em, which needs a little room under the
@@ -44,11 +45,11 @@
 ">
   <div style="max-width:1180px; margin:0 auto; display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap;">
     <div style="display:flex; align-items:center; gap:10px;">
-      <div style="width:22px; height:22px; background:#0d0d0d; border-radius:6px; overflow:hidden; flex-shrink:0;">
-        <img src="/static/icons/icon-192.png" alt="IntelliPlan logo" loading="lazy" decoding="async" style="width:100%; height:100%; object-fit:cover;">
+      <div style="width:26px; height:26px; flex-shrink:0;">
+        <img src="/static/icons/brand-mark.svg" alt="IntelliPlan logo" loading="lazy" decoding="async" style="width:100%; height:100%; object-fit:contain;">
       </div>
-      <span style="font-family:var(--font-ui); font-size:0.82rem; font-weight:700; color:var(--footer-text); letter-spacing:-0.01em;">IntelliPlan</span>
-      <span style="font-size:0.75rem; color:var(--footer-text); opacity:0.45; margin-left:2px;">© 2026</span>
+      <span style="font-family:var(--font-ui); font-size:0.82rem; font-weight:700; color:var(--text-primary); letter-spacing:-0.01em;">IntelliPlan</span>
+      <span style="font-size:0.75rem; color:var(--text-secondary); margin-left:2px;">© 2026</span>
     </div>
     <nav aria-label="Footer" style="display:flex; align-items:center; gap:1.25rem; flex-wrap:wrap;">
       <a class="sk-link" href="/legal" style="font-family:var(--font-ui); font-size:0.78rem; color:var(--footer-text); text-decoration:none; font-weight:500; opacity:0.7;">Privacy &amp; Terms</a>
@@ -73,11 +74,19 @@
     </nav>
   </div>
 
+  {% if _marketing or _p == '/prochoro' %}
+  <nav aria-label="Friends of IntelliPlan" style="max-width:1180px; margin:1.25rem auto 0; display:flex; align-items:center; flex-wrap:wrap; gap:0.75rem 1.5rem; font-size:0.875rem;">
+    <span>Friends of IntelliPlan</span>
+    <a href="https://prochoro.net/" style="color:var(--footer-link); text-underline-offset:4px;">Prochoro AP practice <span aria-hidden="true">↗</span></a>
+    <a href="/prochoro" style="color:var(--footer-link); text-underline-offset:4px;">About Prochoro</a>
+  </nav>
+  {% endif %}
+
   {% if _marketing and _p != '/blog' %}
   <details style="max-width:1180px; margin:1rem auto 0; padding-top:0.85rem; border-top:1px solid var(--footer-border);">
-    <summary style="font-family:var(--font-ui); font-size:0.74rem; color:var(--footer-text); opacity:0.6; cursor:pointer; list-style:none; display:flex; align-items:center; gap:6px;">
+    <summary style="font-family:var(--font-ui); font-size:0.8rem; color:var(--text-secondary); cursor:pointer; list-style:none; display:flex; align-items:center; gap:6px;">
       <span>Popular guides &amp; tools</span>
-      <span style="font-size:0.68rem; opacity:0.7;">(expand)</span>
+      <span style="font-size:0.8rem;">(expand)</span>
     </summary>
     <div style="display:flex; flex-wrap:wrap; gap:0.65rem 1.25rem; margin-top:0.85rem; justify-content:flex-start;">
       <a class="sk-link" href="/blog/best-ai-study-planner" aria-label="Best AI study planner" style="font-size:0.76rem; color:var(--footer-text); text-decoration:none; opacity:0.75;">Best AI study planner</a>

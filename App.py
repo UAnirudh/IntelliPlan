@@ -5128,6 +5128,22 @@ def founder_home_preview(asset=None):
     return response
 
 # ── SEO / AI-crawler static files ─────────────────────────────
+@app.route("/favicon.ico")
+def favicon():
+    return send_from_directory(
+        app.static_folder, "icons/favicon.ico",
+        mimetype="image/vnd.microsoft.icon", max_age=86400,
+    )
+
+
+@app.route("/apple-touch-icon.png")
+def apple_touch_icon():
+    return send_from_directory(
+        app.static_folder, "icons/brand-mark-180.png",
+        mimetype="image/png", max_age=86400,
+    )
+
+
 @app.route("/robots.txt")
 def robots_txt():
     return send_from_directory(app.static_folder, "robots.txt")
@@ -5142,6 +5158,7 @@ _SITEMAP_ENTRIES = [
     ("/faq", "2026-11-23"),
     ("/pricing", None),
     ("/compare", "2026-11-18"),
+    ("/prochoro", "2026-12-05"),
     ("/about", None),
     ("/contact", None),
     ("/install", None),
@@ -5708,6 +5725,11 @@ def blog_index():
     return render_template("blog_index.html", active_page="blog",
                            articles=blog_articles.all_articles(),
                            article_path=blog_articles.article_path)
+
+
+@app.route("/prochoro")
+def prochoro_page():
+    return render_template("prochoro.html", active_page="prochoro")
 
 
 @app.route("/blog/<slug>")
@@ -20388,7 +20410,11 @@ def _mini_page(title: str, body_html: str) -> str:
         "<meta name='viewport' content='width=device-width, initial-scale=1'>"
         "<meta name='robots' content='noindex'>"
         f"<title>{title} | IntelliPlan</title>"
-        "<link rel='icon' type='image/png' sizes='192x192' href='/static/icons/icon-192.png'>"
+        "<link rel='icon' type='image/png' sizes='32x32' href='/static/icons/favicon-32.png'>"
+        "<link rel='icon' type='image/png' sizes='16x16' href='/static/icons/favicon-16.png'>"
+        "<link rel='icon' type='image/svg+xml' sizes='any' href='/static/icons/brand-mark.svg'>"
+        "<link rel='shortcut icon' type='image/vnd.microsoft.icon' href='/favicon.ico'>"
+        "<link rel='apple-touch-icon' sizes='180x180' href='/static/icons/brand-mark-180.png'>"
         "<link href='https://fonts.googleapis.com/css2?family=DM+Serif+Display"
         "&family=DM+Sans:wght@400;500;600&display=swap' rel='stylesheet'>"
         "<style>"
@@ -24401,7 +24427,7 @@ def _family_host_entry():
                "/api/auth/email-verification/")
     if request.path.startswith(allowed) or request.path in {
         "/login", "/login/account", "/register", "/logout",
-        "/forgot-password", "/reset-password", "/verify-email", "/favicon.ico", "/adult/account", "/legal", "/teacher", "/account/delete",
+        "/forgot-password", "/reset-password", "/verify-email", "/favicon.ico", "/apple-touch-icon.png", "/adult/account", "/legal", "/teacher", "/account/delete",
         "/school-admin", "/admin/accounts", "/api/admin/accounts",
     }:
         return None

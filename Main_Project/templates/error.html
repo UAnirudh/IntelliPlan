@@ -12,12 +12,12 @@
    as five empty boxes here. #}
 <html lang="en" data-theme="dark">
 <head>
+  {% include "partials/favicons.html" %}
   <meta charset="UTF-8" />
   {% include "partials/site_theme_init.html" %}
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="robots" content="noindex" />
   <title>{{ error_code or 500 }} · IntelliPlan</title>
-  <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/site-material.css') }}?v={{ asset_v }}">
   <style>
     :root {

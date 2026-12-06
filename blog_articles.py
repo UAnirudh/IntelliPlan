@@ -21,6 +21,21 @@ from __future__ import annotations
 
 ARTICLES: list[dict] = [
     {
+        "slug": "meet-prochoro",
+        "kicker": "Friends of IntelliPlan",
+        "title": "Meet Prochoro: make room for AP practice",
+        "meta_title": "Meet Prochoro: AP Practice in Small Steps | IntelliPlan",
+        "description": "Discover our friend's AP practice site, Prochoro, and a simple way to make short review sessions part of your IntelliPlan study week.",
+        "date": "2026-12-05",
+        "sections": [
+            {"paragraphs": ["A friend of IntelliPlan built Prochoro, and we wanted to introduce it to students looking for another way to practise. Picking a review topic is easier when you already have a time to start."], "links": [{"url": "https://prochoro.net/", "label": "Visit Prochoro"}]},
+            {"h2": "What you can explore", "paragraphs": ["Prochoro presents AP practice as a sequence of short levels, with answer explanations and timed boss challenges. Its website lists ten AP subjects, including Biology, Calculus AB, Chemistry, and Computer Science A. You can begin on the web without an account and sign in to save progress.", "These details come from Prochoro's public site, checked on December 5, 2026. Explore the current course options there before choosing a topic."], "links": [{"url": "https://prochoro.net/#how-it-works", "label": "See how Prochoro works"}]},
+            {"h2": "Give one topic a place in your week", "paragraphs": ["Try this routine the next time you have an AP topic to revisit. Keep the first session small enough that you can finish it alongside your other homework."], "list_style": "ol", "list": ["Choose one topic from your class notes that you want to revisit.", "Add a short review task to IntelliPlan and give it a realistic time window.", "Open Prochoro separately and try a level for that topic.", "Read the explanations, write down one question you still have, and bring it to your next review session."], "links": [{"url": "/demo/planner", "label": "Try planning a sample week"}]},
+            {"h2": "A project from a friend", "paragraphs": ["We're featuring Prochoro because it was made by a friend. Prochoro runs as a separate service; this feature does not connect accounts or sync study progress with IntelliPlan."], "links": [{"url": "/prochoro", "label": "Explore our Prochoro feature"}, {"url": "https://prochoro.net/", "label": "Explore Prochoro's website"}]},
+        ],
+        "related": ["ap-study-planner", "fit-schoolwork-around-your-calendar"],
+    },
+    {
         "slug": "intelliplan-vs-nerdania",
         "path": "/compare/intelliplan-vs-nerdania",
         "kicker": "Comparison",

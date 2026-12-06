@@ -25,6 +25,7 @@
 {% block twitter_image %}https://intelliplan.tech/static/og-image.png{% endblock %}
 
 {% block head_extra %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/prochoro.css') }}?v={{ asset_v }}">
 <!-- Trustpilot domain verification -->
 <meta name="trustpilot-one-time-domain-verification-id" content="97f8c009-e934-4e60-8802-4bc9cd2ff5f1"/>
 <meta name="googlebot" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1">
@@ -867,6 +868,17 @@
     <img src="https://semilaunch.com/assets/badge.png" alt="Featured on SemiLaunch" width="220" height="77" loading="lazy" decoding="async" referrerpolicy="no-referrer" style="max-width:100%;height:auto">
   </a>
 </div>
+<section class="section-block prochoro-home" aria-labelledby="prochoro-home-title">
+  <p class="prochoro-home__eyebrow">Friends of IntelliPlan</p>
+  <h2 id="prochoro-home-title" class="section-title">Make time for a little AP practice.</h2>
+  <p class="section-subtitle">Meet Prochoro, a friend's study site with short practice levels and playful challenges.</p>
+  <nav class="prochoro-home__links" aria-label="Explore Prochoro">
+    <a href="/prochoro">Discover Prochoro <span aria-hidden="true">→</span></a>
+    <a href="https://prochoro.net/">Visit Prochoro <span aria-hidden="true">↗</span></a>
+    <a href="/blog/meet-prochoro">Read our introduction</a>
+  </nav>
+</section>
+
 <section class="cta-section">
   <h2 class="cta-title">Ready to stop winging it?</h2>
   <p class="cta-subtitle">Join students who use IntelliPlan to stay ahead, cut study stress, and plan your week in minutes. Free to start, no extra hurdles.</p>

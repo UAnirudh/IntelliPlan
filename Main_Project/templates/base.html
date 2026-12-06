@@ -191,12 +191,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="IntelliPlan">
-  <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
-  {# Favicon = the IntelliPlan logo. Several sizes so browsers, bookmarks and
-     tabs all pick a crisp source instead of falling back to a default. #}
-  <link rel="icon" type="image/png" sizes="512x512" href="/static/icons/icon-512.png">
-  <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
-  <link rel="shortcut icon" href="/static/icons/icon-192.png">
+  {% include "partials/favicons.html" %}
   {# Single viewport tag lives at the top of <head>; duplicate removed. #}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile.css') }}?v={{ asset_v }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/ip-async.css') }}?v={{ asset_v }}">
@@ -655,7 +650,7 @@ body {
 {% if active_page in _app_pages %}
 <aside class="app-side" aria-label="Primary navigation">
   <a href="/" class="side-logo" aria-label="IntelliPlan home">
-    <div class="logo-icon"><img src="/static/icons/icon-192.png" alt="IntelliPlan logo"></div>
+    <div class="logo-icon"><img src="/static/icons/brand-mark.svg" alt="IntelliPlan logo"></div>
     <span class="logo-text">Intelli<span>Plan</span></span>
   </a>
   <button type="button" class="side-quick-add" id="sideQuickAdd" aria-label="Quick add a task">
@@ -794,7 +789,7 @@ body {
 <header>
   <a href="/" class="logo" aria-label="IntelliPlan home">
     <div class="logo-icon">
-      <img src="/static/icons/icon-192.png" alt="IntelliPlan">
+      <img src="/static/icons/brand-mark.svg" alt="IntelliPlan">
     </div>
     <span class="logo-text">Intelli<span>Plan</span></span>
   </a>

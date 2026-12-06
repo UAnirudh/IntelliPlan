@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en">
 <head>
+  {% include "partials/favicons.html" %}
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow, noarchive">
   <title>IntelliPlan | Homepage preview</title>
-  <link rel="icon" href="/static/icons/icon-192.png">
   <link rel="stylesheet" href="{{ url_for('founder_home_preview', asset='design.css') }}">
   <script defer src="{{ url_for('founder_home_preview', asset='motion.js') }}"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/site-material.css') }}?v={{ asset_v }}">
@@ -17,7 +17,7 @@
   <a class="skip" href="#main">Skip to content</a>
   <header class="masthead">
     <nav class="navbar" aria-label="Main">
-      <a class="brand" href="#home" aria-label="IntelliPlan home"><img src="/static/icons/icon-192.png" width="34" height="34" alt=""><span>IntelliPlan</span></a>
+      <a class="brand" href="#home" aria-label="IntelliPlan home"><img src="/static/icons/brand-mark.svg" width="34" height="34" alt=""><span>IntelliPlan</span></a>
       <div class="nav-links">
         <span class="nav-highlight" aria-hidden="true"></span>
         <a href="#home" aria-current="location">Home</a>
