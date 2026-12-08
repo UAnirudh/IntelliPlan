@@ -232,10 +232,23 @@ def _plan_events(schedule_data: Mapping[str, Any], zone, private: bool, link: st
 def _due_events(due_items: Iterable[Mapping[str, Any]], today: date, private: bool,
                 calendar_id: str) -> list[list[str]]:
     seen: set[tuple[str, str, str]] = set()
+    seen_identities: set[tuple[str, ...]] = set()
     events = []
     first = today - timedelta(days=DUE_LOOKBACK_DAYS)
     last = today + timedelta(days=DUE_LOOKAHEAD_DAYS)
-    for item in due_items or []:
+    items = list(due_items or [])
+    def identity(item):
+        value = item.get('identity') if isinstance(item, Mapping) else None
+        return value if isinstance(value, tuple) and len(value) == 4 and all(isinstance(v, str) for v in value) and value[0] and value[1] else None
+
+    # Plan blocks may repeat the same assignment; prefer identifiable source
+    # records while retaining the legacy fallback for rows without source IDs.
+    identified = {
+        (str(item.get('title') or '').strip().lower(), str(item.get('course') or '').strip().lower(),
+         str(item.get('due_date') or '')[:10])
+        for item in items if isinstance(item, Mapping) and identity(item)
+    }
+    for item in items:
         if not isinstance(item, Mapping):
             continue
         try:
@@ -249,16 +262,22 @@ def _due_events(due_items: Iterable[Mapping[str, Any]], today: date, private: bo
         if not title:
             continue
         key = (title.lower(), course.lower(), due.isoformat())
-        if key in seen:
-            continue
-        seen.add(key)
+        source_identity = identity(item)
+        if source_identity:
+            if source_identity in seen_identities:
+                continue
+            seen_identities.add(source_identity)
+        else:
+            if key in seen or key in identified:
+                continue
+            seen.add(key)
         summary = "Assignment due" if private else f"Due: {_label(title, course)}"
         # All-day and transparent: a deadline is a marker, not a meeting,
         # and must not show the student as busy all day to anyone who can
         # see their free/busy.
         events.append([
             "BEGIN:VEVENT",
-            f"UID:{_uid('due', calendar_id, *key)}",
+            f"UID:{_uid('due-source', calendar_id, ''.join(f'{len(v)}:{v}' for v in source_identity)) if source_identity else _uid('due', calendar_id, *key)}",
             f"DTSTART;VALUE=DATE:{due.strftime('%Y%m%d')}",
             f"DTEND;VALUE=DATE:{(due + timedelta(days=1)).strftime('%Y%m%d')}",
             f"SUMMARY:{ics_escape(summary)}",

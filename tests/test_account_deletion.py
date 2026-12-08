@@ -339,6 +339,8 @@ def test_deleting_an_account_removes_the_user_and_their_rows(ctx):
     ))
     app_module.db.session.commit()
 
+    app_module._lms_cache_put(user_id, [{'title': 'Synthetic cached task'}])
+    app_module._lms_calendar_cache_put(user_id, [{'title': 'Synthetic cached deadline'}])
     with app_module.app.test_request_context():
         from flask_login import login_user
 
@@ -347,6 +349,8 @@ def test_deleting_an_account_removes_the_user_and_their_rows(ctx):
 
     payload = response[0] if isinstance(response, tuple) else response
     assert payload.get_json()["status"] == "ok", payload.get_json()
+    assert app_module._lms_cache_get(user_id) is None
+    assert app_module._lms_calendar_cache_get(user_id) is None
 
     app_module.db.session.expire_all()
     assert app_module.User.query.filter_by(id=user_id).first() is None

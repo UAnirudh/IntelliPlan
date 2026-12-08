@@ -189,6 +189,42 @@ def test_due_event_uid_is_scoped_to_subscription_and_stable_across_fetches():
     assert uid("first") != uid("second")
 
 
+def test_distinct_source_deadlines_keep_stable_private_uids_and_do_not_duplicate_plan_rows():
+    first = {"title": "Lab", "course": "Chem", "due_date": "2026-10-05",
+             "identity": ("canvas", "synthetic-id-1", "7", "https://example.test/private")}
+    second = {**first, "identity": ("canvas", "synthetic-id-2", "7", "https://example.test/private")}
+    plan_data = {"schedule": [{"date": "2026-10-01", "blocks": [
+        {"block_id": "study", "assignment": "Lab", "course": "Chem", "due_date": "2026-10-05",
+         "time_slot": "4:00 PM - 5:00 PM"}]}]}
+    def deadlines(rows):
+        calendar = plan_feed.build_plan_calendar(plan_data, rows, now=NOW, calendar_id='fixture')
+        assert 'synthetic-id' not in calendar and 'example.test/private' not in calendar
+        return [event for event in events(calendar) if 'CATEGORIES:Deadline' in event]
+
+    original = deadlines([first, second, first])
+    reversed_rows = deadlines([second, first])
+    uids = lambda rows: {re.search(r'^UID:(.*)\r$', event, re.M)[1] for event in rows}
+    assert len(original) == 2 and len(uids(original)) == 2
+    assert uids(original) == uids(reversed_rows)
+
+
+@pytest.mark.parametrize('source,identity', [
+    ('canvas', '12'), ('schoology', '12'), ('google_classroom', 'gc-12'),
+    ('blackboard', 'bb-7-12'), ('moodle', 'mdl-12'), ('notion', 'n-12'), ('todoist', 't-12'),
+])
+def test_deadline_source_identity_distinguishes_provider_rows(source, identity):
+    from intelliplan.services.lms_sync import deadline_identity
+    row = {'source': source, 'id': identity, 'course_id': '7'}
+    assert deadline_identity(row) != deadline_identity({**row, 'id': identity + '-other'})
+    assert deadline_identity(row) != deadline_identity({**row, 'source': 'another-provider'})
+
+
+@pytest.mark.parametrize('identity', ['', 'gc-', 'mdl-', 'bb-7-', True, None])
+def test_missing_provider_ids_are_not_treated_as_reliable(identity):
+    from intelliplan.services.lms_sync import deadline_identity
+    assert deadline_identity({'source': 'blackboard', 'id': identity}) is None
+
+
 def test_due_dates_are_all_day_transparent_and_deduped():
     items = [{"title": "Essay; draft, v2\nnotes", "course": "English", "due_date": "2026-10-03"},
              {"title": "Lab", "course": "Chem", "due_date": "2026-10-05"},
@@ -251,6 +287,7 @@ def user_id():
         db.session.add(user)
         db.session.commit()
         uid = user.id
+        App.invalidate_lms_cache_for_user(uid)
         today = date.today()
         data = {"schedule": [{"date": today.isoformat(), "blocks": [
             {"block_id": "d1-b1", "assignment": "Bio reading", "course": "Biology",
@@ -260,6 +297,7 @@ def user_id():
                                   due_date=(today + timedelta(days=3)).isoformat()))
         db.session.commit()
     yield uid
+    App.invalidate_lms_cache_for_user(uid)
     with App.app.app_context():
         for model in (CalendarFeedToken, LinkedAccount, ManualTask, SavedSchedule):
             model.query.filter_by(user_id=uid).delete(synchronize_session=False)
@@ -721,7 +759,7 @@ def test_calendar_cache_read_failure_does_not_publish_partial_feed(client, user_
     import App
 
     due_date = (date.today() + timedelta(days=2)).isoformat()
-    monkeypatch.setattr(App, '_lms_cache_get', lambda uid: [
+    monkeypatch.setattr(App, '_lms_calendar_cache_get', lambda uid: [
         {'title': 'Synthetic deadline', 'course': 'Math', 'due_date': due_date}])
     login(client, user_id)
     path = feed_path(create(client)['urls'])
@@ -731,12 +769,83 @@ def test_calendar_cache_read_failure_does_not_publish_partial_feed(client, user_
     def unavailable(uid):
         raise RuntimeError('synthetic private diagnostic')
 
-    monkeypatch.setattr(App, '_lms_cache_get', unavailable)
+    monkeypatch.setattr(App, '_lms_calendar_cache_get', unavailable)
     failed = client.get(path, headers={'If-None-Match': before.headers['ETag']})
     assert failed.status_code == 503 and 'no-store' in failed.headers['Cache-Control']
     assert 'BEGIN:VCALENDAR' not in failed.get_data(as_text=True)
     assert 'synthetic private diagnostic' not in failed.get_data(as_text=True)
     assert client.get('/api/calendar/feed').json['issue'] == {'code': 'unavailable'}
+
+
+def test_canvas_feed_keeps_same_named_assignments_distinct_after_due_date_change(client, user_id, monkeypatch):
+    import App
+    import canvas_helper
+
+    with App.app.app_context():
+        App.linked_accounts_repository().create_active(user_id, 'Synthetic school', 'canvas', {
+            'canvas_url': 'https://canvas.example.test', 'canvas_token': 'synthetic-token'})
+    state = {'due': (date.today() + timedelta(days=3)).isoformat(), 'calls': 0}
+    monkeypatch.setattr(canvas_helper, 'fetch_assignment_overview',
+                        lambda *a, **k: ([{'id': 7, 'name': 'Science'}], set()))
+
+    def assignments(*args, **kwargs):
+        state['calls'] += 1
+        return ({7: [{'id': ident, 'course_id': 7, 'name': 'Synthetic lab',
+                      'due_at': state['due'] + 'T12:00:00Z'} for ident in (11, 12)]}, True)
+
+    monkeypatch.setattr(canvas_helper, 'fetch_course_assignment_lists', assignments)
+    with App.app.app_context():
+        planner_rows = App.collect_lms_assignments_for_user(user_id, observe_grade_pulse=False)
+    assert len([row for row in planner_rows if row.get('title') == 'Synthetic lab']) == 1
+    login(client, user_id)
+    path = feed_path(create(client)['urls'])
+    before = client.get(path)
+    assert before.status_code == 200
+
+    def deadline_uids(response):
+        matches = [event for event in events(unfold(response.get_data(as_text=True)))
+                   if 'SUMMARY:Due: Synthetic lab (Science)' in event]
+        return {re.search(r'^UID:(.*)\r$', event, re.M)[1] for event in matches}
+
+    original_uids = deadline_uids(before)
+    assert len(original_uids) == 2
+    cached = client.get(path)
+    assert deadline_uids(cached) == original_uids and state['calls'] == 2
+    state['due'] = (date.today() + timedelta(days=5)).isoformat()
+    App.invalidate_lms_cache_for_user(user_id)
+    after = client.get(path, headers={'If-None-Match': before.headers['ETag']})
+    assert after.status_code == 200 and deadline_uids(after) == original_uids
+    assert 'DTSTART;VALUE=DATE:' + state['due'].replace('-', '') in after.get_data(as_text=True)
+
+
+@pytest.mark.parametrize('source', ['classroom', 'blackboard', 'moodle'])
+def test_connected_lms_same_named_deadlines_remain_distinct(client, user_id, monkeypatch, source):
+    import App
+    from types import SimpleNamespace
+
+    due = (date.today() + timedelta(days=3)).isoformat()
+    def rows(*args, **kwargs):
+        return [{'id': source + '-' + str(ident), 'course_id': '7', 'title': 'Synthetic lab',
+                 'course': 'Science', 'due_date': due} for ident in (11, 12)]
+    if source == 'classroom':
+        monkeypatch.setattr(App, '_classroom_access_token_for', lambda uid: ('synthetic', object()))
+        monkeypatch.setattr(App, '_classroom_fetch_assignments', rows)
+    elif source == 'blackboard':
+        monkeypatch.setattr(App, '_blackboard_access_token_for', lambda uid: (
+            'synthetic', SimpleNamespace(institution_url='https://example.test', bb_user_id='1')))
+        monkeypatch.setattr(App, '_blackboard_fetch_assignments', rows)
+    else:
+        original_grants = App.lms_grants
+        grant = SimpleNamespace(moodle_url='https://example.test', ws_token='synthetic', moodle_user_id='1')
+        monkeypatch.setattr(App, 'lms_grants', lambda name: SimpleNamespace(get=lambda uid: grant)
+                            if name == 'moodle' else original_grants(name))
+        monkeypatch.setattr(App, '_moodle_fetch_assignments', rows)
+    login(client, user_id)
+    response = client.get(feed_path(create(client)['urls']))
+    matches = [event for event in events(unfold(response.get_data(as_text=True)))
+               if 'SUMMARY:Due: Synthetic lab (Science)' in event]
+    assert response.status_code == 200 and len(matches) == 2
+    assert len({re.search(r'^UID:(.*)\r$', event, re.M)[1] for event in matches}) == 2
 
 
 def test_calendar_refreshes_canvas_after_cache_expiry_and_rejects_partial_sync(client, user_id, monkeypatch):
@@ -747,7 +856,7 @@ def test_calendar_refreshes_canvas_after_cache_expiry_and_rejects_partial_sync(c
     with App.app.app_context():
         App.linked_accounts_repository().create_active(user_id, 'Synthetic school', 'canvas', {
             'canvas_url': 'https://canvas.example.test', 'canvas_token': 'synthetic-token'})
-    monkeypatch.setattr(App, '_LMS_CACHE', {})
+    monkeypatch.setattr(App, '_LMS_CALENDAR_CACHE', {})
     state = {'calls': 0, 'complete': True, 'due': (date.today() + timedelta(days=3)).isoformat()}
     monkeypatch.setattr(canvas_helper, 'fetch_assignment_overview',
                         lambda *a, **k: ([{'id': 7, 'name': 'Geometry'}], set()))
@@ -802,7 +911,7 @@ def test_calendar_does_not_cache_a_failed_lms_refresh(client, user_id, monkeypat
     with App.app.app_context():
         App.linked_accounts_repository().create_active(user_id, 'Synthetic school', 'schoology', {
             'schoology_key': 'synthetic', 'schoology_secret': 'synthetic'})
-    monkeypatch.setattr(App, '_LMS_CACHE', {})
+    monkeypatch.setattr(App, '_LMS_CALENDAR_CACHE', {})
 
     def failed(*args):
         raise RuntimeError('synthetic failure')
@@ -812,7 +921,7 @@ def test_calendar_does_not_cache_a_failed_lms_refresh(client, user_id, monkeypat
     path = feed_path(create(client)['urls'])
     response = client.get(path)
     assert response.status_code == 503
-    assert App._lms_cache_get(user_id) is None
+    assert App._lms_calendar_cache_get(user_id) is None
     due = (date.today() + timedelta(days=2)).isoformat()
     monkeypatch.setattr(schoology_helper, 'get_schoology_assignments', lambda *a: [
         {'id': '1', 'title': 'Synthetic reading', 'course': 'English', 'due_date': due}])
@@ -828,7 +937,7 @@ def test_calendar_rejects_a_partial_schoology_page_and_recovers(client, user_id,
     with App.app.app_context():
         App.linked_accounts_repository().create_active(user_id, 'Synthetic school', 'schoology', {
             'schoology_key': 'synthetic', 'schoology_secret': 'synthetic'})
-    monkeypatch.setattr(App, '_LMS_CACHE', {})
+    monkeypatch.setattr(App, '_LMS_CALENDAR_CACHE', {})
     state = {'partial': False}
     due = (date.today() + timedelta(days=2)).isoformat() + ' 18:00:00'
 
@@ -847,7 +956,7 @@ def test_calendar_rejects_a_partial_schoology_page_and_recovers(client, user_id,
     state['partial'] = True
     failed = client.get(path, headers={'If-None-Match': before.headers['ETag']})
     assert failed.status_code == 503 and 'no-store' in failed.headers['Cache-Control']
-    assert App._lms_cache_get(user_id) is None
+    assert App._lms_calendar_cache_get(user_id) is None
     state['partial'] = False
     recovered = client.get(path)
     assert recovered.status_code == 200 and 'Due: Synthetic reading (English)' in unfold(recovered.get_data(as_text=True))
@@ -864,7 +973,7 @@ def test_calendar_propagates_connector_partial_signal(client, user_id, monkeypat
         incomplete()
         return []
 
-    monkeypatch.setattr(App, '_LMS_CACHE', {})
+    monkeypatch.setattr(App, '_LMS_CALENDAR_CACHE', {})
     if source in {'studentvue', 'hac', 'calendar_feed'}:
         credentials = {
             'studentvue': {'sv_district_url': 'https://example.test', 'sv_username': 'synthetic', 'sv_password': 'synthetic'},
@@ -902,7 +1011,7 @@ def test_calendar_propagates_connector_partial_signal(client, user_id, monkeypat
     path = feed_path(create(client)['urls'])
     response = client.get(path)
     assert response.status_code == 503 and 'no-store' in response.headers['Cache-Control']
-    assert App._lms_cache_get(user_id) is None
+    assert App._lms_calendar_cache_get(user_id) is None
 
 
 @pytest.mark.parametrize('source', ['blackboard', 'moodle'])
@@ -911,7 +1020,7 @@ def test_calendar_refreshes_all_pages_and_rejects_later_failure(client, user_id,
     from types import SimpleNamespace
     from datetime import datetime, timezone
 
-    monkeypatch.setattr(App, '_LMS_CACHE', {})
+    monkeypatch.setattr(App, '_LMS_CALENDAR_CACHE', {})
     state = {'fail': False}
     due = date.today() + timedelta(days=3)
     if source == 'blackboard':
@@ -957,7 +1066,7 @@ def test_calendar_refreshes_all_pages_and_rejects_later_failure(client, user_id,
     state['fail'] = True
     failed = client.get(path, headers={'If-None-Match': before.headers['ETag']})
     assert failed.status_code == 503 and 'no-store' in failed.headers['Cache-Control']
-    assert App._lms_cache_get(user_id) is None
+    assert App._lms_calendar_cache_get(user_id) is None
     state['fail'] = False
     recovered = client.get(path)
     assert recovered.status_code == 200 and expected in unfold(recovered.get_data(as_text=True))

@@ -10997,6 +10997,7 @@ def _account_delete_impl():
             "status": "error",
             "message": "Could not delete your account right now. Try again or email uanirudh0811@gmail.com.",
         }), 500
+    invalidate_lms_cache_for_user(user_id)
     try:
         remove_uploads(quarantine for _, quarantine in staged_uploads)
     except OSError:
@@ -11038,6 +11039,8 @@ def _native_account_delete_impl(user_id, store, *, pending_token=None):
     if not deleted:
         restore_uploads(staged)
         return flask.jsonify({'status': 'error', 'message': 'Account or approval link no longer valid.'}), 404
+
+    invalidate_lms_cache_for_user(user_id)
 
     def clear_own_session():
         if current_user.is_authenticated and int(current_user.id) == int(user_id):
@@ -13923,6 +13926,7 @@ def notion_complete_task():
 # move this to Redis later.
 
 _LMS_CACHE: dict[int, tuple[float, list[dict]]] = {}
+_LMS_CALENDAR_CACHE: dict[int, tuple[float, list[dict]]] = {}
 _LMS_CACHE_TTL_SECONDS = 300  # 5 minutes
 
 
@@ -13944,10 +13948,28 @@ def _lms_cache_put(user_id: int, data: list[dict]) -> None:
     _LMS_CACHE[user_id] = (_time.time(), data)
 
 
+def _lms_calendar_cache_get(user_id: int) -> list[dict] | None:
+    import time as _time
+    entry = _LMS_CALENDAR_CACHE.get(user_id)
+    if not entry:
+        return None
+    ts, data = entry
+    if _time.time() - ts > _LMS_CACHE_TTL_SECONDS:
+        _LMS_CALENDAR_CACHE.pop(user_id, None)
+        return None
+    return data
+
+
+def _lms_calendar_cache_put(user_id: int, data: list[dict]) -> None:
+    import time as _time
+    _LMS_CALENDAR_CACHE[user_id] = (_time.time(), data)
+
+
 def invalidate_lms_cache_for_user(user_id: int) -> None:
     """Force the next render to re-fetch from upstream. Called when the
     user creates/dismisses/edits a manual task or finishes an LMS connect."""
     _LMS_CACHE.pop(user_id, None)
+    _LMS_CALENDAR_CACHE.pop(user_id, None)
 
 
 def _notion_planner_stamp(grant):
@@ -14010,7 +14032,7 @@ def _scheduler_assignments_for_user(user_id, *, include_waiting=False, use_cache
     return rows
 
 
-def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, include_waiting: bool = False, sync_status=None, include_canvas_resources: bool = False, observe_grade_pulse: bool = True) -> list[dict]:
+def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, include_waiting: bool = False, sync_status=None, include_canvas_resources: bool = False, observe_grade_pulse: bool = True, preserve_distinct: bool = False) -> list[dict]:
     """Return canonical LMS-source task dicts for the given user.
 
     Pulls live data from Canvas / StudentVue / Schoology / Classroom /
@@ -14064,7 +14086,7 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
     if not all(permissions.values()):
         invalidate_lms_cache_for_user(user_id)
     if use_cache and all(permissions.values()):
-        cached = _lms_cache_get(user_id)
+        cached = _lms_calendar_cache_get(user_id) if preserve_distinct else _lms_cache_get(user_id)
         if cached is not None:
             from intelliplan.api.todoist import filter_assignments
             cached = filter_assignments(owner, cached)
@@ -14272,6 +14294,7 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
         app.logger.warning("Todoist sync unavailable (%s)", type(exc).__name__)
 
     # Deduplicate (title + course + due_date)
+    from intelliplan.services.lms_sync import deadline_identity
     seen = set()
     deduped = []
     for t in tasks:
@@ -14279,7 +14302,10 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
         course = (t.get("course") or "").strip().lower()
         due_date = (t.get("due_date") or "").strip()
         source, task_id = t.get('source'), t.get('id')
-        if source in {'notion', 'todoist'} and task_id:
+        identity = deadline_identity(t) if preserve_distinct else None
+        if identity:
+            key = ('identity', *identity)
+        elif source in {'notion', 'todoist'} and task_id:
             key = (source, str(task_id))
         else:
             key = (title, course, due_date)
@@ -14316,7 +14342,10 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
             sync_status["canvas_incomplete"] = not canvas_complete
             sync_status["canvas_checklist_incomplete"] = canvas_checklist_incomplete
     if use_cache and canvas_complete and not canvas_checklist_incomplete and not source_incomplete and all(permissions.values()) and all(latest.values()):
-        _lms_cache_put(user_id, deduped)
+        if preserve_distinct:
+            _lms_calendar_cache_put(user_id, deduped)
+        else:
+            _lms_cache_put(user_id, deduped)
     # A fresh fetch (a cache hit returned above) is a sync Grade Pulse should
     # see. This is also the path its background pull uses.
     try:
@@ -20815,9 +20844,11 @@ def parent_deny():
             if response.status_code != 200:
                 return response
         else:
+            denied_user_id = user.id
             PolicyAcknowledgement.query.filter_by(user_id=user.id).delete(synchronize_session=False)
             db.session.delete(user)
             db.session.commit()
+            invalidate_lms_cache_for_user(denied_user_id)
         print("[coppa] pending account removed")
     except Exception as _e:
         if native_store is None:

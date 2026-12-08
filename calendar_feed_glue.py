@@ -166,7 +166,7 @@ def _calendar_plan(user_id: int) -> dict:
     return data
 
 
-def _due_items(user_id: int) -> list[dict[str, str]]:
+def _due_items(user_id: int) -> list[dict[str, Any]]:
     """Collect the owner's due dates, refreshing LMS data when needed.
 
     A fresh LMS cache avoids unnecessary upstream calls. On a cache miss,
@@ -174,25 +174,28 @@ def _due_items(user_id: int) -> list[dict[str, str]]:
     process-local cache look like deleted deadlines to calendar clients.
     """
     from App import ManualTask, collect_lms_assignments_for_user
+    from intelliplan.services.lms_sync import deadline_identity
 
-    items: list[dict[str, str]] = []
+    items: list[dict[str, Any]] = []
     # A failed authoritative task read must not look like an empty task list:
     # subscription clients could remove deadlines from a successful response.
     for t in ManualTask.query.filter_by(user_id=user_id, done=False).all():
         if t.due_date:
-            items.append({"title": t.title, "course": t.course or "", "due_date": t.due_date})
+            items.append({"title": t.title, "course": t.course or "", "due_date": t.due_date,
+                          "identity": ("manual", str(t.id), "", "")})
     # The collector rechecks owner policy and connection filters on cache
     # hits, and refreshes from connected sources on a cache miss.
     sync_status = {}
     rows = collect_lms_assignments_for_user(
-        user_id, use_cache=True, sync_status=sync_status, observe_grade_pulse=False)
+        user_id, use_cache=True, sync_status=sync_status, observe_grade_pulse=False, preserve_distinct=True)
     if any(sync_status.get(key) for key in ('canvas_incomplete', 'canvas_checklist_incomplete', 'source_incomplete')):
         raise RuntimeError('LMS sync incomplete')
     for t in rows:
         if isinstance(t, dict) and t.get("due_date"):
             items.append({"title": str(t.get("title") or ""),
                           "course": str(t.get("course") or ""),
-                          "due_date": str(t.get("due_date"))})
+                          "due_date": str(t.get("due_date")),
+                          "identity": deadline_identity(t)})
     return items
 
 

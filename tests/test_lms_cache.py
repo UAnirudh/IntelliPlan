@@ -16,9 +16,12 @@ import pytest
 # to exercise the cache invariants. If they move, this test should move too.
 from App import (
     _LMS_CACHE,
+    _LMS_CALENDAR_CACHE,
     _LMS_CACHE_TTL_SECONDS,
     _lms_cache_get,
     _lms_cache_put,
+    _lms_calendar_cache_get,
+    _lms_calendar_cache_put,
     invalidate_lms_cache_for_user,
 )
 
@@ -27,8 +30,10 @@ from App import (
 def _reset_cache():
     """Each test starts with a clean cache."""
     _LMS_CACHE.clear()
+    _LMS_CALENDAR_CACHE.clear()
     yield
     _LMS_CACHE.clear()
+    _LMS_CALENDAR_CACHE.clear()
 
 
 def test_cache_miss_returns_none():
@@ -48,6 +53,23 @@ def test_cache_isolated_per_user():
     _lms_cache_put(2, [{"title": "B"}])
     assert _lms_cache_get(1)[0]["title"] == "A"
     assert _lms_cache_get(2)[0]["title"] == "B"
+
+
+def test_calendar_cache_is_separate_and_invalidated_with_planner_cache():
+    _lms_cache_put(1, [{"id": "one"}])
+    _lms_calendar_cache_put(1, [{"id": "one"}, {"id": "two"}])
+    _lms_calendar_cache_put(2, [{"id": "other"}])
+    assert len(_lms_cache_get(1)) == 1
+    assert len(_lms_calendar_cache_get(1)) == 2
+    invalidate_lms_cache_for_user(1)
+    assert _lms_cache_get(1) is None and _lms_calendar_cache_get(1) is None
+    assert _lms_calendar_cache_get(2)[0]["id"] == "other"
+
+
+def test_expired_calendar_cache_is_evicted():
+    _LMS_CALENDAR_CACHE[7] = (0.0, [{"title": "stale"}])
+    assert _lms_calendar_cache_get(7) is None
+    assert 7 not in _LMS_CALENDAR_CACHE
 
 
 def test_invalidate_busts_cache():
