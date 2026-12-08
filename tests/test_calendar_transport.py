@@ -149,6 +149,7 @@ def test_graph_redirect_is_an_error_without_reading_response_body(monkeypatch, s
 
 
 def test_best_effort_outlook_stops_without_a_sixth_page_request(monkeypatch):
+    monkeypatch.setattr(outlook, '_planning_calendar_ids', lambda token: ['fixture'])
     fetch = Mock(return_value={'value': [], '@odata.nextLink': outlook.GRAPH + '/me/calendarView?$skip=1'})
     monkeypatch.setattr(outlook, 'graph_get', fetch)
     assert outlook.busy_minutes_by_date({}, date(2026, 10, 16)) == {}
@@ -157,6 +158,7 @@ def test_best_effort_outlook_stops_without_a_sixth_page_request(monkeypatch):
 
 @pytest.mark.parametrize('strict', [False, True])
 def test_calendar_view_rejects_invalid_paging_before_fetching_it(monkeypatch, strict):
+    monkeypatch.setattr(outlook, '_planning_calendar_ids', lambda token: ['fixture'])
     fetch = Mock(return_value={'value': [], '@odata.nextLink': outlook.GRAPH + 'evil/me'})
     monkeypatch.setattr(outlook, 'graph_get', fetch)
     if strict:

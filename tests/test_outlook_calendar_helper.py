@@ -29,6 +29,7 @@ def test_auth_url_requests_calendar_write_and_offline_access(monkeypatch):
 
 
 def test_busy_calendar_view_is_translated_to_local_minutes(monkeypatch):
+    monkeypatch.setattr(outlook, '_planning_calendar_ids', lambda token: ['fixture'])
     monkeypatch.setattr(outlook.requests, "get", lambda *a, **k: _Response({"value": [{
         "start": {"dateTime": "2026-03-02T18:00:00"},
         "end": {"dateTime": "2026-03-02T19:30:00"}, "isAllDay": False,
@@ -38,8 +39,9 @@ def test_busy_calendar_view_is_translated_to_local_minutes(monkeypatch):
 
 
 def test_iana_zone_tracks_dst_and_preserves_all_day_dates(monkeypatch):
+    monkeypatch.setattr(outlook, '_planning_calendar_ids', lambda token: ['fixture'])
     requested = []
-    def calendar_view(token, start, end):
+    def calendar_view(token, start, end, **kwargs):
         requested.append((start, end))
         return [
             {'start': {'dateTime': '2026-11-02T20:00:00'},
@@ -56,7 +58,8 @@ def test_iana_zone_tracks_dst_and_preserves_all_day_dates(monkeypatch):
 
 
 def test_repeated_hour_and_cross_zone_all_day_boundaries(monkeypatch):
-    monkeypatch.setattr(outlook, '_calendar_view', lambda *args: [
+    monkeypatch.setattr(outlook, '_planning_calendar_ids', lambda token: ['fixture'])
+    monkeypatch.setattr(outlook, '_calendar_view', lambda *args, **kwargs: [
         {'start': {'dateTime': '2026-11-01T08:30:00'},
          'end': {'dateTime': '2026-11-01T09:15:00'}},
         {'isAllDay': True, 'start': {'dateTime': '2026-11-02T05:00:00'},
@@ -103,6 +106,7 @@ def test_graph_naive_datetime_uses_its_declared_zone(name, expected):
 
 
 def test_windows_all_day_event_blocks_its_whole_local_day_across_dst(monkeypatch):
+    monkeypatch.setattr(outlook, '_planning_calendar_ids', lambda token: ['fixture'])
     monkeypatch.setattr(outlook, 'graph_get', Mock(return_value={'value': [{
         'isAllDay': True, 'showAs': 'busy',
         'start': {'dateTime': '2026-11-01T00:00:00.0000000', 'timeZone': 'Pacific Standard Time'},
@@ -115,6 +119,7 @@ def test_windows_all_day_event_blocks_its_whole_local_day_across_dst(monkeypatch
 
 
 def test_unknown_event_timezone_cannot_be_claimed_as_verified_free_time(monkeypatch):
+    monkeypatch.setattr(outlook, '_planning_calendar_ids', lambda token: ['fixture'])
     monkeypatch.setattr(outlook, 'graph_get', Mock(return_value={'value': [{
         'start': {'dateTime': '2026-11-02T12:30:00', 'timeZone': 'Unknown/Private'},
         'end': {'dateTime': '2026-11-02T13:30:00', 'timeZone': 'Unknown/Private'},
@@ -124,6 +129,7 @@ def test_unknown_event_timezone_cannot_be_claimed_as_verified_free_time(monkeypa
 
 
 def test_cancelled_and_free_events_do_not_block_even_if_zone_is_unknown(monkeypatch):
+    monkeypatch.setattr(outlook, '_planning_calendar_ids', lambda token: ['fixture'])
     event = {'start': {'dateTime': '2026-11-02T12:30:00', 'timeZone': 'Unknown/Private'},
              'end': {'dateTime': '2026-11-02T13:30:00', 'timeZone': 'Unknown/Private'}}
     monkeypatch.setattr(outlook, 'graph_get', Mock(return_value={'value': [
@@ -257,3 +263,20 @@ def test_iana_and_windows_exports_identify_the_same_utc_event(monkeypatch):
     outlook.export_schedule({}, _export_fixture(), tz_name='America/Los_Angeles')
     assert sent[0]['transactionId'] == sent[1]['transactionId']
     assert sent[0]['start'] == sent[1]['start'] == {'dateTime': '2026-10-23T23:30:00', 'timeZone': 'UTC'}
+
+
+def test_strict_planning_reads_each_outlook_calendar(monkeypatch):
+    def fake(token, path, params=None):
+        if path == '/me/calendars':
+            return {'value': [{'id': 'first-fixture'}, {'id': 'second-fixture'}]}
+        elif path == '/me/calendars/first-fixture/calendarView':
+            return {'value': [{'start': {'dateTime': '2026-12-02T10:00:00', 'timeZone': 'UTC'}, 'end': {'dateTime': '2026-12-02T11:00:00', 'timeZone': 'UTC'}}]}
+        elif path == '/me/calendars/second-fixture/calendarView':
+            return {'value': [{'start': {'dateTime': '2026-12-02T14:00:00', 'timeZone': 'UTC'}, 'end': {'dateTime': '2026-12-02T15:00:00', 'timeZone': 'UTC'}}]}
+        else:
+            raise AssertionError(f"Unexpected path: {path}")
+
+    monkeypatch.setattr(outlook, 'graph_get', fake)
+    result = outlook.busy_minutes_by_date({'access_token': 'synthetic'}, date(2026, 12, 2), days=1, require_complete=True)
+    assert (600, 660) in result[date(2026, 12, 2)]
+    assert (840, 900) in result[date(2026, 12, 2)]

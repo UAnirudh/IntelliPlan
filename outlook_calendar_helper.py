@@ -15,7 +15,7 @@ import json
 import os
 import re
 from datetime import date, datetime, timedelta, timezone
-from urllib.parse import unquote, urlencode, urlsplit
+from urllib.parse import quote, unquote, urlencode, urlsplit
 from uuid import NAMESPACE_URL, uuid5
 
 import requests
@@ -184,9 +184,65 @@ def profile(token: dict) -> dict:
     return graph_get(token, "/me", {"$select": "displayName,mail,userPrincipalName"})
 
 
+def _planning_calendar_ids(token):
+    path = '/me/calendars'
+    params = {'$select': 'id', '$top': '250'}
+    seen_next_links = set()
+    result_ids = set()
+
+    for _ in range(50):
+        response = graph_get(token, path, params)
+
+        if not isinstance(response, dict):
+            raise ValueError('Outlook calendar availability is incomplete.')
+
+        if 'error' in response:
+            raise ValueError('Outlook calendar availability is incomplete.')
+
+        if 'value' not in response:
+            raise ValueError('Outlook calendar availability is incomplete.')
+
+        value = response['value']
+        if not isinstance(value, list):
+            raise ValueError('Outlook calendar availability is incomplete.')
+
+        for item in value:
+            if not isinstance(item, dict):
+                raise ValueError('Outlook calendar availability is incomplete.')
+            if 'id' not in item:
+                raise ValueError('Outlook calendar availability is incomplete.')
+            item_id = item['id']
+            if not isinstance(item_id, str) or not item_id:
+                raise ValueError('Outlook calendar availability is incomplete.')
+            if len(item_id) > 1024:
+                raise ValueError('Outlook calendar availability is incomplete.')
+            result_ids.add(item_id)
+
+        next_link = response.get('@odata.nextLink')
+
+        if next_link is None:
+            return list(result_ids)
+
+        if not isinstance(next_link, str) or not next_link:
+            raise ValueError('Outlook calendar availability is incomplete.')
+
+        if next_link in seen_next_links:
+            raise ValueError('Outlook calendar availability is incomplete.')
+
+        seen_next_links.add(next_link)
+
+        if not _graph_url(next_link):
+            raise ValueError('Outlook calendar availability is incomplete.')
+
+        path = next_link
+        params = None
+
+    raise ValueError('Outlook calendar availability is incomplete.')
+
+
 def _calendar_view(token: dict, start_utc: datetime, end_utc: datetime,
                    select: str = "subject,start,end,isAllDay,showAs,isCancelled,originalStartTimeZone,originalEndTimeZone",
-                   max_pages: int = 5, require_complete: bool = False) -> list[dict]:
+                   max_pages: int = 5, require_complete: bool = False, calendar_id: str | None = None) -> list[dict]:
     """Every event instance in a UTC window, following Graph's paging.
 
     ``calendarView`` (not ``events``) because it expands recurring series
@@ -199,7 +255,8 @@ def _calendar_view(token: dict, start_utc: datetime, end_utc: datetime,
         "$select": select, "$top": "250", "$orderby": "start/dateTime",
     }
     out: list[dict] = []
-    data = graph_get(token, "/me/calendarView", params)
+    path = "/me/calendars/" + quote(calendar_id, safe="") + "/calendarView" if calendar_id is not None else "/me/calendarView"
+    data = graph_get(token, path, params)
     for page in range(max_pages):
         if require_complete and (not isinstance(data, dict) or data.get('error')
                                  or not isinstance(data.get('value'), list)
@@ -236,7 +293,7 @@ def busy_minutes_by_date(token: dict, start_date: date, days: int = 14,
                          utc_offset_minutes: int = 0,
                          tz_name: str | None = None,
                          require_complete: bool = False) -> dict[date, list[tuple[int, int]]]:
-    """Read the calendar view once and return local wall-clock busy ranges.
+    """Read all Outlook calendar views and return local wall-clock busy ranges.
 
     The window is the student's local days converted to UTC. It used to send
     local midnight as if it were UTC, so a student at UTC-7 lost the last
@@ -247,7 +304,9 @@ def busy_minutes_by_date(token: dict, start_date: date, days: int = 14,
     local_start = datetime.combine(start_date, datetime.min.time())
     local_end = local_start + timedelta(days=max(1, min(60, int(days or 1))))
     utc_start, utc_end = to_utc(local_start, tz_name, offset), to_utc(local_end, tz_name, offset)
-    events = _calendar_view(token, utc_start, utc_end, **({'require_complete': True} if require_complete else {}))
+    events = []
+    for calendar_id in _planning_calendar_ids(token):
+        events.extend(_calendar_view(token, utc_start, utc_end, calendar_id=calendar_id, require_complete=require_complete))
     out: dict[date, list[tuple[int, int]]] = {}
     for event in events:
         if not _is_busy(event):
