@@ -174,6 +174,10 @@
       accounts = data.accounts || [];
       appendOptions(fields.account, 'Choose an account', accounts, row => row.name + ' · ' + (row.provider === 'google' ? 'Google' : 'Outlook'));
       status.textContent = accounts.length ? '' : 'Connect a calendar in Settings to edit its events.';
+      if (accounts.length === 1) {
+        fields.account.value = '0';
+        await loadCalendars();
+      }
     } catch (error) { if (request === generation) status.textContent = error.message; }
     finally { if (request === generation) setBusy(false); }
   }
@@ -192,6 +196,10 @@
       fields.calendar.replaceChildren(new Option('Choose a calendar', ''));
       (data.calendars || []).forEach(row => fields.calendar.add(new Option(row.name, row.id)));
       status.textContent = data.calendars.length ? '' : 'No writable calendars were found.';
+      if (Array.isArray(data.calendars) && data.calendars.length === 1) {
+        fields.calendar.value = data.calendars[0].id;
+        await loadEvents();
+      }
     } catch (error) { if (request === generation) status.textContent = error.message; }
     finally { if (request === generation) setBusy(false); }
   }

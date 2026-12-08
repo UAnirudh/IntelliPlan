@@ -72,6 +72,43 @@ def browser_page():
         browser.close()
 
 
+def test_one_account_and_calendar_are_selected_but_not_an_event(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.wait_for_function("document.querySelector('[name=event]').options.length === 2")
+    assert page.locator("[name=account]").input_value() == "0"
+    assert page.locator("[name=calendar]").input_value() == "primary"
+    assert page.locator("[name=event]").input_value() == ""
+    assert page.locator("[name=event]").is_enabled()
+    assert not calls
+
+
+def test_multiple_accounts_require_selection(browser_page):
+    page, calls = browser_page
+    page.route("**/api/calendar/editor/accounts", lambda route: route.fulfill(
+        content_type="application/json", body=json.dumps({"accounts": [
+            {"id": "1", "name": "First", "provider": "google"},
+            {"id": "2", "name": "Second", "provider": "outlook"}]})))
+    page.locator("summary").click()
+    page.wait_for_function("document.querySelector('[name=account]').options.length === 3")
+    assert page.locator("[name=account]").input_value() == ""
+    assert page.locator("[name=calendar]").input_value() == ""
+    assert not calls
+
+
+def test_multiple_calendars_require_selection(browser_page):
+    page, calls = browser_page
+    page.route("**/api/calendar/editor/calendars**", lambda route: route.fulfill(
+        content_type="application/json", body=json.dumps({"calendars": [
+            {"id": "primary", "name": "Personal"}, {"id": "other", "name": "School"}]})))
+    page.locator("summary").click()
+    page.wait_for_function("document.querySelector('[name=calendar]').options.length === 3")
+    assert page.locator("[name=account]").input_value() == "0"
+    assert page.locator("[name=calendar]").input_value() == ""
+    assert page.locator("[name=event]").input_value() == ""
+    assert not calls
+
+
 def test_review_precedes_one_selected_occurrence_write(browser_page):
     page, calls = browser_page
     page.locator("summary").click()
