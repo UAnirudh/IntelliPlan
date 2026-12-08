@@ -1,4 +1,4 @@
-from flask import Blueprint, current_app, request, jsonify, session
+from flask import Blueprint, current_app, g, request, jsonify, session
 from flask_login import current_user
 from adaptive_tutor.pedagogy import QUESTION_LED_GUIDANCE
 from plani_safety import SafetyUnavailable, context_window
@@ -128,12 +128,33 @@ def _llm_chat(model, messages, temperature=0.7, max_tokens=512, response_format=
     )
 
 chatbot_bp = Blueprint('chatbot', __name__)
+EXTENSION_TUTOR_ENDPOINT = 'chatbot.extension_tutor'
+
+
+def extension_tutor_user():
+    """Resolve credentials only for the cookieless companion tutor endpoint."""
+    if request.endpoint != EXTENSION_TUTOR_ENDPOINT:
+        return None
+    cookie_names = (current_app.config['SESSION_COOKIE_NAME'],
+                    current_app.config.get('REMEMBER_COOKIE_NAME', 'remember_token'))
+    if any(name in request.cookies for name in cookie_names):
+        return None
+    if 'extension_tutor_actor' not in g:
+        from App import get_extension_user
+
+        parts = request.headers.get('Authorization', '').split()
+        token = parts[1] if len(parts) == 2 and parts[0].lower() == 'bearer' else None
+        g.extension_tutor_actor = get_extension_user(token)
+    return g.extension_tutor_actor
 
 
 @chatbot_bp.after_request
 def _ai_guest_cookie(response):
     """Hand a guest the signed device id the firewall minted for them, so the
     next call counts against the same subject instead of a fresh one."""
+    if request.endpoint == EXTENSION_TUTOR_ENDPOINT:
+        response.headers['Cache-Control'] = 'no-store'
+        return response
     try:
         if request.path.startswith('/api/tutor/assignment'):
             response.headers['Cache-Control'] = 'no-store, private'
@@ -1623,6 +1644,33 @@ def _premium_tutor_turn(system_messages, recent, skip_clarify):
 
 @chatbot_bp.route('/api/tutor', methods=['POST'])
 def tutor():
+    return _tutor_turn()
+
+
+@chatbot_bp.post('/api/extension/tutor')
+def extension_tutor():
+    user = extension_tutor_user()
+    if user is None or not current_user.is_authenticated or current_user.get_id() != user.get_id():
+        return jsonify(error='authentication_required'), 401
+
+    if request.content_length is not None and request.content_length > 32_000:
+        return jsonify(error='invalid_messages', reply='Send a shorter text message.'), 400
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or set(data) - {'messages', 'conversation_id'}:
+        return jsonify(error='invalid_messages', reply='Send one text message.'), 400
+    messages = data.get('messages')
+    message = messages[0] if isinstance(messages, list) and len(messages) == 1 else None
+    if (not isinstance(message, dict) or set(message) != {'role', 'content'}
+            or message['role'] != 'user' or not isinstance(message['content'], str)
+            or not message['content'].strip() or len(message['content']) > 4_000):
+        return jsonify(error='invalid_messages', reply='Send one text message of up to 4,000 characters.'), 400
+    convo_id = data.get('conversation_id')
+    if 'conversation_id' in data and (type(convo_id) is not int or not 0 < convo_id <= 2_147_483_647):
+        return jsonify(error='invalid_conversation'), 400
+    return _tutor_turn(extension=True)
+
+
+def _tutor_turn(*, extension=False):
     quota_reservation = None
     try:
         data = request.get_json()
@@ -1639,6 +1687,16 @@ def tutor():
         if not incoming_messages:
             return jsonify({'error': 'No messages provided'}), 400
 
+        convo_id = data.get('conversation_id')
+        convo_row = _get_conversation(convo_id) if extension and convo_id else None
+        if extension:
+            if convo_id and convo_row is None:
+                return jsonify(error='conversation_not_found'), 404
+            from intelliplan.learning import policy
+            from intelliplan.learning.enforcement import protected_reply
+            if policy.effective(current_user)['assessment_protection']:
+                return protected_reply()
+
         # Cost and abuse gate runs before the monthly reservation. Invalid or
         # blocked requests must not spend a student's free tutor messages.
         decision = ai_firewall.guard(
@@ -1651,8 +1709,8 @@ def tutor():
         memory_row = _load_tutor_memory()
         profile = _safe_json(memory_row.get('profile_json'), _default_tutor_profile())
 
-        convo_id = data.get('conversation_id')
-        convo_row = _get_conversation(int(convo_id)) if convo_id else None
+        if not extension and convo_id:
+            convo_row = _get_conversation(int(convo_id))
         stored_messages = _safe_json((convo_row or {}).get('messages_json'), []) if convo_row else []
         messages = _merge_tutor_messages(stored_messages, incoming_messages)
 

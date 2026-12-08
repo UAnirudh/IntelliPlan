@@ -1,0 +1,343 @@
+import { createAccountService } from './account.ts';
+import { createStudyService, STUDY_ALARM } from './study.ts';
+import { newPairing, pairedCode } from './pairing.ts';
+import { createStudyScheduler, SCHEDULE_ALARM, SCHEDULE_NOTICE } from './study-schedule.ts';
+import { askTutor, TUTOR_MAX_QUESTION } from './tutor.ts';
+import { changeSession, deadline, reconcile, startSession } from './clock.ts';
+import type { FocusSession } from './clock.ts';
+import {
+  ACTIVE_STUDY_URL, DEFAULT_SETTINGS, SETTINGS_KEY, TIMER_KEY,
+} from './protocol.ts';
+import type { AccountCommand, AccountState, ScheduleCommand, ScheduledStudy, StudyCommand, TimerCommand, TimerSettings, TimerState, TutorCommand } from './protocol.ts';
+
+const ALARM = 'focus-timer';
+const NOTICE = 'focus-timer-done';
+const storageRestricted = chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })
+  .then(() => true, () => false);
+const trustedStorage = {
+  async get(key: string) {
+    if (!(await storageRestricted)) throw new Error('Trusted storage is unavailable.');
+    return chrome.storage.local.get(key);
+  },
+  async set(values: Record<string, unknown>) {
+    if (!(await storageRestricted)) throw new Error('Trusted storage is unavailable.');
+    return chrome.storage.local.set(values);
+  },
+  async remove(key: string) {
+    if (!(await storageRestricted)) throw new Error('Trusted storage is unavailable.');
+    return chrome.storage.local.remove(key);
+  },
+};
+const account = createAccountService(trustedStorage, fetch);
+const study = createStudyService({
+  getToken: account.getToken,
+  storage: trustedStorage,
+  request: fetch,
+  now: Date.now,
+  schedule: async (when) => {
+    if (when === null) await chrome.alarms.clear(STUDY_ALARM);
+    else await chrome.alarms.create(STUDY_ALARM, { when });
+  },
+});
+
+const scheduler = createStudyScheduler({
+  getToken: account.getToken,
+  command: study.command,
+  storage: trustedStorage,
+  now: Date.now,
+  uuid: () => crypto.randomUUID(),
+  schedule: async (when) => {
+    if (when === null) await chrome.alarms.clear(SCHEDULE_ALARM);
+    else await chrome.alarms.create(SCHEDULE_ALARM, { when });
+  },
+  notify: async () => {
+    await chrome.notifications.create(SCHEDULE_NOTICE, {
+      type: 'basic',
+      iconUrl: 'icons/icon-128.png',
+      title: 'Active Study started',
+      message: 'Your scheduled IntelliPlan session is open.',
+    });
+  },
+  openResource: async (url) => { await chrome.tabs.create({ url, active: false }); },
+});
+
+let timerQueue = Promise.resolve();
+let accountQueue = Promise.resolve();
+
+function queueTimer<T>(operation: () => Promise<T>): Promise<T> {
+  const next = timerQueue.then(operation);
+  timerQueue = next.then(() => undefined, () => undefined);
+  return next;
+}
+
+function queueAccount<T>(operation: () => Promise<T>): Promise<T> {
+  const next = accountQueue.then(operation);
+  accountQueue = next.then(() => undefined, () => undefined);
+  return next;
+}
+
+async function readTimer(): Promise<TimerState> {
+  const data = await chrome.storage.local.get([TIMER_KEY, SETTINGS_KEY]);
+  return {
+    session: (data[TIMER_KEY] as FocusSession | undefined) ?? null,
+    settings: (data[SETTINGS_KEY] as TimerSettings | undefined) ?? DEFAULT_SETTINGS,
+  };
+}
+
+async function refreshTimerUi(session: FocusSession | null): Promise<void> {
+  const startsAt = session?.runningSince;
+  const scheduled = startsAt != null && startsAt > Date.now();
+  const when = scheduled ? startsAt : session ? deadline(session) : null;
+  const alarm = await chrome.alarms.get(ALARM);
+  if (when === null) {
+    if (alarm) await chrome.alarms.clear(ALARM);
+  } else if (alarm?.scheduledTime !== when) {
+    await chrome.alarms.create(ALARM, { when });
+  }
+  await Promise.all([
+    chrome.action.setBadgeBackgroundColor({ color: '#17473c' }),
+    chrome.action.setBadgeText({
+      text: session?.endedAs === 'elapsed' ? 'Done' : scheduled ? 'Set' : when !== null ? 'On' : '',
+    }),
+  ]);
+}
+
+async function finishExpired(state: TimerState, now: number): Promise<TimerState> {
+  if (!state.session) return state;
+  const session = reconcile(state.session, now);
+  if (session === state.session) return state;
+
+  // Persist completion before notifying so a later worker run cannot repeat it.
+  await chrome.storage.local.set({ [TIMER_KEY]: session });
+  if (session.remind) {
+    await chrome.notifications.create(NOTICE, {
+      type: 'basic',
+      iconUrl: 'icons/icon-128.png',
+      title: 'Focus timer complete',
+      message: 'Your IntelliPlan focus timer ended.',
+    }).catch(() => undefined);
+  }
+  return { ...state, session };
+}
+
+async function doTimer(command: TimerCommand): Promise<TimerState> {
+  const now = Date.now();
+  let state = await finishExpired(await readTimer(), now);
+  const { session } = state;
+
+  if (command.type === 'timer.start') {
+    if (session && !session.endedAs) throw new Error('Finish the current timer before starting another.');
+    const next = startSession(command, now, crypto.randomUUID());
+    state = { session: next, settings: { minutes: command.minutes, remind: command.remind } };
+    await chrome.storage.local.set({ [TIMER_KEY]: next, [SETTINGS_KEY]: state.settings });
+    await chrome.notifications.clear(NOTICE).catch(() => undefined);
+  } else if ('id' in command && session?.id === command.id) {
+    if (command.type === 'timer.clear' || command.type === 'timer.cancel') {
+      const scheduled = session.runningSince !== null && session.runningSince > now;
+      if (command.type === 'timer.cancel' ? !scheduled : !session.endedAs) {
+        throw new Error('This timer has already changed.');
+      }
+      await chrome.storage.local.remove(TIMER_KEY);
+      await chrome.notifications.clear(NOTICE).catch(() => undefined);
+      state = { ...state, session: null };
+    } else {
+      const action = command.type === 'timer.pause' ? 'pause' : command.type === 'timer.resume' ? 'resume' : 'finish';
+      const changed = changeSession(session, action, now);
+      if (changed !== session) await chrome.storage.local.set({ [TIMER_KEY]: changed });
+      state = { ...state, session: changed };
+    }
+  }
+  await refreshTimerUi(state.session);
+  return state;
+}
+
+function restoreTimer() {
+  void queueTimer(() => doTimer({ type: 'timer.read' })).catch(() => undefined);
+}
+
+function timerCommand(message: Record<string, unknown>): TimerCommand | null {
+  switch (message.type) {
+    case 'timer.read':
+      return { type: message.type };
+    case 'timer.start':
+      if (typeof message.title !== 'string' || typeof message.minutes !== 'number' ||
+          typeof message.remind !== 'boolean' || (message.startsAt !== null && typeof message.startsAt !== 'number')) return null;
+      return { type: message.type, title: message.title, minutes: message.minutes, remind: message.remind, startsAt: message.startsAt };
+    case 'timer.pause':
+    case 'timer.resume':
+    case 'timer.finish':
+    case 'timer.clear':
+    case 'timer.cancel':
+      return typeof message.id === 'string' ? { type: message.type, id: message.id } : null;
+    default:
+      return null;
+  }
+}
+
+function accountCommand(message: Record<string, unknown>): AccountCommand | null {
+  switch (message.type) {
+    case 'account.read':
+    case 'account.disconnect':
+    case 'account.pair':
+      return { type: message.type };
+    case 'account.connect':
+      if (typeof message.email !== 'string' || !message.email || message.email.length > 320 ||
+          typeof message.password !== 'string' || !message.password || message.password.length > 1024) return null;
+      return { type: message.type, email: message.email, password: message.password };
+    default:
+      return null;
+  }
+}
+
+function studyAssignment(value: unknown): ScheduledStudy['assignment'] {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const item = value as Record<string, unknown>;
+  if (typeof item.course !== 'string' || typeof item.dueDate !== 'string') return undefined;
+  return {
+    taskId: typeof item.taskId === 'string' ? item.taskId.slice(0, 128) : undefined,
+    course: item.course.slice(0, 256),
+    dueDate: /^\d{4}-\d{2}-\d{2}$/.test(item.dueDate) ? item.dueDate : '',
+  };
+}
+
+function isStudyMinutes(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 300;
+}
+
+function scheduleCommand(message: Record<string, unknown>): ScheduleCommand | null {
+  switch (message.type) {
+    case 'schedule.read':
+      return { type: message.type };
+    case 'schedule.clear':
+      return typeof message.id === 'string' ? { type: message.type, id: message.id } : null;
+    case 'schedule.create':
+      if (typeof message.title !== 'string' || typeof message.startsAt !== 'number' ||
+          !isStudyMinutes(message.minutes)) return null;
+      return {
+        type: message.type,
+        title: message.title,
+        startsAt: message.startsAt,
+        minutes: message.minutes,
+        assignment: studyAssignment(message.assignment),
+        resourceUrl: typeof message.resourceUrl === 'string' ? message.resourceUrl : undefined,
+        openResource: message.openResource === true,
+      };
+    default:
+      return null;
+  }
+}
+
+function tutorCommand(message: Record<string, unknown>): TutorCommand | null {
+  if (message.type !== 'tutor.ask' || typeof message.question !== 'string') return null;
+  const question = message.question.trim();
+  if (!question || question.length > TUTOR_MAX_QUESTION) return null;
+  const conversationId = message.conversationId;
+  if (conversationId !== undefined &&
+      (typeof conversationId !== 'number' || !Number.isSafeInteger(conversationId) || conversationId <= 0)) return null;
+  return { type: message.type, question, conversationId };
+}
+
+async function doTutor(command: TutorCommand) {
+  const token = await account.getToken();
+  const result = await askTutor(command, token);
+  return token === await account.getToken() ? result : { status: 'unauthenticated' };
+}
+
+function studyCommand(message: Record<string, unknown>): StudyCommand | null {
+  switch (message.type) {
+    case 'study.read':
+      return { type: message.type };
+    case 'study.start': {
+      if (typeof message.title !== 'string' || !isStudyMinutes(message.minutes)) return null;
+      const assignment = studyAssignment(message.assignment);
+      return { type: message.type, title: message.title, minutes: message.minutes, assignment };
+    }
+    case 'study.pause':
+    case 'study.resume':
+    case 'study.finish':
+      if (typeof message.id !== 'number' || !Number.isSafeInteger(message.id) || message.id <= 0) return null;
+      return message.type === 'study.finish'
+        ? typeof message.completed === 'boolean' ? { type: message.type, id: message.id, completed: message.completed } : null
+        : { type: message.type, id: message.id };
+    default:
+      return null;
+  }
+}
+
+async function pairAccount(): Promise<AccountState> {
+  if (!(await storageRestricted)) return { status: 'pair-unavailable' };
+  try {
+    const id = chrome.runtime.id;
+    const { url, verifier, state } = await newPairing(id);
+    const callback = await chrome.identity.launchWebAuthFlow({ url, interactive: true });
+    const code = callback ? pairedCode(callback, chrome.identity.getRedirectURL('pair'), state) : null;
+    if (!code) return { status: 'pair-incomplete' };
+    return await account.exchangePairing(id, code, verifier);
+  } catch {
+    return { status: 'pair-incomplete' };
+  }
+}
+
+async function doAccount(command: AccountCommand) {
+  switch (command.type) {
+    case 'account.read':
+      return account.read();
+    case 'account.pair':
+      await study.reset();
+      return pairAccount();
+    case 'account.connect':
+      await study.reset();
+      return account.connect(command.email, command.password);
+    case 'account.disconnect':
+      await scheduler.clear();
+      await study.reset();
+      return account.disconnect();
+  }
+}
+
+function restoreCompanion() {
+  restoreTimer();
+  void queueAccount(async () => {
+    await study.restore();
+    await scheduler.tick();
+  }).catch(() => undefined);
+}
+chrome.runtime.onInstalled.addListener(restoreCompanion);
+chrome.runtime.onStartup.addListener(restoreCompanion);
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === ALARM) restoreTimer();
+  if (alarm.name === STUDY_ALARM) void queueAccount(study.tick).catch(() => undefined);
+  if (alarm.name === SCHEDULE_ALARM) void queueAccount(scheduler.tick).catch(() => undefined);
+});
+chrome.notifications.onClicked.addListener((id) => {
+  if (id !== NOTICE && id !== SCHEDULE_NOTICE) return;
+  void chrome.tabs.create({ url: ACTIVE_STUDY_URL }).catch(() => undefined);
+  void chrome.notifications.clear(id).catch(() => undefined);
+});
+
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  const trustedPage = sender.url === chrome.runtime.getURL('popup.html') ||
+    sender.url === chrome.runtime.getURL('sidepanel.html');
+  if (sender.id !== chrome.runtime.id || !trustedPage) return;
+  if (!message || typeof message !== 'object') return;
+  const payload = message as Record<string, unknown>;
+  const timer = timerCommand(payload);
+  const accountMessage = accountCommand(payload);
+  const studyMessage = studyCommand(payload);
+  const scheduleMessage = scheduleCommand(payload);
+  const tutorMessage = tutorCommand(payload);
+  const operation = timer ? queueTimer(() => doTimer(timer))
+    : accountMessage ? queueAccount(() => doAccount(accountMessage))
+    : studyMessage ? queueAccount(() => study.command(studyMessage))
+    : scheduleMessage ? queueAccount(() => scheduler.command(scheduleMessage))
+    : tutorMessage ? doTutor(tutorMessage) : null;
+  if (!operation) {
+    respond({ ok: false, message: 'The companion could not read that action.' });
+    return;
+  }
+  void operation.then(
+    (data) => respond({ ok: true, data }),
+    () => respond({ ok: false, message: 'The companion could not save that change. Try again.' }),
+  );
+  return true;
+});

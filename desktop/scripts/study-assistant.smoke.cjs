@@ -1,0 +1,325 @@
+'use strict';
+
+// Run from desktop with: npm exec -- electron scripts/study-assistant.smoke.cjs
+// This opens a synthetic window and uses Electron's fake microphone device.
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const { mkdirSync, mkdtempSync, writeFileSync } = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { app, BrowserWindow, Tray, nativeImage, session } = require('electron');
+const { makeStudyAssistant } = require('../src/study-assistant');
+
+app.setPath('userData', mkdtempSync(path.join(os.tmpdir(), 'intelliplan-assistant-smoke-')));
+app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+app.on('window-all-closed', () => {});
+const screenshots = process.env.IP_ASSISTANT_SCREENSHOTS;
+const syntheticSource = 'Synthetic Coordinate Geometry Test Window';
+const pause = duration => new Promise(resolve => setTimeout(resolve, duration));
+const received = [];
+const studyWrites = [];
+const guard = [
+  'import json, sys',
+  'from flask import Flask',
+  'from request_guards import cross_site_violation',
+  'target, headers = json.loads(sys.argv[1])',
+  'with Flask(__name__).test_request_context(target, method="POST", headers=headers):',
+  '    print(cross_site_violation() or "")',
+].join('\n');
+
+let active;
+let concurrentStart = false;
+let supportsAtomicStart = true;
+const server = http.createServer(async (req, res) => {
+  if (req.url === '/synthetic-source') {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end('<title>' + syntheticSource + '</title><body style="background:#dae4fa;color:#123;padding:30px"><h1>Synthetic coordinate geometry</h1><p>Find the slope between (1,2) and (3,6).</p></body>');
+    return;
+  }
+  const send = (status, body) => {
+    res.writeHead(status, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(body));
+  };
+  if (!req.headers.cookie?.includes('synthetic_session=present')) {
+    send(401, { error: 'cookie_missing' });
+    return;
+  }
+  if (req.url === '/api/active/current') return send(200, { session: active, supports_atomic_start: supportsAtomicStart });
+  if (req.url === '/api/active/next') return send(200, {
+    next: { title: 'Synthetic geometry review', course: 'Synthetic Algebra', planned_minutes: 25,
+      block_id: 'geometry-block', task_id: 'geometry-task', kind: 'homework', difficulty: 'medium',
+      due_date: '2026-12-21' },
+  });
+
+  const check = spawnSync('python', ['-c', guard, JSON.stringify([
+    'http://' + req.headers.host + req.url,
+    Object.fromEntries(Object.entries(req.headers).filter(([name]) => ['origin', 'referer'].includes(name))),
+  ])], { cwd: path.resolve(__dirname, '../..'), encoding: 'utf8', timeout: 5000, windowsHide: true });
+  if (check.status !== 0 || check.stdout.trim()) {
+    send(403, { reply: check.status === 0 ? check.stdout.trim() : 'Synthetic CSRF check failed' });
+    return;
+  }
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const raw = Buffer.concat(chunks);
+  if (req.url === '/api/tutor/voice') {
+    received.push({ route: 'voice', contentType: req.headers['content-type'], length: raw.length });
+    return send(200, { text: 'Explain the synthetic parabola.' });
+  }
+  const body = JSON.parse(raw.toString('utf8'));
+  if (req.url === '/api/active/start') {
+    studyWrites.push({ route: 'start', body });
+    if (concurrentStart) {
+      concurrentStart = false;
+      active = { id: 91, title: 'Synthetic concurrent session', state: 'running', active_seconds: 12 };
+      return send(409, { error: 'session_in_progress', session: active });
+    }
+    active = { ...body, id: 92, state: 'running', active_seconds: 0, paused_seconds: 0, pause_count: 0 };
+    return send(201, { session: active });
+  }
+  if (req.url === '/api/active/92/heartbeat') {
+    studyWrites.push({ route: 'heartbeat', body });
+    active = { ...active, ...body };
+    return send(200, { session: active });
+  }
+  if (req.url === '/api/active/92/finish') {
+    studyWrites.push({ route: 'finish', body });
+    const session = { ...active, ...body, state: body.completed ? 'completed' : 'abandoned' };
+    active = null;
+    return send(200, { session });
+  }
+  if (req.url === '/api/tutor/vision') {
+    received.push({ route: 'vision', body });
+    return send(200, { reply: 'Start with rise over run.', conversation_id: 14 });
+  }
+  if (req.url === '/api/tutor') {
+    received.push({ route: 'tutor', body });
+    return send(200, { reply: 'Synthetic tutor response.', conversation_id: 14 });
+  }
+  return send(404, { error: 'unknown_route' });
+});
+
+async function until(f, description) {
+  for (let count = 0; count < 110; count++) {
+    const result = await f();
+    if (result) return result;
+    await pause(50);
+  }
+  throw new Error('Timed out waiting for ' + description);
+}
+
+async function click(window, selector) {
+  window.focus();
+  const contents = window.webContents;
+  const point = await contents.executeJavaScript(
+    '(function() { const target = document.querySelector(' + JSON.stringify(selector) + ');' +
+    'target.scrollIntoView({ block: "nearest" }); const r = target.getBoundingClientRect();' +
+    'return { x: Math.floor(r.x + r.width / 2), y: Math.floor(r.y + r.height / 2) }; })()');
+  contents.sendInputEvent({ type: 'mouseMove', ...point });
+  contents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point });
+  contents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point });
+}
+
+function script(window, source) {
+  return window.webContents.executeJavaScript(source);
+}
+
+async function setQuestion(window, question) {
+  await script(window, 'document.querySelector("#question").value = ' + JSON.stringify(question) +
+    '; document.querySelector("#question").dispatchEvent(new Event("input"));');
+}
+
+function readText(window, selector) {
+  return script(window, 'document.querySelector(' + JSON.stringify(selector) + ').textContent');
+}
+
+async function captureForReview(window, filename) {
+  if (!screenshots) return;
+  mkdirSync(screenshots, { recursive: true });
+  const result = await window.webContents.capturePage();
+  assert.ok(!result.isEmpty(), 'synthetic visual capture returned a frame');
+  const target = path.join(screenshots, filename);
+  writeFileSync(target, result.toPNG());
+  console.log('Wrote ' + target);
+}
+
+function workingSet() {
+  const kilobytes = app.getAppMetrics().reduce((sum, process) => sum + process.memory.workingSetSize, 0);
+  return Math.round(kilobytes / 1024) + ' MiB';
+}
+
+async function main() {
+  const origin = await new Promise(resolve => {
+    server.listen(0, '127.0.0.1', () => resolve('http://127.0.0.1:' + server.address().port));
+  });
+  await session.defaultSession.cookies.set({ url: origin, name: 'synthetic_session',
+    value: 'present', httpOnly: true, sameSite: 'lax' });
+  const tray = new Tray(nativeImage.createFromPath(path.resolve(__dirname,
+    '../../static/icons/icon-512.png')).resize({ width: 18, height: 18 }));
+  tray.setToolTip('Synthetic IntelliPlan test');
+  const opened = [];
+  const assistant = makeStudyAssistant({
+    origin: () => origin,
+    userAgent: () => 'IntelliPlanSyntheticDesktopTest',
+    openActive: () => opened.push('active'),
+    openTutor: () => opened.push('tutor'),
+    openLogin: () => opened.push('login'),
+    openApp: () => opened.push('app'),
+    hideBar: () => assistant.setBar(false),
+  });
+  assert.equal(BrowserWindow.getAllWindows().length, 0, 'tray-only creates no renderer');
+  await pause(750);
+  console.log('MEMORY tray only: ' + workingSet());
+
+  assistant.setBar(true);
+  const bar = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'top bar');
+  assert.ok(bar.getBounds().height <= 45, JSON.stringify(bar.getBounds()));
+  assert.equal((await script(bar, 'window.studyAssistant.plan()')).error,
+    'The study assistant is unavailable.', 'compact bar cannot access study APIs');
+  await pause(500);
+  console.log('MEMORY tray and compact bar: ' + workingSet());
+  await captureForReview(bar, 'study-bar.png');
+  await click(bar, '#open-app');
+  await until(() => opened.includes('app'), 'full app shortcut');
+  await click(bar, '#expand');
+  await until(() => bar.isVisible() && bar.getBounds().height > 140, 'expanded bar window');
+  await until(async () => (await readText(bar, '#session-title')) === 'Synthetic geometry review', 'expanded plan');
+  await pause(500);
+  console.log('MEMORY tray and expanded assistant: ' + workingSet());
+  await captureForReview(bar, 'study-assistant.png');
+  await click(bar, '#close');
+  await until(() => bar.isVisible() && bar.getBounds().height <= 45, 'return to the bar');
+  await click(bar, '#hide');
+  await until(() => bar.isDestroyed(), 'hide bar releasing renderer');
+  console.log('PASS top bar toggle, one native window, full app shortcut, compact IPC isolation, and Hide');
+  const fixture = new BrowserWindow({
+    width: 480, height: 280, x: 64, y: 64, show: true,
+    webPreferences: { sandbox: true, contextIsolation: true,
+      preload: path.resolve(__dirname, '../src/study-assistant-preload.js') },
+  });
+  await fixture.loadURL(origin + '/synthetic-source');
+  assert.equal((await script(fixture, 'window.studyAssistant.plan()')).error,
+    'The study assistant is unavailable.', 'IPC rejects another window with the same bridge');
+
+  assistant.toggle();
+  const panel = await until(() => BrowserWindow.getAllWindows()
+    .find(window => window !== fixture && window.isVisible()), 'visible panel');
+  await until(async () => (await readText(panel, '#session-title')) === 'Synthetic geometry review', 'next session');
+  active = { title: 'Synthetic orbital mechanics', state: 'paused', planned_minutes: 15 };
+  await click(panel, '#refresh-session');
+  await until(async () => (await readText(panel, '#session-title')) === active.title, 'current session');
+  assert.equal(await readText(panel, '#session-label'), 'Paused');
+  const unauthorized = await script(panel, 'navigator.mediaDevices.getUserMedia({audio:true})' +
+    '.then(stream => {stream.getTracks().forEach(track => track.stop()); return "opened"}).catch(error => error.name)');
+  assert.equal(unauthorized, 'NotAllowedError', 'microphone is denied before the Record button');
+  console.log('PASS lazy window, sandbox IPC sender guard, signed-in current/next');
+
+  active = null;
+  supportsAtomicStart = false;
+  await click(panel, '#refresh-session');
+  await until(async () => (await readText(panel, '#session-title')) === 'Synthetic geometry review', 'old server next session');
+  assert.equal(await script(panel, 'document.querySelector("#start-study").hidden'), true);
+  assert.ok((await script(panel, 'window.studyAssistant.startStudy()')).error);
+  assert.equal(studyWrites.length, 0, 'old servers cannot receive an unsafe start');
+  supportsAtomicStart = true;
+  await click(panel, '#refresh-session');
+  await until(() => script(panel, '!document.querySelector("#start-study").hidden'), 'supported start button');
+  concurrentStart = true;
+  await click(panel, '#start-study');
+  await until(async () => (await readText(panel, '#session-title')) === active?.title, 'concurrent session');
+  assert.equal(await script(panel, 'document.querySelector("#study-controls").hidden'), true);
+  assert.equal(studyWrites[0].body.if_no_active, true);
+  assert.equal(studyWrites[0].body.block_id, 'geometry-block');
+  assert.equal(studyWrites[0].body.task_id, 'geometry-task');
+  assert.equal(studyWrites[0].body.focus_enabled, false);
+
+  active = null;
+  await click(panel, '#refresh-session');
+  await until(() => script(panel, '!document.querySelector("#start-study").hidden'), 'new start button');
+  await click(panel, '#start-study');
+  await until(async () => (await readText(panel, '#session-label')) === 'In progress', 'started timer');
+  await until(async () => (await readText(panel, '#session-timer')) === '00:01', 'elapsed study time');
+  await click(panel, '#pause-study');
+  await until(async () => (await readText(panel, '#session-label')) === 'Paused', 'paused on server');
+  const pauseWrite = studyWrites.at(-1);
+  assert.equal(pauseWrite.body.pause_count, 1);
+  assert.ok(pauseWrite.body.active_seconds >= 1);
+  assert.equal(pauseWrite.body.paused_seconds, 0);
+  await until(() => script(panel, 'document.querySelector(".conversation-starters").getBoundingClientRect().bottom <= ' +
+    'document.querySelector("#question").getBoundingClientRect().top'), 'paused layout above composer');
+  await captureForReview(panel, 'study-assistant-paused.png');
+  await pause(1100);
+  await click(panel, '#pause-study');
+  await until(async () => (await readText(panel, '#session-label')) === 'In progress', 'resumed on server');
+  assert.equal(studyWrites.at(-1).body.state, 'running');
+  assert.ok(studyWrites.at(-1).body.paused_seconds >= 1);
+  await click(panel, '#finish-study');
+  await until(() => script(panel, '!document.querySelector("#finish-confirmation").hidden'), 'finish confirmation');
+  assert.equal(studyWrites.at(-1).route, 'heartbeat');
+  await click(panel, '#complete-study');
+  await until(async () => studyWrites.at(-1).route === 'finish' &&
+    (await readText(panel, '#session-label')) === 'Up next', 'finished session');
+  assert.equal(studyWrites.at(-1).body.completed, true);
+  console.log('PASS capability-gated atomic start, conflict recovery, real elapsed time, pause/resume and confirmed finish');
+
+  const firstQuestion = '<b>Explain synthetic geometry</b>';
+  await setQuestion(panel, firstQuestion);
+  await click(panel, '#send');
+  await until(async () => (await readText(panel, '#conversation')).includes('Synthetic tutor response.'), 'text reply');
+  assert.equal(received[0].route, 'tutor');
+  assert.equal(received[0].body.messages[0].content, firstQuestion);
+  assert.equal(await script(panel, 'document.querySelector("#conversation b") === null'), true);
+  console.log('PASS cookie-authenticated text POST and real CSRF guard');
+
+  await click(panel, '#mic');
+  await until(async () => (await readText(panel, '#mic-label')) === 'Stop recording', 'microphone recording');
+  await pause(600);
+  await click(panel, '#mic');
+  await until(() => script(panel, '!document.querySelector("#voice-preview").hidden'), 'voice clip review');
+  assert.equal(received.length, 1, 'recording stays on device until transcription');
+  await click(panel, '#transcribe');
+  await until(() => script(panel, 'document.querySelector("#question").value.includes("synthetic parabola")'), 'transcribed draft');
+  assert.equal(received[1].route, 'voice');
+  assert.match(received[1].contentType, /^multipart\/form-data; boundary=/);
+  assert.ok(received[1].length > 200);
+  console.log('PASS explicit fake microphone, preview, and cookie-authenticated multipart transcription');
+
+  await click(panel, '#screen');
+  const fixtureSource = await until(() => script(panel,
+    'Array.from(document.querySelector("#screen-source").options).find(o => o.textContent === ' +
+    JSON.stringify(syntheticSource) + ')?.value'), 'synthetic window source');
+  assert.match(fixtureSource, /^window:/);
+  await script(panel, 'document.querySelector("#screen-source").value = ' + JSON.stringify(fixtureSource) +
+    '; document.querySelector("#screen-source").dispatchEvent(new Event("change"));');
+  await click(panel, '#capture');
+  await until(() => script(panel, 'document.querySelector("#snapshot").naturalWidth > 0'), 'local screenshot');
+  assert.equal(received.length, 2, 'screenshot stays on device until Ask Plani');
+  await click(panel, '#send');
+  await until(() => received.some(call => call.route === 'vision'), 'vision request');
+  const vision = received.find(call => call.route === 'vision').body;
+  assert.equal(vision.source, 'tab_snapshot');
+  assert.equal(vision.image_mime, 'image/jpeg');
+  assert.match(vision.image_b64, /^\/9j\//);
+  assert.equal(vision.conversation_id, 14);
+  await until(async () => (await readText(panel, '#conversation')).includes('Start with rise over run.'), 'vision reply');
+  console.log('PASS explicitly selected synthetic window, local screenshot review, and policy-tagged vision POST');
+
+  panel.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  await until(() => panel.isDestroyed(), 'Escape releasing renderer');
+  assert.equal(BrowserWindow.getAllWindows().length, 1);
+  console.log('PASS overlay destroyed on Escape');
+  assistant.toggle();
+  const reopened = await until(() => BrowserWindow.getAllWindows()
+    .find(window => window !== fixture && window.isVisible()), 'reopened panel');
+  await click(reopened, '#open-active');
+  await until(() => opened.includes('active'), 'Active Study handoff');
+  assert.ok(reopened.isDestroyed());
+  console.log('PASS Active Study handoff');
+  tray.destroy();
+}
+
+app.whenReady().then(main).then(
+  () => { server.close(); app.exit(0); },
+  error => { console.error(error); server.close(); app.exit(1); },
+);

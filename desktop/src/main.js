@@ -23,12 +23,13 @@
 
 const {
   app, BrowserWindow, Tray, Menu, shell, Notification,
-  globalShortcut, ipcMain, nativeImage, dialog, powerMonitor,
+  globalShortcut, ipcMain, nativeImage, dialog, powerMonitor, screen, session,
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const updater = require('./updater');
+const { makeStudyAssistant } = require('./study-assistant');
 const { getLoginStartupStatus, isBackgroundLoginLaunch, setLoginStartup } = require('./login-startup');
 
 // ── Configuration ───────────────────────────────────────────────────
@@ -46,15 +47,25 @@ function targetOrigin() {
 }
 
 const POLL_INTERVAL_MS = 60_000;      // how often the tray refreshes "what's next"
-let backgroundLoginLaunch = false;
 const SHORTCUT_START_SESSION = 'CommandOrControl+Shift+S';
 // Capture a task from any application: "chem quiz fri" and back to work.
 const SHORTCUT_QUICK_ADD = 'CommandOrControl+Shift+A';
+const SHORTCUT_STUDY_ASSISTANT = 'CommandOrControl+Shift+Space';
 
 let mainWindow = null;
 let tray = null;
 let pollTimer = null;
 let quitting = false;
+const studyAssistant = makeStudyAssistant({
+  origin: targetOrigin,
+  userAgent,
+  openActive: returnToActive,
+  openTutor: () => openPath('/tutor'),
+  openPlanner: () => openPath('/command-center'),
+  openLogin: () => openPath('/login'),
+  openApp: showWindow,
+  hideBar: () => setStudyBar(false),
+});
 
 // ── Tiny settings store ─────────────────────────────────────────────
 // A few kilobytes of JSON in userData. Deliberately not a dependency:
@@ -81,8 +92,10 @@ function writeSetting(key, value) {
     const next = { ...readSettings(), [key]: value };
     fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
     fs.writeFileSync(settingsPath(), JSON.stringify(next, null, 2));
+    return true;
   } catch (err) {
     console.warn('[settings] write failed:', err.message);
+    return false;
   }
 }
 
@@ -104,6 +117,7 @@ function iconPath(name) {
   const candidates = [
     process.resourcesPath ? path.join(process.resourcesPath, name) : null,
     path.join(__dirname, '..', 'build', name),
+    name === 'icon.png' ? path.join(__dirname, '..', '..', 'static', 'icons', 'icon-512.png') : null,
   ];
   for (const candidate of candidates) {
     if (candidate && fs.existsSync(candidate)) return candidate;
@@ -145,7 +159,7 @@ function createWindow() {
   // Show only once painted. Electron's default is a white flash while the
   // page loads, which on a dark theme looks like a bug.
   mainWindow.once('ready-to-show', () => {
-    if (!backgroundLoginLaunch) mainWindow.show();
+    mainWindow.show();
   });
 
   mainWindow.loadURL(targetOrigin(), { userAgent: userAgent() });
@@ -162,6 +176,11 @@ function createWindow() {
     persistBounds();
   });
 
+  // The panel's transient conversation belongs to the current web session.
+  // Clear it before the web view can start a new sign-in or change account.
+  mainWindow.webContents.on('did-start-navigation', event => {
+    if (event.isMainFrame && !event.isSameDocument) studyAssistant.dismiss();
+  });
   mainWindow.on('resize', persistBounds);
   mainWindow.on('move', persistBounds);
 
@@ -246,7 +265,15 @@ function attachNavigationGuards(win) {
       startGoogleSignIn();
       return;
     }
-    if (isInternal(url)) return;
+    if (isInternal(url)) {
+      const destination = new URL(url);
+      if (destination.origin === origin && destination.pathname === '/active' &&
+          studyAssistant.hasManagedSession()) {
+        event.preventDefault();
+        openActive();
+      }
+      return;
+    }
     event.preventDefault();
     shell.openExternal(url);
   });
@@ -284,10 +311,13 @@ function attachOfflineHandling(win) {
     win.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
   });
 
-  ipcMain.handle('app:retry', () => {
-    win.loadURL(targetOrigin(), { userAgent: userAgent() });
-  });
 }
+
+ipcMain.handle('app:retry', (event) => {
+  if (mainWindow && event.sender === mainWindow.webContents) {
+    mainWindow.loadURL(targetOrigin(), { userAgent: userAgent() });
+  }
+});
 
 function offlinePage(reason, url) {
   const safe = String(reason).replace(/[<>&]/g, '');
@@ -363,6 +393,7 @@ function refreshTrayMenu(next) {
     ...updateItems,
     { label: 'Start study session', accelerator: SHORTCUT_START_SESSION, click: openActive },
     { label: 'Quick add task…', accelerator: SHORTCUT_QUICK_ADD, click: openQuickAdd },
+    ...studyAssistantMenuItems(),
     { label: 'Open IntelliPlan', click: showWindow },
     { label: 'Scheduler', click: () => openPath('/scheduler') },
     { type: 'separator' },
@@ -392,7 +423,50 @@ function openPath(pathname) {
 }
 
 function openActive() {
-  openPath('/active');
+  studyAssistant.handoff().then(result => {
+    if (result.error) studyAssistant.releaseSession();
+    returnToActive(result.managed || Boolean(result.error));
+  });
+}
+
+function returnToActive(reload = false) {
+  const url = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.getURL() : '';
+  if (!reload && url && new URL(url).origin === targetOrigin() && new URL(url).pathname === '/active') showWindow();
+  else openPath('/active');
+}
+
+function studyAssistantMenuItems() {
+  const registered = globalShortcut.isRegistered(SHORTCUT_STUDY_ASSISTANT);
+  return [
+    { label: 'Study Assistant', ...(registered ? { accelerator: SHORTCUT_STUDY_ASSISTANT } : {}),
+      click: studyAssistant.toggle },
+    { label: 'Show Study Bar', type: 'checkbox', checked: readSetting('studyBar') !== false,
+      click: item => setStudyBar(item.checked) },
+    { label: 'Enable Study Assistant shortcut', type: 'checkbox', checked: registered,
+      click: item => setStudyAssistantShortcut(item.checked) },
+  ];
+}
+
+function setStudyBar(enabled) {
+  if (writeSetting('studyBar', enabled)) studyAssistant.setBar(enabled);
+  buildMenu();
+  refreshTrayMenu(lastNext);
+}
+
+function setStudyAssistantShortcut(enabled) {
+  if (enabled && !globalShortcut.register(SHORTCUT_STUDY_ASSISTANT, studyAssistant.toggle)) {
+    dialog.showMessageBox({
+      type: 'info', title: 'Study Assistant shortcut',
+      message: 'Another app is using this shortcut.',
+      detail: 'Open Study Assistant from the IntelliPlan menu or tray.',
+    });
+  } else if (writeSetting('studyAssistantShortcut', enabled)) {
+    if (!enabled) globalShortcut.unregister(SHORTCUT_STUDY_ASSISTANT);
+  } else if (enabled) {
+    globalShortcut.unregister(SHORTCUT_STUDY_ASSISTANT);
+  }
+  buildMenu();
+  refreshTrayMenu(lastNext);
 }
 
 // Quick add is the web app's own palette (static/js/ip-quickadd.js): the
@@ -489,25 +563,20 @@ async function completeGoogleSignIn(code) {
 
 // ── "What's next" polling ───────────────────────────────────────────
 //
-// Runs in the renderer's session so it carries the signed-in cookie, then
-// hands the answer back here. Doing the fetch in the main process would need
-// the cookie jar copied out, which is both fiddly and a good way to leak a
-// session token into a log line.
-
+// Use the default session's cookie jar directly. A background login can
+// keep the tray updated without starting the web renderer.
 async function pollNext() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!tray) return;
   try {
-    const result = await mainWindow.webContents.executeJavaScript(
-      `fetch('/api/active/next', { credentials: 'same-origin' })
-         .then(r => r.ok ? r.json() : null)
-         .then(d => d && d.next ? JSON.stringify(d.next) : null)
-         .catch(() => null)`,
-      true,
-    );
-    refreshTrayMenu(result ? JSON.parse(result) : null);
+    const response = await session.defaultSession.fetch(targetOrigin() + '/api/active/next', {
+      credentials: 'include', redirect: 'error', cache: 'no-store',
+      headers: { Accept: 'application/json', 'User-Agent': userAgent() },
+      signal: AbortSignal.timeout(8_000),
+    });
+    const plan = response.ok ? await response.json() : null;
+    refreshTrayMenu(plan?.next || null);
   } catch {
-    // A window that is mid-navigation cannot run script. Not worth logging
-    // once a minute.
+    // The next polling interval will retry a temporary network failure.
   }
 }
 
@@ -689,6 +758,7 @@ function buildMenu() {
       submenu: [
         { label: 'Start Study Session', accelerator: SHORTCUT_START_SESSION, click: openActive },
         { label: 'Quick Add Task…', accelerator: SHORTCUT_QUICK_ADD, click: openQuickAdd },
+        ...studyAssistantMenuItems(),
         { type: 'separator' },
         isMac ? { role: 'close' } : { role: 'quit' },
       ],
@@ -745,7 +815,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(() => {
-    backgroundLoginLaunch = isBackgroundLoginLaunch(process.argv, app, process.platform);
+    const backgroundLoginLaunch = isBackgroundLoginLaunch(process.argv, app, process.platform);
 
     // Claim intelliplan:// ourselves rather than trusting the installer to
     // have done it. Google sign-in now depends on this handler existing —
@@ -758,9 +828,15 @@ if (!app.requestSingleInstanceLock()) {
       app.setAsDefaultProtocolClient('intelliplan');
     }
 
-    createWindow();
+    if (readSetting('studyAssistantShortcut') === true) {
+      globalShortcut.register(SHORTCUT_STUDY_ASSISTANT, studyAssistant.toggle);
+    }
     createTray();
+    if (!backgroundLoginLaunch || !tray) createWindow();
     buildMenu();
+    studyAssistant.setBar(readSetting('studyBar') !== false);
+    screen.on('display-removed', studyAssistant.reposition);
+    screen.on('display-metrics-changed', studyAssistant.reposition);
 
     globalShortcut.register(SHORTCUT_START_SESSION, openActive);
     globalShortcut.register(SHORTCUT_QUICK_ADD, openQuickAdd);
@@ -778,19 +854,27 @@ if (!app.requestSingleInstanceLock()) {
     });
 
     pollTimer = setInterval(pollNext, POLL_INTERVAL_MS);
-    setTimeout(pollNext, 8_000);   // after the first page has had time to load
+    setTimeout(pollNext, 1_000);
 
     // A laptop that wakes from sleep has a stale plan on screen. Refresh the
     // tray so "up next" is not yesterday's answer.
-    powerMonitor.on('resume', () => setTimeout(pollNext, 3_000));
+    powerMonitor.on('resume', () => {
+      studyAssistant.restoreBar();
+      setTimeout(pollNext, 3_000);
+    });
+    powerMonitor.on('lock-screen', studyAssistant.suspend);
+    powerMonitor.on('unlock-screen', studyAssistant.restoreBar);
+    powerMonitor.on('suspend', studyAssistant.suspend);
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
-      else showWindow();
+      showWindow();
     });
   });
 
-  app.on('before-quit', () => { quitting = true; });
+  app.on('before-quit', () => {
+    quitting = true;
+    studyAssistant.suspend();
+  });
 
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();

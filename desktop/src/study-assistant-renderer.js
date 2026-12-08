@@ -1,0 +1,404 @@
+'use strict';
+
+const assistant = window.studyAssistant;
+const $ = id => document.getElementById(id);
+const question = $('question');
+const conversation = $('conversation');
+const sourceSelect = $('screen-source');
+const maxRecordingMs = 30_000;
+let busy = false;
+let recording = null;
+let clip = null;
+let screenshot = null;
+let layout = 'compact';
+let sessionView;
+let sessionBusy = false;
+let sessionClock;
+
+function feedback(message = '', error = false, signIn = false) {
+  $('status').textContent = message;
+  $('status').dataset.error = String(error);
+  $('sign-in').hidden = !signIn;
+}
+
+function updateControls() {
+  $('send').disabled = busy || Boolean(recording) || !question.value.trim();
+  $('mic').disabled = busy || Boolean(clip) || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder;
+  $('screen').disabled = busy || Boolean(recording) || !navigator.mediaDevices?.getDisplayMedia;
+  $('mic').setAttribute('aria-pressed', String(Boolean(recording)));
+  $('mic-label').textContent = recording ? 'Stop recording' : 'Record';
+  $('capture').disabled = busy || !sourceSelect.value;
+  $('transcribe').disabled = busy;
+  $('cancel-source').disabled = busy;
+  $('discard-voice').disabled = busy;
+  $('remove-snapshot').disabled = busy;
+  sourceSelect.disabled = busy;
+  $('attachment').hidden = ['source-picker', 'snapshot-preview', 'voice-preview'].every(id => $(id).hidden);
+  const needsRoom = !$('attachment').hidden || $('empty-chat').hidden || !$('finish-confirmation').hidden;
+  const nextLayout = needsRoom ? 'expanded' : sessionView?.managed ? 'session' : 'compact';
+  if (layout !== nextLayout) {
+    layout = nextLayout;
+    assistant.layout(layout);
+  }
+}
+
+async function run(action) {
+  if (busy) return;
+  busy = true;
+  updateControls();
+  try {
+    await action();
+  } catch {
+    feedback('That action could not be completed. Try again.', true);
+  } finally {
+    busy = false;
+    updateControls();
+  }
+}
+
+function showProblem(result) {
+  feedback(result.error, true, result.signIn);
+}
+
+function addTurn(speaker, message) {
+  const entry = document.createElement('article');
+  entry.className = 'turn';
+  const heading = document.createElement('h3');
+  heading.textContent = speaker;
+  const content = document.createElement('p');
+  content.textContent = message;
+  entry.append(heading, content);
+  $('empty-chat').hidden = true;
+  conversation.append(entry);
+  conversation.scrollTop = conversation.scrollHeight;
+}
+
+function studyStatus(message = '', error = false) {
+  $('study-status').textContent = message;
+  $('study-status').hidden = !message;
+  $('study-status').dataset.error = String(error);
+}
+
+function updateStudyControls() {
+  for (const id of ['refresh-session', 'start-study', 'open-active', 'pause-study',
+    'finish-study', 'complete-study', 'end-study', 'cancel-finish']) {
+    $(id).disabled = sessionBusy;
+  }
+}
+
+function displayTime(seconds) {
+  const parts = [Math.floor(seconds / 60), seconds % 60];
+  return parts.map(part => String(part).padStart(2, '0')).join(':');
+}
+
+function showSession(plan) {
+  sessionView = plan;
+  const sessionStates = { running: 'In progress', paused: 'Paused', next: 'Up next' };
+  const active = plan.kind === 'running' || plan.kind === 'paused';
+  $('session-label').textContent = sessionStates[plan.kind] || 'Active Study';
+  const fallback = plan.error || (plan.kind === 'done' ? 'Plan complete' : 'No session scheduled');
+  $('session-title').textContent = plan.title || fallback;
+  const minutes = Number.isInteger(plan.minutes) && plan.minutes > 0 ? plan.minutes + ' min' : '';
+  const metadata = [plan.course, minutes, plan.date, plan.time].filter(Boolean).join(' · ');
+  $('session-info').textContent = metadata;
+  $('session-info').hidden = !metadata;
+  $('start-study').hidden = !plan.canStart;
+  $('study-controls').hidden = !plan.managed;
+  $('finish-confirmation').hidden = true;
+  $('pause-study').textContent = plan.kind === 'paused' ? 'Resume' : 'Pause';
+  updateControls();
+  $('open-active').textContent = active ? 'Open session' : 'Open Active Study';
+  const timer = $('session-timer');
+  timer.hidden = !active;
+  clearInterval(sessionClock);
+  if (!active) return;
+  const anchor = performance.now();
+  const tick = () => {
+    const elapsed = plan.kind === 'running' && plan.managed
+      ? Math.floor((performance.now() - anchor) / 1000) : 0;
+    timer.textContent = displayTime((plan.seconds || 0) + elapsed) + (plan.managed ? '' : ' saved');
+  };
+  tick();
+  if (plan.kind === 'running' && plan.managed) sessionClock = setInterval(tick, 1000);
+}
+
+async function refreshPlan() {
+  if (sessionBusy) return;
+  sessionBusy = true;
+  updateStudyControls();
+  try {
+    showSession(await assistant.plan());
+  } catch {
+    showSession({ error: 'Could not check your plan.' });
+  } finally {
+    sessionBusy = false;
+    updateStudyControls();
+  }
+}
+
+async function studyAction(action) {
+  if (sessionBusy) return;
+  sessionBusy = true;
+  updateStudyControls();
+  studyStatus();
+  let refresh = false;
+  try {
+    const result = await action();
+    if (result.view) showSession(result.view);
+    refresh = Boolean(result.refresh);
+    if (result.finished) studyStatus('Study session ended.');
+    if (result.notice || result.error) studyStatus(result.notice || result.error, Boolean(result.error));
+  } catch {
+    studyStatus('Could not update the study session. Try Refresh.', true);
+  } finally {
+    sessionBusy = false;
+    updateStudyControls();
+  }
+  if (refresh) await refreshPlan();
+}
+
+function removeScreenshot() {
+  screenshot = null;
+  $('snapshot').removeAttribute('src');
+  $('snapshot-preview').hidden = true;
+  updateControls();
+}
+
+function discardClip() {
+  clip = null;
+  const audio = $('voice-clip');
+  if (audio.src) URL.revokeObjectURL(audio.src);
+  audio.removeAttribute('src');
+  audio.load();
+  $('voice-preview').hidden = true;
+  updateControls();
+}
+
+function stopTracks(stream) {
+  for (const track of stream.getTracks()) track.stop();
+}
+
+function stopRecording() {
+  const current = recording;
+  if (!current) return;
+  clearTimeout(current.timer);
+  if (current.recorder.state !== 'inactive') current.recorder.stop();
+  stopTracks(current.stream);
+}
+
+$('mic').addEventListener('click', event => {
+  if (!event.isTrusted) return;
+  if (recording) {
+    stopRecording();
+    return;
+  }
+  run(async () => {
+    const access = await assistant.beginAudio();
+    if (!access.allowed) {
+      showProblem(access);
+      return;
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      const recorder = new MediaRecorder(stream);
+      const chunks = [];
+      recorder.addEventListener('dataavailable', event => {
+        if (event.data.size) chunks.push(event.data);
+      });
+      recorder.addEventListener('stop', () => {
+        clearTimeout(recording?.timer);
+        recording = null;
+        stopTracks(stream);
+        const audio = new Blob(chunks, { type: recorder.mimeType.split(';')[0] });
+        if (!audio.size) {
+          feedback('The recording was empty. Try again.', true);
+        } else {
+          clip = audio;
+          $('voice-clip').src = URL.createObjectURL(clip);
+          $('voice-preview').hidden = false;
+          feedback('Review the clip and choose Transcribe to send it to IntelliPlan.');
+        }
+        updateControls();
+      }, { once: true });
+      recorder.addEventListener('error', () => {
+        stopRecording();
+        feedback('The recording stopped unexpectedly.', true);
+      }, { once: true });
+      recorder.start();
+      recording = { recorder, stream, timer: setTimeout(stopRecording, maxRecordingMs) };
+      feedback('Recording microphone audio. Stop when ready. Limit 30 seconds.');
+    } catch {
+      if (stream) stopTracks(stream);
+      feedback('Microphone access is unavailable. Check system permissions or type your question.', true);
+    } finally {
+      await assistant.endAudio();
+    }
+  });
+});
+
+$('transcribe').addEventListener('click', event => {
+  if (!event.isTrusted || !clip) return;
+  run(async () => {
+    feedback('Transcribing clip…');
+    const transcription = await assistant.transcribe(clip.type, new Uint8Array(await clip.arrayBuffer()));
+    if (transcription.error) {
+      showProblem(transcription);
+      return;
+    }
+    if (!transcription.text) {
+      feedback('The clip contained no speech. Try recording again.', true);
+      return;
+    }
+    question.value = [question.value.trim(), transcription.text].filter(Boolean).join(' ').slice(0, 4000);
+    discardClip();
+    feedback('Review the transcript before asking Plani.');
+    question.focus();
+  });
+});
+
+$('screen').addEventListener('click', event => {
+  if (!event.isTrusted) return;
+  run(async () => {
+    feedback('Finding available windows and displays…');
+    const result = await assistant.sources();
+    if (result.error) {
+      showProblem(result);
+      return;
+    }
+    if (!result.sources.length) {
+      feedback('No windows or displays are available to capture.', true);
+      return;
+    }
+    sourceSelect.replaceChildren(new Option('Select a source', ''));
+    for (const source of result.sources) sourceSelect.add(new Option(source.name, source.id));
+    $('source-picker').hidden = false;
+    feedback('The screenshot stays in this panel until you send it.');
+    sourceSelect.focus();
+  });
+});
+
+sourceSelect.addEventListener('change', updateControls);
+$('capture').addEventListener('click', event => {
+  if (!event.isTrusted) return;
+  run(async () => {
+    const selection = await assistant.chooseSource(sourceSelect.value);
+    if (!selection.allowed) {
+      feedback('Choose a window or display and try again.', true);
+      return;
+    }
+    let stream;
+    const video = document.createElement('video');
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      video.muted = true;
+      video.srcObject = stream;
+      const firstFrame = AbortSignal.timeout(3500);
+      await Promise.race([
+        video.play(),
+        new Promise((_, reject) => firstFrame.addEventListener('abort', () => reject(firstFrame.reason), { once: true })),
+      ]);
+      if (!video.videoWidth || !video.videoHeight) throw new Error('No capture frame');
+      const scale = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL('image/jpeg', .82);
+      screenshot = dataUrl.slice('data:image/jpeg;base64,'.length);
+      $('snapshot').src = dataUrl;
+      $('snapshot-preview').hidden = false;
+      $('source-picker').hidden = true;
+      feedback('Review the screenshot, then add your question.');
+      question.focus();
+    } catch {
+      $('source-picker').hidden = true;
+      feedback('The screenshot could not be captured. Check screen permissions or select another window.', true);
+    } finally {
+      if (stream) stopTracks(stream);
+      video.srcObject = null;
+    }
+  });
+});
+
+$('composer').addEventListener('submit', event => {
+  event.preventDefault();
+  sendQuestion(event);
+});
+
+function sendQuestion(event) {
+  if (!event.isTrusted) return;
+  run(async () => {
+    const draft = question.value.trim();
+    if (!draft || recording) return;
+    feedback('Waiting for Plani…');
+    const result = await assistant.ask(draft, screenshot || undefined);
+    if (result.error) {
+      showProblem(result);
+      return;
+    }
+    addTurn('You', draft + (screenshot ? ' [screenshot attached]' : ''));
+    addTurn('Plani', result.reply);
+    if (question.value.trim() === draft) question.value = '';
+    removeScreenshot();
+    feedback('');
+    question.focus();
+  });
+}
+
+$('cancel-source').addEventListener('click', () => {
+  sourceSelect.replaceChildren();
+  $('source-picker').hidden = true;
+  feedback();
+  updateControls();
+});
+$('remove-snapshot').addEventListener('click', () => { removeScreenshot(); feedback(); });
+$('discard-voice').addEventListener('click', () => { discardClip(); feedback(); });
+$('refresh-session').addEventListener('click', refreshPlan);
+$('close').addEventListener('click', () => assistant.close());
+$('open-active').addEventListener('click', () => studyAction(assistant.openActive));
+$('start-study').addEventListener('click', () => studyAction(assistant.startStudy));
+$('pause-study').addEventListener('click', () => studyAction(() =>
+  assistant.updateStudy(sessionView.kind === 'paused' ? 'resume' : 'pause')));
+$('finish-study').addEventListener('click', () => {
+  $('study-controls').hidden = true;
+  $('finish-confirmation').hidden = false;
+  updateControls();
+  $('complete-study').focus();
+});
+$('cancel-finish').addEventListener('click', () => {
+  $('finish-confirmation').hidden = true;
+  $('study-controls').hidden = false;
+  updateControls();
+  $('finish-study').focus();
+});
+$('complete-study').addEventListener('click', () => studyAction(() => assistant.updateStudy('complete')));
+$('end-study').addEventListener('click', () => studyAction(() => assistant.updateStudy('end')));
+$('open-tutor').addEventListener('click', () => assistant.openTutor());
+$('open-planner').addEventListener('click', () => assistant.openPlanner());
+$('sign-in').addEventListener('click', () => assistant.openLogin());
+question.addEventListener('input', updateControls);
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') assistant.close();
+  if (event.target === question && (event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+    event.preventDefault();
+    // Keep the same form path and validation as the Send button.
+    if (!$('send').disabled) sendQuestion(event);
+  }
+});
+window.addEventListener('pagehide', () => {
+  stopRecording();
+  clearInterval(sessionClock);
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopRecording(); });
+
+$('send-key').textContent = navigator.platform.startsWith('Mac') ? '⌘ + Enter' : 'Ctrl + Enter';
+for (const starter of document.querySelectorAll('[data-starter]')) {
+  starter.addEventListener('click', () => {
+    if (!question.value.trim()) question.value = starter.dataset.starter;
+    updateControls();
+    question.focus();
+  });
+}
+updateControls();
+refreshPlan();

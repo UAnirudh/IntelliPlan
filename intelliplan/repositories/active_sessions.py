@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date, datetime, timedelta
+from hashlib import blake2b
 from typing import Any, Iterable, Sequence
 
 from time_utils import utcnow
@@ -32,6 +33,12 @@ HISTORY_WINDOW_DAYS = 180
 #: Cap on rows pulled for model fitting. Bounds both memory and the cost of
 #: fitting for a heavy user with years of history.
 HISTORY_ROW_LIMIT = 400
+
+
+class ActiveSessionInProgress(Exception):
+    def __init__(self, session: Any) -> None:
+        super().__init__("A study session is already in progress.")
+        self.session = session
 
 
 class ActiveSessionRepository:
@@ -75,6 +82,7 @@ class ActiveSessionRepository:
         difficulty: str = "medium",
         due_date: date | None = None,
         focus_enabled: bool = False,
+        replace_active: bool = True,
     ) -> Any:
         """Open a session, retiring any the student left running.
 
@@ -82,25 +90,50 @@ class ActiveSessionRepository:
         the timer the page shows and the row the model learns from would
         disagree — so starting one closes the others.
         """
-        self.expire_stale(user_id=user_id, guest_id=guest_id, force=True)
-        row = self._model(
-            user_id=user_id,
-            guest_session_id=None if user_id else guest_id,
-            block_id=block_id,
-            task_id=task_id,
-            title=(title or "Study session")[:512],
-            course=(course or "")[:256],
-            kind=(kind or "homework")[:32],
-            difficulty=(difficulty or "medium")[:16],
-            planned_minutes=max(0, int(planned_minutes or 0)),
-            due_date=due_date,
-            state="running",
-            focus_enabled=bool(focus_enabled),
-            started_at=utcnow(),
-        )
-        self._session.add(row)
-        self._session.commit()
+        try:
+            self._lock_start(user_id, guest_id)
+            # SQLite holds its writer lock from this update through the insert.
+            self._expire_stale(user_id, guest_id, force=replace_active)
+            if not replace_active:
+                current = self.active(user_id=user_id, guest_id=guest_id)
+                if current is not None:
+                    self._session.commit()
+                    raise ActiveSessionInProgress(current)
+            row = self._model(
+                user_id=user_id,
+                guest_session_id=None if user_id else guest_id,
+                block_id=block_id,
+                task_id=task_id,
+                title=(title or "Study session")[:512],
+                course=(course or "")[:256],
+                kind=(kind or "homework")[:32],
+                difficulty=(difficulty or "medium")[:16],
+                planned_minutes=max(0, int(planned_minutes or 0)),
+                due_date=due_date,
+                state="running",
+                focus_enabled=bool(focus_enabled),
+                started_at=utcnow(),
+            )
+            self._session.add(row)
+            self._session.commit()
+        except ActiveSessionInProgress:
+            raise
+        except Exception:
+            self._session.rollback()
+            raise
         return row
+
+    def _lock_start(self, user_id: int | None, guest_id: str | None) -> None:
+        if self._session.get_bind().dialect.name != "postgresql":
+            return
+        from sqlalchemy import text
+
+        # Lock even when the student has no rows. Use a transaction-scoped
+        # key so the lock works across workers and releases at commit.
+        identity = f"user:{user_id}" if user_id else f"guest:{guest_id}"
+        key = int.from_bytes(blake2b(identity.encode(), digest_size=8, person=b"active-start").digest(),
+                             "big", signed=True)
+        self._session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
 
     def get(self, session_id: int, *, user_id: int | None, guest_id: str | None) -> Any | None:
         return self._scope(
@@ -255,6 +288,12 @@ class ActiveSessionRepository:
         time was real — but are never marked completed, because we do not
         know that the work got done.
         """
+        count = self._expire_stale(user_id, guest_id, force=force)
+        if count:
+            self._session.commit()
+        return count
+
+    def _expire_stale(self, user_id: int | None, guest_id: str | None, *, force: bool) -> int:
         from sqlalchemy import func
 
         now = utcnow()
@@ -266,12 +305,9 @@ class ActiveSessionRepository:
         )
         if not force:
             query = query.filter(self._model.updated_at < cutoff)
-        count = query.update({'state': 'expired',
-                              'ended_at': func.coalesce(self._model.updated_at, now)},
-                             synchronize_session=False)
-        if count:
-            self._session.commit()
-        return count
+        return query.update({'state': 'expired',
+                             'ended_at': func.coalesce(self._model.updated_at, now)},
+                            synchronize_session=False)
 
     def record_focus_bucket(
         self,

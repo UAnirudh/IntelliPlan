@@ -1,0 +1,472 @@
+'use strict';
+
+const { BrowserWindow, desktopCapturer, ipcMain, screen, session, systemPreferences } = require('electron');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { studyClock, studyCounters, studyTransition } = require('./study-clock');
+
+const PANEL_TITLE = 'IntelliPlan Study Assistant';
+const PAGE_PATH = path.join(__dirname, 'study-assistant.html');
+const PAGE_URL = pathToFileURL(PAGE_PATH).href;
+const BAR_PATH = path.join(__dirname, 'study-assistant-bar.html');
+const BAR_URL = pathToFileURL(BAR_PATH).href;
+const ACTIVE_API = '/api/active';
+const HEARTBEAT_MS = 20_000;
+const AUDIO_LIMIT = 2 * 1024 * 1024;
+const IMAGE_LIMIT = 2 * 1024 * 1024;
+const clips = new Map([
+  ['audio/webm', 'webm'], ['audio/ogg', 'ogg'], ['audio/mp4', 'mp4'],
+]);
+
+function text(value, length) {
+  return typeof value === 'string' ? value.slice(0, length) : '';
+}
+
+function makeStudyAssistant({
+  origin, userAgent, openActive, openTutor, openLogin, openPlanner = () => {}, openApp = () => {}, hideBar = () => {},
+}) {
+  let panel;
+  let barEnabled = false;
+  let managed;
+  let clockTimer;
+  let studyRequestPending = false;
+  const activeContext = { lifecycle: new AbortController() };
+
+  function destroy() {
+    if (panel && !panel.window.isDestroyed()) panel.window.destroy();
+  }
+
+  function bounds(mode, displayId, anchorX, layout) {
+    const display = screen.getAllDisplays().find(item => item.id === displayId) ||
+      screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    const { workArea } = display;
+    const centerX = anchorX ?? workArea.x + workArea.width / 2;
+    const compact = mode === 'bar';
+    const width = Math.min(compact ? 246 : 426, workArea.width);
+    const panelHeights = { compact: 472, session: 552, expanded: 650 };
+    const height = Math.min(compact ? 40 : panelHeights[layout] || panelHeights.compact, workArea.height);
+    return {
+      x: Math.round(Math.min(workArea.x + workArea.width - width,
+        Math.max(workArea.x, centerX - width / 2))),
+      y: workArea.y + Math.min(compact ? 5 : 10, workArea.height - height),
+      width, height,
+    };
+  }
+
+  function reposition() {
+    if (panel) panel.window.setBounds(bounds(panel.mode, panel.displayId, panel.anchorX, panel.layout));
+  }
+
+  function dismiss() {
+    if (panel?.mode !== 'panel') return;
+    if (barEnabled) show('bar', panel.displayId);
+    else destroy();
+  }
+
+  function restoreBar() {
+    if (barEnabled && !panel) show('bar');
+  }
+
+  function setBar(enabled) {
+    barEnabled = enabled;
+    if (enabled) restoreBar();
+    else if (panel?.mode === 'bar') destroy();
+  }
+
+  function toggle() {
+    if (panel?.mode === 'panel') {
+      if (!panel.window.isFocused()) panel.window.focus();
+      else dismiss();
+      return;
+    }
+    show('panel', panel?.displayId);
+  }
+
+  function show(mode, displayId = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id) {
+    const state = panel || create(bounds(mode, displayId));
+    state.lifecycle?.abort();
+    const lifecycle = new AbortController();
+    Object.assign(state, { mode, displayId, lifecycle, layout: 'compact', audioUntil: 0, answerPending: false,
+      voicePending: false, conversationId: null, startOffer: null, sources: [], selectedSource: null, screenUntil: 0 });
+    const { window } = state;
+    window.hide();
+    window.setBounds(bounds(mode, displayId, state.anchorX, state.layout));
+    // Only the expanded panel can hold private plan, conversation or capture data.
+    window.setContentProtection(mode === 'panel');
+    window.loadFile(mode === 'bar' ? BAR_PATH : PAGE_PATH).then(() => {
+      if (lifecycle.signal.aborted || window.isDestroyed()) return;
+      if (mode === 'bar') window.showInactive();
+      else {
+        window.show();
+        window.focus();
+      }
+    }).catch(() => { if (!lifecycle.signal.aborted) destroy(); });
+  }
+
+  function create(initialBounds) {
+    const window = new BrowserWindow({
+      title: PANEL_TITLE, ...initialBounds,
+      show: false, frame: false, resizable: false, skipTaskbar: true, alwaysOnTop: true,
+      useContentSize: true, minWidth: 1, minHeight: 1, thickFrame: false,
+      transparent: true, backgroundColor: '#00000000',
+      webPreferences: {
+        preload: path.join(__dirname, 'study-assistant-preload.js'),
+        partition: 'intelliplan-study-assistant',
+        contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false,
+      },
+    });
+    window.setMenu(null);
+    const state = { window };
+    panel = state;
+    window.on('moved', () => {
+      if (state.mode !== 'bar' || !window.isVisible()) return;
+      const current = window.getBounds();
+      const center = { x: Math.round(current.x + current.width / 2), y: current.y + 10 };
+      state.displayId = screen.getDisplayNearestPoint(center).id;
+      state.anchorX = center.x;
+      const snapped = bounds(state.mode, state.displayId, state.anchorX);
+      if (current.y !== snapped.y || current.x !== snapped.x) window.setBounds(snapped);
+    });
+    const contents = window.webContents;
+    window.once('closed', () => {
+      state.lifecycle?.abort();
+      panel = null;
+    });
+    contents.once('render-process-gone', destroy);
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    contents.on('will-frame-navigate', event => event.preventDefault());
+    contents.on('will-redirect', event => event.preventDefault());
+    contents.session.setPermissionCheckHandler((wc, permission, _origin, details) =>
+      wc === contents && permission === 'media' && details.isMainFrame &&
+      details.requestingUrl === PAGE_URL && details.mediaType === 'audio' &&
+      Date.now() < state.audioUntil);
+    contents.session.setPermissionRequestHandler((wc, permission, callback, details) => {
+      const isPanel = wc === contents && details.isMainFrame && details.requestingUrl === PAGE_URL;
+      // Electron 43 reports display capture as media with an empty device list.
+      const displayRequest = permission === 'display-capture' ||
+        (permission === 'media' && details.mediaTypes?.length === 0);
+      if (displayRequest) {
+        callback(isPanel && window.isFocused() && Boolean(state.selectedSource) &&
+          Date.now() < state.screenUntil);
+        return;
+      }
+      const allowed = isPanel && permission === 'media' && details.mediaTypes?.length === 1 &&
+        details.mediaTypes[0] === 'audio' && Date.now() < state.audioUntil;
+      if (allowed) state.audioUntil = 0;
+      callback(allowed);
+    });
+    contents.session.setDisplayMediaRequestHandler((request, callback) => {
+      const source = Date.now() < state.screenUntil ? state.selectedSource : null;
+      state.selectedSource = null;
+      state.sources = [];
+      const approved = source && request.frame === contents.mainFrame &&
+        request.frame.url === PAGE_URL && request.userGesture &&
+        request.videoRequested && !request.audioRequested && window.isFocused();
+      callback(approved ? { video: source } : {});
+    });
+    return state;
+  }
+
+  function localHandler(name, handler, mode = 'panel') {
+    ipcMain.handle('study-assistant:' + name, async (event, payload) => {
+      const state = panel;
+      const page = mode === 'bar' ? BAR_URL : PAGE_URL;
+      if (state?.mode !== mode || state.window.isDestroyed() ||
+          event.sender !== state.window.webContents ||
+          event.senderFrame !== event.sender.mainFrame || event.senderFrame.url !== page) {
+        return { error: 'The study assistant is unavailable.' };
+      }
+      try {
+        return await handler(state, payload);
+      } catch {
+        return { error: 'IntelliPlan could not complete that request. Try again.' };
+      }
+    });
+  }
+
+  async function api(state, pathname, options = {}, timeout = 8_000) {
+    try {
+      const target = new URL(origin());
+      if (target.protocol !== 'https:' && target.protocol !== 'http:') {
+        return { error: 'The IntelliPlan server address is unavailable.' };
+      }
+      const response = await session.defaultSession.fetch(new URL(pathname, target.origin).href, {
+        credentials: 'include', redirect: 'error', cache: 'no-store',
+        ...options,
+        headers: { Accept: 'application/json', 'User-Agent': userAgent(), ...options.headers },
+        signal: AbortSignal.any([state.lifecycle.signal, AbortSignal.timeout(timeout)]),
+      });
+      const data = await response.json().catch(() => null);
+      if (response.ok && data && typeof data === 'object' && !Array.isArray(data)) return data;
+      if (response.status === 409 && data?.error === 'session_in_progress') {
+        return { conflict: data.session };
+      }
+      if (response.status === 401) return { error: 'Sign in to IntelliPlan and try again.', signIn: true };
+      const error = text(data?.message || data?.reply, 450);
+      return { error: error || 'IntelliPlan could not complete that request. Try again.' };
+    } catch {
+      return { error: 'Could not reach IntelliPlan. Check your connection and try again.' };
+    }
+  }
+
+  function activeView(row) {
+    const clock = sameClock(row) ? managed : null;
+    const saved = studyClock(row);
+    return { kind: saved.state === 'paused' ? 'paused' : 'running',
+      title: text(row.title, 512), course: text(row.course, 256), minutes: row.planned_minutes,
+      seconds: clock ? studyCounters(clock).active_seconds : saved.activeSeconds, managed: Boolean(clock) };
+  }
+
+  function sameClock(row) {
+    return Boolean(row && managed && managed.id === row.id && managed.state === row.state &&
+      managed.pauseCount === studyClock(row).pauseCount);
+  }
+
+  function stopManaging() {
+    clearInterval(clockTimer);
+    managed = null;
+  }
+
+  function manage(row, now) {
+    managed = studyClock(row, now);
+    clearInterval(clockTimer);
+    clockTimer = setInterval(() => updateManaged('pulse'), HEARTBEAT_MS);
+  }
+
+  function activePost(context, path, data) {
+    return api(context, ACTIVE_API + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+  }
+
+  async function updateManaged(operation, completed) {
+    if (!managed) return { error: 'Open Active Study to manage this session.' };
+    if (studyRequestPending) return { error: 'A study update is in progress. Try again.' };
+    const clock = managed;
+    studyRequestPending = true;
+    try {
+      const current = await api(activeContext, ACTIVE_API + '/current');
+      if (current.error) return current;
+      if (managed !== clock || !sameClock(current.session)) {
+        if (managed === clock) stopManaging();
+        return current.session?.title ? { view: activeView(current.session) } : { refresh: true };
+      }
+
+      const now = performance.now();
+      const transition = operation === 'pause' ? 'paused' : operation === 'resume' ? 'running' : null;
+      const payload = transition ? studyTransition(clock, transition, now) :
+        studyCounters(clock, now, operation === 'finish');
+      if (operation === 'finish') payload.completed = completed;
+      const endpoint = operation === 'finish' ? '/finish' : '/heartbeat';
+      const result = await activePost(activeContext, '/' + clock.id + endpoint, payload);
+      if (result.error) return result;
+      if (managed !== clock) return { refresh: true };
+      if (operation === 'finish') {
+        stopManaging();
+        return { refresh: true, finished: true };
+      }
+      if (transition && result.session?.state === transition &&
+          result.session.pause_count === payload.pause_count) {
+        manage(result.session, now);
+      } else if (!sameClock(result.session)) {
+        stopManaging();
+      }
+      return result.session?.title ? { view: activeView(result.session) } : { refresh: true };
+    } finally {
+      studyRequestPending = false;
+    }
+  }
+
+  async function handoff() {
+    if (!managed) return { managed: false };
+    const result = await updateManaged('pulse');
+    if (result.error) return result;
+    stopManaging();
+    return { managed: true };
+  }
+
+  function suspend() {
+    // Release local timer ownership before suspend or lock, even if the network
+    // cannot accept a final heartbeat. The saved session remains available.
+    stopManaging();
+    destroy();
+  }
+
+  function startData(block) {
+    if (!block?.title || (!block.block_id && !block.task_id) ||
+        !Number.isInteger(block.planned_minutes) || block.planned_minutes < 1 ||
+        block.planned_minutes > 300) return null;
+    return {
+      title: text(block.title, 512), course: text(block.course, 256),
+      block_id: block.block_id, task_id: block.task_id, planned_minutes: block.planned_minutes,
+      kind: text(block.kind, 32), difficulty: text(block.difficulty, 16), due_date: text(block.due_date, 10),
+      focus_enabled: false, if_no_active: true,
+    };
+  }
+
+  localHandler('plan', async (state) => {
+    const { signal } = state.lifecycle;
+    state.startOffer = null;
+    const current = await api(state, ACTIVE_API + '/current');
+    if (signal.aborted || current.error) return current;
+    if (managed && !sameClock(current.session)) stopManaging();
+    if (current.session?.title) return activeView(current.session);
+
+    const next = await api(state, ACTIVE_API + '/next');
+    if (signal.aborted || next.error) return next;
+    if (!next.next?.title) return { kind: next.all_done ? 'done' : 'empty' };
+    if (current.supports_atomic_start === true) state.startOffer = startData(next.next);
+    return { kind: 'next', title: text(next.next.title, 512),
+      course: text(next.next.course, 256), minutes: next.next.planned_minutes,
+      time: text(next.next.time_slot, 80), date: text(next.next.date, 10),
+      canStart: Boolean(state.startOffer) };
+  });
+
+  localHandler('start-study', async (state) => {
+    const offer = state.startOffer;
+    if (!offer) return { error: 'Refresh the plan to check which session is next.' };
+    if (studyRequestPending) return { error: 'A study update is in progress. Try again.' };
+    studyRequestPending = true;
+    const { signal } = state.lifecycle;
+    try {
+      // Verify the offered block before the atomic start so a changed plan
+      // cannot cause a click to silently start a different block.
+      const next = await api(state, ACTIVE_API + '/next');
+      if (signal.aborted || next.error) return next;
+      const updated = startData(next.next);
+      if (!updated || updated.block_id !== offer.block_id || updated.task_id !== offer.task_id ||
+          updated.title !== offer.title || updated.planned_minutes !== offer.planned_minutes) {
+        return { refresh: true, error: 'Your plan changed. Choose the current next session.' };
+      }
+      const result = await activePost(activeContext, '/start', updated);
+      if (result.conflict?.title) return { view: activeView(result.conflict),
+        notice: 'A study session was already in progress.' };
+      if (result.error) return result;
+      if (!Number.isSafeInteger(result.session?.id) || result.session.state !== 'running') {
+        return { error: 'Refresh the plan to check whether the session started.' };
+      }
+      manage(result.session);
+      return { view: activeView(result.session), notice: 'Study session started.' };
+    } finally {
+      studyRequestPending = false;
+    }
+  });
+  localHandler('update-study', (_state, action) => {
+    if (action === 'pause' || action === 'resume') return updateManaged(action);
+    if (action === 'complete' || action === 'end') return updateManaged('finish', action === 'complete');
+    return { error: 'Choose a study session action.' };
+  });
+
+  localHandler('ask', async (state, payload) => {
+    if (state.answerPending) return { error: 'A reply is already in progress.' };
+    const question = text(payload?.question, 4001).trim();
+    if (!question || question.length > 4000) return { error: 'Enter a question of 1 to 4,000 characters.' };
+    const image = payload?.image;
+    if (image !== undefined && (typeof image !== 'string' || image.length > IMAGE_LIMIT ||
+        !/^\/9j\/[A-Za-z0-9+/]+=*$/.test(image))) {
+      return { error: 'Capture a new screenshot and try again.' };
+    }
+    const data = image
+      ? { question, image_b64: image, image_mime: 'image/jpeg', source: 'tab_snapshot' }
+      : { messages: [{ role: 'user', content: question }] };
+    data.conversation_id = state.conversationId;
+    state.answerPending = true;
+    const { signal } = state.lifecycle;
+    try {
+      const result = await api(state, image ? '/api/tutor/vision' : '/api/tutor', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      }, 90_000);
+      if (signal.aborted || result.error) return result;
+      const reply = text(result.reply, 20_000);
+      if (!reply) return { error: 'Plani returned an empty reply. Try again.' };
+      if (Number.isSafeInteger(result.conversation_id)) state.conversationId = result.conversation_id;
+      return { reply };
+    } finally {
+      if (!signal.aborted) state.answerPending = false;
+    }
+  });
+
+  localHandler('begin-audio', (state) => {
+    if (!state.window.isFocused()) return { error: 'Open the study assistant to enable the microphone.' };
+    state.audioUntil = Date.now() + 10_000;
+    return { allowed: true };
+  });
+  localHandler('end-audio', (state) => { state.audioUntil = 0; });
+
+  localHandler('transcribe', async (state, clip) => {
+    if (state.voicePending) return { error: 'A recording is already being transcribed.' };
+    const extension = clips.get(clip?.mime);
+    if (!extension || !ArrayBuffer.isView(clip.bytes) || !clip.bytes.byteLength ||
+        clip.bytes.byteLength > AUDIO_LIMIT) return { error: 'Record a short voice clip and try again.' };
+    const form = new FormData();
+    form.append('file', new Blob([clip.bytes], { type: clip.mime }), 'question.' + extension);
+    state.voicePending = true;
+    const { signal } = state.lifecycle;
+    try {
+      const result = await api(state, '/api/tutor/voice', { method: 'POST', body: form }, 45_000);
+      if (result.error) return result;
+      return { text: text(result.text, 4000) };
+    } finally {
+      if (!signal.aborted) state.voicePending = false;
+    }
+  });
+
+  localHandler('sources', async (state) => {
+    state.selectedSource = null;
+    state.sources = [];
+    if (!state.window.isFocused()) return { error: 'Open the study assistant to select a screen.' };
+    if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') === 'denied') {
+      return { error: 'Allow IntelliPlan in Screen Recording settings, then reopen the app.' };
+    }
+    const { signal } = state.lifecycle;
+    const sources = await desktopCapturer.getSources({ types: ['window', 'screen'],
+      thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false });
+    if (signal.aborted) return { sources: [] };
+    state.sources = sources.filter(source => source.name !== PANEL_TITLE);
+    return { sources: state.sources.map(source => ({
+      id: source.id, name: text(source.name, 200) || 'Untitled window',
+    })) };
+  });
+
+  localHandler('choose-source', (state, id) => {
+    state.selectedSource = state.window.isFocused()
+      ? state.sources.find(source => source.id === id)
+      : null;
+    state.screenUntil = state.selectedSource ? Date.now() + 5_000 : 0;
+    return { allowed: Boolean(state.selectedSource) };
+  });
+
+  localHandler('layout', (state, layout) => {
+    if (!['compact', 'session', 'expanded'].includes(layout) || state.layout === layout) return;
+    state.layout = layout;
+    const current = state.window.getBounds();
+    const target = bounds(state.mode, state.displayId, state.anchorX, state.layout);
+    // Preserve a panel the student has dragged away from its initial anchor.
+    const display = screen.getDisplayMatching(current);
+    const { workArea } = display;
+    state.window.setBounds({ ...current,
+      y: Math.max(workArea.y, Math.min(current.y, workArea.y + workArea.height - target.height)),
+      height: target.height });
+  });
+  localHandler('close', dismiss);
+  localHandler('active', async () => {
+    const result = await handoff();
+    if (result.error) return result;
+    dismiss();
+    openActive(result.managed);
+    return {};
+  });
+  localHandler('tutor', () => { dismiss(); openTutor(); });
+  localHandler('planner', () => { dismiss(); openPlanner(); });
+  localHandler('login', () => { dismiss(); openLogin(); });
+  localHandler('expand', state => show('panel', state.displayId), 'bar');
+  localHandler('open-app', openApp, 'bar');
+  localHandler('hide-bar', hideBar, 'bar');
+
+  return { toggle, dismiss, handoff, releaseSession: stopManaging,
+    hasManagedSession: () => Boolean(managed),
+    restoreBar, reposition, setBar, suspend };
+}
+
+module.exports = { makeStudyAssistant };

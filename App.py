@@ -85,7 +85,7 @@ from sentry_sdk.integrations.flask import FlaskIntegration
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from auth_api import auth_bp, verify_token
-from chatbot_api import chatbot_bp
+from chatbot_api import EXTENSION_TUTOR_ENDPOINT, chatbot_bp, extension_tutor_user
 from plani_agent import plani_agent_bp
 from werkzeug.utils import secure_filename
 import secrets as secrets_module
@@ -540,7 +540,7 @@ def add_cors_headers(response):
             response.headers["Vary"] = "Origin"
         response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Extension-Token"
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
-    else:
+    elif request.endpoint != "extension_session_token":
         # Make sure no upstream layer leaks a wildcard CORS header on HTML.
         for h in ("Access-Control-Allow-Origin", "Access-Control-Allow-Headers",
                   "Access-Control-Allow-Methods", "Access-Control-Allow-Credentials"):
@@ -625,7 +625,7 @@ def add_cors_headers(response):
 # prefix against the request path so sub-routes (e.g. /login/account) are
 # covered too.
 _FRAME_SENSITIVE_PREFIXES = (
-    "/login", "/register", "/settings", "/connect", "/account", "/study-camera",
+    "/login", "/register", "/settings", "/connect", "/account", "/study-camera", "/extension/pair",
 )
 
 def _is_frame_sensitive(path):
@@ -3050,6 +3050,8 @@ def load_user(user_id):
 
 @login_manager.request_loader
 def load_user_from_request(req):
+    if req.endpoint == EXTENSION_TUTOR_ENDPOINT:
+        return extension_tutor_user()
     auth_header = req.headers.get("Authorization", "")
     if not auth_header.startswith("Bearer "):
         return None
@@ -18155,6 +18157,7 @@ def extension_tasks():
                             )
                             tasks.append({
                                 "id": str(a['id']),
+                                "assignment_url": canvas_assignment_url(canvas_url, a["course_id"], a["id"]),
                                 "submission": a.get('submission'),
                                 "title": title,
                                 "course": course_map.get(a["course_id"], "Unknown"),
@@ -18342,43 +18345,37 @@ def extension_task_add():
 
 @app.route("/extension/session-token", methods=["GET", "OPTIONS"])
 def extension_session_token():
-    """Return an extension token for the user's active web session.
-    Called by the Chrome extension with credentials:'include' so the
-    browser's session cookie is sent. If the user is already logged in
-    on intelliplan.tech, this auto-logs them into the extension too."""
+    """Hand off an extension token from a first-party browser session."""
     origin = request.headers.get("Origin", "")
+    extension_origins = {
+        value.strip() for value in os.getenv("EXTENSION_SESSION_ALLOWED_ORIGINS", "").split(",")
+        if re.fullmatch(r"chrome-extension://[a-p]{32}", value.strip())
+    }
+    allowed_extension = origin in extension_origins
+    same_origin = (origin == request.host_url.rstrip("/") if origin
+                   else request.headers.get("Sec-Fetch-Site") == "same-origin")
 
     def _cors(resp):
-        # This endpoint hands back a permanent extension bearer token for
-        # whoever the session cookie belongs to, with credentials enabled
-        # — so unlike a plain read-only CORS check, a loose match here
-        # (substring/prefix instead of exact origin) lets any site whose
-        # hostname merely contains "intelliplan.tech" or starts with
-        # "localhost"/"127.0.0.1" (e.g. https://intelliplan.tech.evil.com,
-        # http://localhost.evil.com — both valid, attacker-registerable
-        # hostnames) read another user's token. Match the real allowlist
-        # exactly instead.
-        allowed = (
-            origin.startswith("chrome-extension://") or
-            _is_local_dev_origin(origin) or
-            origin.rstrip("/") in ALLOWED_WEB_ORIGINS
-        )
-        if allowed and origin:
+        resp.headers["Cache-Control"] = "no-store"
+        resp.vary.update(("Origin", "Sec-Fetch-Site"))
+        if allowed_extension:
             resp.headers["Access-Control-Allow-Origin"] = origin
             resp.headers["Access-Control-Allow-Credentials"] = "true"
             resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
             resp.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
-            resp.headers["Vary"] = "Origin"
         return resp
 
-    if request.method == "OPTIONS":
-        return _cors(flask.make_response("", 204))
-
-    if not current_user.is_authenticated:
+    if request.method != "OPTIONS" and (not current_user.is_authenticated or session.get("_user_id") is None):
         r = flask.jsonify({"status": "error", "message": "Not logged in"})
         return _cors(r), 401
+    if not (same_origin or allowed_extension):
+        return _cors(flask.jsonify(status="error", message="Origin not allowed.")), 403
+    if request.method == "OPTIONS":
+        return _cors(flask.make_response("", 204))
+    if child_privacy.hold_reason(current_user, require_known_age=True):
+        return _cors(flask.jsonify(status="error", message=child_privacy.CHILD_HOLD_MESSAGE)), 403
 
-    expected_epoch = session.get('session_epoch', 0) if session.get('_user_id') is not None else None
+    expected_epoch = session.get("session_epoch", 0)
     try:
         token = extension_tokens().issue(current_user.id, reuse=True, expected_epoch=expected_epoch)
     except PasswordConflict:
@@ -23704,7 +23701,8 @@ from learning_graph_glue import learning_graph_bp
 app.register_blueprint(learning_graph_bp)
 # ── Active study. Registered here for the same reason: its glue module
 # resolves App lazily. The `active_study` flag is a kill switch (default on).
-from active_glue import active_bp
+from active_glue import active_bp, companion_active_bp
+from intelliplan.api.extension_pairing import extension_pair_bp
 from study_camera_glue import study_camera_bp
 app.register_blueprint(study_camera_bp)
 app.view_functions['study_camera.sync'] = limiter.limit(
@@ -23712,6 +23710,8 @@ app.view_functions['study_camera.sync'] = limiter.limit(
     key_func=lambda: 'camera-pair:' + str(current_user.get_id() or 'anonymous')
 )(app.view_functions['study_camera.sync'])
 app.register_blueprint(active_bp)
+app.register_blueprint(companion_active_bp)
+app.register_blueprint(extension_pair_bp)
 # "Break it down" + "Just 5 minutes" (steps reuse the Active timer above), and
 # quick-add from the palette, the extension and bearer-token apps.
 from breakdown_glue import breakdown_bp
@@ -23878,6 +23878,11 @@ limiter.limit("6 per hour")(app.view_functions["notifications.send_test_notifica
 # budget would throttle a single student mid-session.
 limiter.limit("60 per minute")(app.view_functions["active.heartbeat"])
 limiter.limit("30 per hour")(app.view_functions["active.start_session"])
+limiter.limit("60 per minute")(app.view_functions["extension_active.heartbeat"])
+limiter.limit("30 per hour")(app.view_functions["extension_active.start_session"])
+limiter.limit("20 per minute")(app.view_functions["extension_pair.approve"])
+limiter.limit("10 per minute;40 per hour")(app.view_functions["extension_pair.exchange"])
+limiter.limit("20 per minute")(app.view_functions[EXTENSION_TUTOR_ENDPOINT])
 limiter.limit("30 per minute")(app.view_functions["command_center.api_today"])
 limiter.limit("6 per hour")(app.view_functions["command_center.api_today_refresh"])
 limiter.exempt(app.view_functions["command_center.cron_refresh_briefings"])

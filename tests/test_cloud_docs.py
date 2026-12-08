@@ -425,6 +425,7 @@ def test_a_rejected_refresh_raises_token_expired_without_the_token(router, monke
 
 def test_busy_window_is_the_students_local_days_in_utc_and_free_events_are_ignored(monkeypatch):
     seen = {}
+    monkeypatch.setattr(outlook, '_planning_calendar_ids', lambda token: ['fixture'])
 
     def fake_get(token, path, params=None):
         seen.update(params or {})

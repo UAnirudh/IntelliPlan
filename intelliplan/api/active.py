@@ -32,6 +32,7 @@ from typing import Any, Callable
 
 from flask import Blueprint, abort, jsonify, render_template, request
 
+from intelliplan.repositories.active_sessions import ActiveSessionInProgress
 from time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -65,8 +66,10 @@ class ActiveDeps:
     focus_allowed: Callable[[], bool] = field(default=lambda: True)
 
 
-def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
-    bp = Blueprint("active", __name__)
+def create_active_blueprint(deps: ActiveDeps, *, companion: bool = False) -> Blueprint:
+    name = "extension_active" if companion else "active"
+    prefix = "/api/extension/active" if companion else "/api/active"
+    bp = Blueprint(name, __name__)
 
     # ── guards ────────────────────────────────────────────────────────
 
@@ -79,6 +82,8 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
         uid = deps.current_user_id()
         if uid is not None:
             return uid, None
+        if companion:
+            abort(401)
         gid = deps.guest_session_id()
         if not gid:
             abort(401, description="No session. Enable cookies or sign in.")
@@ -96,6 +101,12 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
         if allowed:
             return None
         return 'sign_in_required' if deps.current_user_id() is None else 'restricted'
+
+    def _session_payload(row: Any) -> dict[str, Any]:
+        data = row.to_dict()
+        if companion:
+            data.pop("focus", None)
+        return data
 
     def _session_or_404(session_id: int) -> Any:
         uid, gid = _identity()
@@ -139,7 +150,6 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
 
     # ── page ──────────────────────────────────────────────────────────
 
-    @bp.route("/active")
     def active_page():
         """Serve the layout that matches the device.
 
@@ -168,42 +178,49 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
 
     # ── lifecycle ─────────────────────────────────────────────────────
 
-    @bp.route("/api/active/start", methods=["POST"])
+    @bp.route(prefix + "/start", methods=["POST"])
     def start_session():
         _require_flag()
         uid, gid = _identity()
         body = _payload()
+        if_no_active = body.get("if_no_active", False)
+        if type(if_no_active) is not bool:
+            return jsonify(error="invalid_if_no_active"), 400
 
         title = str(body.get("title") or "").strip()
         if not title:
             return jsonify({"error": "A session needs a title."}), 400
         try:
             planned = int(body.get("planned_minutes") or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return jsonify({"error": "planned_minutes must be a number."}), 400
         if not 1 <= planned <= 300:
             return jsonify({"error": "planned_minutes must be between 1 and 300."}), 400
 
         due = _parse_date(body.get("due_date"))
         focus_allowed = deps.focus_allowed()
-        row = deps.get_repository().start(
-            user_id=uid,
-            guest_id=gid,
-            title=title,
-            planned_minutes=planned,
-            block_id=_short(body.get("block_id"), 64),
-            task_id=_short(body.get("task_id"), 128),
-            course=_short(body.get("course"), 256) or "",
-            kind=_short(body.get("kind"), 32) or "homework",
-            difficulty=_short(body.get("difficulty"), 16) or "medium",
-            due_date=due,
-            focus_enabled=bool(body.get("focus_enabled")) and focus_allowed,
-        )
+        try:
+            row = deps.get_repository().start(
+                user_id=uid,
+                guest_id=gid,
+                title=title,
+                planned_minutes=planned,
+                block_id=_short(body.get("block_id"), 64),
+                task_id=_short(body.get("task_id"), 128),
+                course=_short(body.get("course"), 256) or "",
+                kind=_short(body.get("kind"), 32) or "homework",
+                difficulty=_short(body.get("difficulty"), 16) or "medium",
+                due_date=due,
+                focus_enabled=bool(body.get("focus_enabled")) and focus_allowed,
+                replace_active=not (companion or if_no_active),
+            )
+        except ActiveSessionInProgress as exc:
+            return jsonify(error="session_in_progress", session=_session_payload(exc.session)), 409
         deps.emit_signal(kind="active_session_started", subject_ref=str(row.id))
-        return jsonify({"session": row.to_dict(), "focus_allowed": focus_allowed,
+        return jsonify({"session": _session_payload(row), "focus_allowed": focus_allowed,
                         "focus_reason": _focus_reason(focus_allowed)}), 201
 
-    @bp.route("/api/active/current", methods=["GET"])
+    @bp.route(prefix + "/current", methods=["GET"])
     def current_session():
         _require_flag()
         uid, gid = _identity()
@@ -213,26 +230,39 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
         repo.expire_stale(user_id=uid, guest_id=gid)
         row = repo.active(user_id=uid, guest_id=gid)
         allowed = deps.focus_allowed()
-        return jsonify(session=row.to_dict() if row else None, focus_allowed=allowed,
-                       focus_reason=_focus_reason(allowed)), 200, {'Cache-Control': 'no-store'}
+        payload = {
+            "session": _session_payload(row) if row else None,
+            "focus_allowed": allowed,
+            "focus_reason": _focus_reason(allowed),
+        }
+        if not companion:
+            payload["supports_atomic_start"] = True
+        return jsonify(payload), 200, {"Cache-Control": "no-store"}
 
-    @bp.route('/api/active/focus-permission', methods=['GET'])
     def focus_permission():
         _require_flag()
         allowed = deps.focus_allowed()
         return jsonify({'allowed': allowed, 'reason': _focus_reason(allowed)}), 200, {'Cache-Control': 'no-store'}
 
-    @bp.route("/api/active/<int:session_id>/heartbeat", methods=["POST"])
+    @bp.route(prefix + "/<int:session_id>/heartbeat", methods=["POST"])
     def heartbeat(session_id: int):
         _require_flag()
         row = _session_or_404(session_id)
         if row.is_terminal:
-            return jsonify({"error": "Session already ended.", "session": row.to_dict()}), 409
+            return jsonify({"error": "Session already ended.", "session": _session_payload(row)}), 409
 
         body = _payload()
         repo = deps.get_repository()
 
         state = body.get("state")
+        raw_pause_count = body.get("pause_count")
+        if companion:
+            if state is not None and state not in ("running", "paused"):
+                return jsonify(error="invalid_session_state"), 400
+            if ((state is not None or "pause_count" in body)
+                    and (type(raw_pause_count) is not int
+                         or not 0 <= raw_pause_count <= MAX_SESSION_SECONDS)):
+                return jsonify(error="invalid_pause_count"), 400
         # Counts may be enabled after starting a timer. This records that the
         # student opted into summaries during this session, not a live-camera
         # indicator; switching the camera off stops collection on the client.
@@ -241,7 +271,7 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
             row,
             active_seconds=_clamp_elapsed(row, body.get("active_seconds")),
             paused_seconds=_clamp_paused(row, body.get("paused_seconds")),
-            pause_count=_int_or_none(body.get("pause_count")),
+            pause_count=_int_or_none(raw_pause_count),
             progress_percent=_int_or_none(body.get("progress_percent")),
             state=state if state in ("running", "paused") else None,
             enable_focus=body.get('enable_focus') is True and focus_allowed,
@@ -254,10 +284,9 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
         if isinstance(focus, dict) and row.focus_enabled and focus_allowed:
             _record_focus(repo, row, focus)
 
-        return jsonify({"session": row.to_dict(), 'focus_allowed': focus_allowed,
+        return jsonify({"session": _session_payload(row), 'focus_allowed': focus_allowed,
                         'focus_reason': _focus_reason(focus_allowed)})
 
-    @bp.route("/api/active/<int:session_id>/forfeit", methods=["POST"])
     def forfeit(session_id: int):
         """Record sparks this session has given up to focus enforcement.
 
@@ -291,15 +320,17 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
             "sparks_forfeited": row.sparks_forfeited,
         })
 
-    @bp.route("/api/active/<int:session_id>/finish", methods=["POST"])
+    @bp.route(prefix + "/<int:session_id>/finish", methods=["POST"])
     def finish(session_id: int):
         _require_flag()
         row = _session_or_404(session_id)
         if row.is_terminal:
-            return jsonify({"session": row.to_dict()})
+            return jsonify({"session": _session_payload(row)})
 
         body = _payload()
         repo = deps.get_repository()
+        if companion and type(body.get("completed")) is not bool:
+            return jsonify(error="completion_required"), 400
         completed = bool(body.get("completed"))
 
         focus = body.get("focus")
@@ -317,7 +348,7 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
         )
         if finished is None:
             # Another request already closed it; do not replay the hooks.
-            return jsonify({"session": _session_or_404(session_id).to_dict()})
+            return jsonify({"session": _session_payload(_session_or_404(session_id))})
         row = finished
         # The scheduler wants to know immediately — this is the whole point
         # of the feedback loop, and a nightly batch would make the plan
@@ -335,14 +366,13 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
             subject_ref=str(row.id),
             value={"completed": completed, "minutes": row.active_minutes},
         )
-        result = {"session": row.to_dict(), "learned": _learned(repo, row)}
+        result = {"session": _session_payload(row), "learned": _learned(repo, row)}
         if plan_update == 'unavailable':
             result['plan_update'] = plan_update
         return jsonify(result)
 
     # ── introspection ─────────────────────────────────────────────────
 
-    @bp.route("/api/active/stats", methods=["GET"])
     def stats():
         _require_flag()
         uid, gid = _identity()
@@ -354,7 +384,6 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
             }
         )
 
-    @bp.route("/api/active/next", methods=["GET"])
     def next_session():
         """The block the plan wants done next, ready to start.
 
@@ -419,6 +448,12 @@ def create_active_blueprint(deps: ActiveDeps) -> Blueprint:
             **({"requested_block_missing": True} if requested else {}),
         })
 
+    if not companion:
+        bp.add_url_rule("/active", view_func=active_page)
+        bp.add_url_rule(prefix + "/focus-permission", view_func=focus_permission)
+        bp.add_url_rule(prefix + "/<int:session_id>/forfeit", view_func=forfeit, methods=["POST"])
+        bp.add_url_rule(prefix + "/stats", view_func=stats)
+        bp.add_url_rule(prefix + "/next", view_func=next_session)
     return bp
 
 
@@ -525,7 +560,7 @@ def _parse_date(value: Any) -> date | None:
 def _int_or_none(value: Any) -> int | None:
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 

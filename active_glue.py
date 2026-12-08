@@ -20,6 +20,7 @@ from copy import deepcopy
 import logging
 from typing import Any
 
+from flask import g, jsonify, request
 from flask_login import current_user
 
 from intelliplan.api.active import ActiveDeps, create_active_blueprint
@@ -162,7 +163,7 @@ def _on_session_finished(row: Any) -> str | None:
     updated = _complete_saved_plan_block(row)
     _mirror_task_feedback(row)
     _tick_breakdown_step(row)
-    _invalidate_plan_cache()
+    _invalidate_plan_cache(row.user_id, row.guest_session_id)
     _notify_session_finished(row)
     return 'unavailable' if updated is False else None
 
@@ -345,7 +346,7 @@ def _slot_for(moment: Any) -> str:
     return "evening"
 
 
-def _invalidate_plan_cache() -> None:
+def _invalidate_plan_cache(user_id: int | None, guest_id: str | None) -> None:
     """Drop any cached plan so the next read re-fits the model.
 
     The whole promise of the feedback loop is that finishing a session
@@ -355,7 +356,7 @@ def _invalidate_plan_cache() -> None:
     try:
         from App import invalidate_schedule_cache
 
-        invalidate_schedule_cache(_current_user_id(), _guest_session_id())
+        invalidate_schedule_cache(user_id, guest_id)
     except ImportError:
         pass
     except Exception as exc:
@@ -363,12 +364,15 @@ def _invalidate_plan_cache() -> None:
 
 
 def _emit_signal(**kwargs: Any) -> None:
+    _emit_user_signal(_current_user_id(), **kwargs)
+
+
+def _emit_user_signal(uid: int | None, **kwargs: Any) -> None:
+    if uid is None:
+        return
     from App import StudentSignal, db
     from intelliplan.repositories.signals import SignalRepository
 
-    uid = _current_user_id()
-    if uid is None:
-        return
     try:
         SignalRepository(StudentSignal, db.session).emit(
             uid,
@@ -393,3 +397,55 @@ active_bp = create_active_blueprint(
         focus_allowed=_focus_allowed,
     )
 )
+
+
+def _extension_user_id() -> int | None:
+    return g.get("active_extension_user_id")
+
+
+def _emit_extension_signal(**kwargs: Any) -> None:
+    _emit_user_signal(_extension_user_id(), **kwargs)
+
+
+companion_active_bp = create_active_blueprint(
+    ActiveDeps(
+        get_repository=_get_repository,
+        current_user_id=_extension_user_id,
+        guest_session_id=lambda: None,
+        feature_enabled=_feature_enabled,
+        on_session_finished=_on_session_finished,
+        emit_signal=_emit_extension_signal,
+        focus_allowed=lambda: False,
+    ),
+    companion=True,
+)
+
+
+@companion_active_bp.before_request
+def _require_extension_study_access():
+    if request.method == "OPTIONS":
+        return None
+    from App import get_extension_user
+    from intelliplan.api.roles import adult_home
+    from intelliplan.learning import policy
+
+    parts = request.headers.get("Authorization", "").split()
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return jsonify(error="authentication_required"), 401
+    user = get_extension_user(parts[1])
+    if user is None:
+        return jsonify(error="authentication_required"), 401
+    home = adult_home(user)
+    if home is not None:
+        return jsonify(error="student_workspace_only", workspace=home), 403
+    allowed, reason = policy.decision(user, "study")
+    if not allowed:
+        return jsonify(error=reason, feature="study"), 503 if reason == "policy_unavailable" else 403
+    g.active_extension_user_id = int(user.id)
+    return None
+
+
+@companion_active_bp.after_request
+def _disable_companion_cache(response):
+    response.headers["Cache-Control"] = "no-store"
+    return response

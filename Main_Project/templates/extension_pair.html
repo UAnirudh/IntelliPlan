@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in to IntelliPlan Companion</title>
+  <style>
+    :root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; }
+    body { margin: 0; padding: 2rem; }
+    main { max-width: 28rem; margin: 3rem auto; }
+    h1 { font-size: 1.75rem; line-height: 1.2; }
+    button { font: inherit; padding: .55rem .9rem; cursor: pointer; }
+    strong { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Sign in to IntelliPlan Companion</h1>
+    {% if error %}
+    <p>{{ error }}</p>
+    {% elif sign_in %}
+    <p>Sign in on the IntelliPlan website, then reopen browser sign-in from the extension.</p>
+    <p><a href="/login/account" target="_blank" rel="noopener noreferrer">Open IntelliPlan sign-in</a></p>
+    {% else %}
+    <p>Allow IntelliPlan Companion to connect to <strong>{{ email }}</strong> and access your tasks and study sessions.</p>
+    <p>Continue if you opened this page from the IntelliPlan Companion extension.</p>
+    <form method="post" action="{{ url_for('extension_pair.approve') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button type="submit">Connect extension</button>
+    </form>
+    {% endif %}
+  </main>
+</body>
+</html>

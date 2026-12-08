@@ -1,0 +1,25 @@
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+const call = (name, value) => ipcRenderer.invoke('study-assistant:' + name, value);
+contextBridge.exposeInMainWorld('studyAssistant', {
+  expand: () => call('expand'),
+  openApp: () => call('open-app'),
+  hideBar: () => call('hide-bar'),
+  plan: () => call('plan'),
+  startStudy: () => call('start-study'),
+  updateStudy: action => call('update-study', action),
+  ask: (question, image) => call('ask', { question, image }),
+  beginAudio: () => call('begin-audio'),
+  endAudio: () => call('end-audio'),
+  transcribe: (mime, bytes) => call('transcribe', { mime, bytes }),
+  sources: () => call('sources'),
+  chooseSource: id => call('choose-source', id),
+  layout: mode => call('layout', mode),
+  close: () => call('close'),
+  openActive: () => call('active'),
+  openTutor: () => call('tutor'),
+  openPlanner: () => call('planner'),
+  openLogin: () => call('login'),
+});

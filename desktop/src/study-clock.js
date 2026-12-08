@@ -1,0 +1,33 @@
+'use strict';
+
+function savedCounter(value) {
+  return Number.isSafeInteger(value) ? Math.max(0, value) : 0;
+}
+
+function studyClock(row, now = performance.now()) {
+  return {
+    id: row.id,
+    state: row.state,
+    activeSeconds: savedCounter(row.active_seconds),
+    pausedSeconds: savedCounter(row.paused_seconds),
+    pauseCount: savedCounter(row.pause_count),
+    anchor: now,
+  };
+}
+
+function studyCounters(clock, now = performance.now(), includeCurrentPause = false) {
+  const elapsed = Math.floor(Math.max(0, now - clock.anchor) / 1000);
+  return {
+    active_seconds: clock.activeSeconds + (clock.state === 'running' ? elapsed : 0),
+    paused_seconds: clock.pausedSeconds + (clock.state === 'paused' && includeCurrentPause ? elapsed : 0),
+    pause_count: clock.pauseCount,
+  };
+}
+
+function studyTransition(clock, state, now = performance.now()) {
+  const counters = studyCounters(clock, now, clock.state === 'paused' && state === 'running');
+  if (clock.state === 'running' && state === 'paused') counters.pause_count++;
+  return { ...counters, state };
+}
+
+module.exports = { studyClock, studyCounters, studyTransition };

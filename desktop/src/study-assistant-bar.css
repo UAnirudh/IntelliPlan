@@ -1,0 +1,58 @@
+* { box-sizing: border-box; }
+:root { font: 12px/1.2 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; }
+body {
+  display: flex;
+  margin: 3px 4px;
+  height: 33px;
+  align-items: center;
+  background: #161b20;
+  color: #f5fafc;
+  border: 1px solid #353b40;
+  border-radius: 20px;
+  box-shadow: 0 2px 5px #05080b4d;
+}
+button {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  min-height: 28px;
+  cursor: pointer;
+  font: inherit;
+}
+button:hover { background: #ffffff14; }
+button:focus-visible { outline: 2px solid #c8dfff; outline-offset: -2px; }
+#expand {
+  flex: 1;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  align-items: center;
+  padding: 0 4px;
+  margin-left: 2px;
+  font-weight: 630;
+  border-radius: 15px;
+}
+#expand span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.mark { fill: #c3dcff; width: 18px; height: 18px; flex: 0 0 auto; }
+.chevron { margin-left: auto; }
+.chevron, #hide svg, #open-app svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.45; stroke-linecap: round; stroke-linejoin: round; color: #a9b9c8; flex: 0 0 auto; }
+#open-app, #hide { display: grid; place-items: center; width: 28px; margin-right: 2px; border-radius: 50%; }
+
+.drag-handle {
+  -webkit-app-region: drag;
+  cursor: grab;
+  width: 16px;
+  height: 26px;
+  position: relative;
+  flex: 0 0 16px;
+}
+.drag-handle::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 7px;
+  width: 2px;
+  height: 12px;
+  border-radius: 2px;
+  background: #677481;
+}

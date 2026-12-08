@@ -16,7 +16,7 @@ SURFACES = {
     'pet': ('/pet', '/api/pet'),
     'balance': ('/balance', '/api/balance'),
     'command_center': ('/command-center', '/api/plani/agent'),
-    'tutor': ('/tutor', '/api/tutor', '/api/chatbot', '/api/plani', '/api/onboarding/chat', '/writing', '/math', '/api/writing', '/api/math', '/api/media', '/extractor', '/api/extractor', '/api/tasks/extract', '/tools/text-dissector', '/api/text-dissector'),
+    'tutor': ('/tutor', '/api/tutor', '/api/extension/tutor', '/api/chatbot', '/api/plani', '/api/onboarding/chat', '/writing', '/math', '/api/writing', '/api/math', '/api/media', '/extractor', '/api/extractor', '/api/tasks/extract', '/tools/text-dissector', '/api/text-dissector'),
     'study': ('/study', '/api/study-hub', '/api/deepstudy', '/api/active', '/active', '/foundations', '/api/primer', '/api/lessons', '/lessons', '/api/breakdown/start'),
     'review': ('/learn', '/api/flashcards', '/flashcards', '/api/tutor/adaptive/check'),
     'focus': ('/focus', '/api/focus', '/api/focus-shield', '/extension/focus', '/uploads/focus-alarm'),
@@ -43,6 +43,9 @@ def matches(path, prefix):
 
 
 def actor():
+    if request.path == '/api/extension/tutor':
+        from chatbot_api import extension_tutor_user
+        return extension_tutor_user()
     if (request.endpoint or '').startswith('focus_shield.'):
         from focus_shield_glue import _request_user
         return _request_user()
@@ -148,6 +151,9 @@ def install(app):
             if settings['assessment_protection']:
                 if request.path == '/api/tutor' and request.method == 'POST':
                     return protected_reply()
+                if request.path == '/api/extension/tutor' and request.method == 'POST':
+                    # The companion checks its payload and conversation before replying.
+                    return None
                 if ('tutor' in keys or generated_action) and request.method not in {'GET', 'HEAD'}:
                     return jsonify(error='assessment_protection', message='Use the protected tutor for concept support.'), 403
             if request.path in {'/api/tutor/voice', '/api/tutor/speak', '/api/tutor/vision', '/api/media/generate',

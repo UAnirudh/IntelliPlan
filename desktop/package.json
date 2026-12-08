@@ -1,13 +1,15 @@
 {
   "name": "intelliplan-desktop",
   "productName": "IntelliPlan",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "IntelliPlan for desktop — study planner with native notifications, tray, and global shortcuts",
   "main": "src/main.js",
   "license": "UNLICENSED",
   "private": true,
   "scripts": {
     "start": "electron .",
+    "test": "node --test scripts/*.test.cjs",
+    "test:assistant": "electron scripts/study-assistant.smoke.cjs",
     "dev": "cross-env IP_TARGET=http://127.0.0.1:3000 electron .",
     "pack": "electron-builder --dir",
     "dist": "electron-builder -mwl",
@@ -41,14 +43,11 @@
       "src/**/*",
       "!**/*.map"
     ],
+    "icon": "../static/icons/icon-512.png",
     "extraResources": [
       {
-        "from": "build/icon.png",
+        "from": "../static/icons/icon-512.png",
         "to": "icon.png"
-      },
-      {
-        "from": "build/tray.png",
-        "to": "tray.png"
       }
     ],
     "protocols": [
@@ -104,8 +103,11 @@
       ],
       "artifactName": "IntelliPlan-${version}-${arch}.${ext}",
       "hardenedRuntime": true,
-      "entitlements": "build/entitlements.mac.plist",
-      "entitlementsInherit": "build/entitlements.mac.plist"
+      "entitlements": "entitlements.mac.plist",
+      "entitlementsInherit": "entitlements.mac.plist",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Record a short question when you choose Record in Study Assistant."
+      }
     },
     "dmg": {
       "title": "IntelliPlan ${version}"
