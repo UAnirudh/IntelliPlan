@@ -243,7 +243,69 @@ def series_details(service, calendar_id, event_id, version, zone=None):
     return {"series_id": series_id, "version": series["etag"], "frequency": frequency.lower(),
             "interval": interval, "has_attendees": bool(series.get("attendees")), "recurrence": recurrence,
             "frequencies": choices, "anchor_date": anchor, "is_new": False,
-            "recurrence_zone": boundary.get("timeZone"), "all_day": bool(boundary.get("date")), "weekly_days": weekly_days}
+            "recurrence_zone": boundary.get("timeZone"), "all_day": bool(boundary.get("date")), "weekly_days": weekly_days,
+            "_master": series}
+
+
+def _series_master_time(info):
+    """Return validated master instants and its recurrence zone, or None."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    from intelliplan.services.event_edit_times import unique_local_instant, validate_times
+    master = info.get('_master')
+    if info.get('is_new') or not isinstance(master, dict):
+        return None
+    start, end = master.get('start'), master.get('end')
+    if not isinstance(start, dict) or not isinstance(end, dict) or start.get('date') or end.get('date'):
+        return None
+    name = start.get('timeZone')
+    if not isinstance(name, str) or not name or (end.get('timeZone') and end['timeZone'] != name):
+        return None
+    try:
+        first, last = validate_times(start.get('dateTime'), end.get('dateTime'), name)
+        zone = ZoneInfo(name)
+        local_start, local_end = first.astimezone(zone), last.astimezone(zone)
+        if (unique_local_instant(local_start.replace(tzinfo=None), zone) != first
+                or unique_local_instant(local_end.replace(tzinfo=None), zone) != last):
+            return None
+        seconds = (last - first).total_seconds()
+        if local_start.second or local_start.microsecond or seconds % 60 or not 60 <= seconds <= 604800:
+            return None
+        return first, last, zone, name
+    except (TypeError, ValueError, OverflowError, ZoneInfoNotFoundError):
+        return None
+
+
+def series_time_preview(info):
+    times = _series_master_time(info)
+    if not times:
+        return None
+    first, last, zone, name = times
+    return {'wall_time': first.astimezone(zone).strftime('%H:%M'),
+            'duration_minutes': int((last - first).total_seconds() // 60), 'zone': name}
+
+
+def update_series_time(service, calendar_id, event_id, version, series_version, wall_time, minutes):
+    from intelliplan.services.event_edit_times import new_series_times
+    info = series_details(service, calendar_id, event_id, version)
+    if info['version'] != series_version:
+        raise EventChanged('This series changed. Refresh and review it again.')
+    times = _series_master_time(info)
+    if not times:
+        raise UnsupportedEvent('This series time needs to be edited in its calendar.')
+    start, _end, zone, name = times
+    try:
+        first, last = new_series_times(start, zone, wall_time, minutes)
+    except ValueError:
+        raise UnsupportedEvent('Choose a series time outside the clock change.') from None
+    request = service.events().patch(
+        calendarId=calendar_id, eventId=info['series_id'], sendUpdates='all',
+        body={'start': {'dateTime': first.astimezone(zone).isoformat(), 'timeZone': name},
+              'end': {'dateTime': last.astimezone(zone).isoformat(), 'timeZone': name}})
+    request.headers['If-Match'] = series_version
+    result = request.execute()
+    if not isinstance(result, dict) or result.get('id') != info['series_id']:
+        raise CalendarIncomplete('Calendar did not confirm the update.')
+    return result
 
 
 def update_interval(service, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None, end_date=None, remove_end=False, weekdays=None, occurrence_count=None):

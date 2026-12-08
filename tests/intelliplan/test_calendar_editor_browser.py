@@ -25,7 +25,10 @@ HTML = """<!doctype html><html><body>
 <fieldset id="eventRepeatWeekdays" hidden><input type="checkbox" value="monday"><input type="checkbox" value="tuesday"><input type="checkbox" value="wednesday"><input type="checkbox" value="thursday"><input type="checkbox" value="friday"><input type="checkbox" value="saturday"><input type="checkbox" value="sunday"></fieldset>
 <select id="eventRepeatEndMode"></select><label id="eventRepeatEndDateLabel" hidden><input id="eventRepeatEndDate" type="date" disabled></label><label id="eventRepeatEndCountLabel" hidden><input id="eventRepeatEndCount" type="number" min="1" max="9999" step="1" disabled></label><p id="eventRepeatHelp"></p>
 <button id="eventRepeatReview" type="button">Review repeat</button><button id="eventRepeatSave" type="button" hidden>Confirm repeat</button>
-<p id="eventRepeatPreview" hidden></p></div><p id="eventEditorStatus" role="status"></p>
+<p id="eventRepeatPreview" hidden></p><p id="eventSeriesTimeUnavailable" hidden>Change the series time in its calendar.</p><div id="eventSeriesTimeFields" hidden>
+<p id="eventSeriesTimeZone"></p><input id="eventSeriesStart" type="time" step="60"><input id="eventSeriesDuration" type="number" min="1" max="10080">
+<button id="eventSeriesTimeReview" type="button">Review series time</button><button id="eventSeriesTimeSave" type="button" hidden>Confirm</button><p id="eventSeriesTimePreview" hidden></p>
+</div></div><p id="eventEditorStatus" role="status"></p>
 </form></details></body></html>"""
 
 
@@ -58,6 +61,9 @@ def browser_page():
                                    "frequencies": ["daily", "weekly", "monthly", "yearly"], "anchor_date": "2026-12-02",
                                    "end_rule": {"kind": "count", "value": 12}}}
             elif path.endswith("/series/interval"):
+                calls.append(json.loads(handler.request.post_data))
+                body = {"saved": True, "status": "ok"}
+            elif path.endswith("/series/time"):
                 calls.append(json.loads(handler.request.post_data))
                 body = {"saved": True, "status": "ok"}
             else:
@@ -374,6 +380,7 @@ def test_series_repeat_is_reviewed_before_whole_series_write(browser_page):
     page.locator("[name=event]").select_option("0")
     page.locator("#eventRepeatLoad").click()
     page.locator("#eventRepeatFields").wait_for(state="visible")
+    assert page.locator("#eventSeriesTimeUnavailable").is_visible()
     assert "ends after 12 occurrences" in page.locator("#eventRepeatCurrent").inner_text()
     assert "excluded dates" in page.locator("#eventRepeatCurrent").inner_text()
     page.locator("#eventRepeatInterval").fill("2")
@@ -386,6 +393,59 @@ def test_series_repeat_is_reviewed_before_whole_series_write(browser_page):
     page.locator("#eventRepeatSave").click()
     page.locator("#eventEditorStatus").get_by_text("Repeat interval updated.").wait_for()
     assert calls[0]["interval"] == 2 and calls[0]["frequency"] == "monthly" and calls[0]["series_version"] == '"s1"' and calls[0]["confirm"] is True
+
+
+@pytest.mark.parametrize('provider', ['google', 'outlook'])
+def test_series_time_requires_review_and_confirm(browser_page, provider):
+    page, calls = browser_page
+    page.route('**/api/calendar/editor/accounts', lambda route: route.fulfill(
+        content_type='application/json', body=json.dumps({'accounts': [{'id': '7', 'name': 'Example', 'provider': provider}]})))
+    page.route('**/api/calendar/editor/series/preview', lambda route: route.fulfill(
+        content_type='application/json', body=json.dumps({'series': {'version': 's1', 'frequency': 'weekly', 'interval': 1,
+            'has_attendees': True, 'frequencies': ['weekly'], 'anchor_date': '2026-12-02',
+            'time_edit': {'wall_time': '14:00', 'duration_minutes': 60, 'zone': 'America/Los_Angeles'}}})))
+    page.locator('summary').click()
+    page.locator('[name=account]').select_option('0')
+    page.locator('[name=calendar]').select_option('primary')
+    page.locator('[name=event]').select_option('0')
+    page.locator('#eventRepeatLoad').click()
+    page.locator('#eventSeriesTimeFields').wait_for(state='visible')
+    page.locator('#eventSeriesStart').fill('10:30')
+    page.locator('#eventSeriesDuration').fill('45')
+    page.locator('#eventSeriesTimeReview').click()
+    assert not calls
+    assert 'whole series' in page.locator('#eventSeriesTimePreview').inner_text()
+    assert 'Attendees may be notified' in page.locator('#eventSeriesTimePreview').inner_text()
+    page.locator('#eventSeriesDuration').fill('30')
+    assert page.locator('#eventSeriesTimeSave').is_hidden()
+    page.locator('#eventSeriesTimeReview').click()
+    page.locator('#eventSeriesTimeSave').click()
+    page.locator('#eventEditorStatus').get_by_text('Series time updated.').wait_for()
+    assert calls == [{'provider': provider, 'account': '7', 'calendar': 'primary', 'event': 'example',
+                      'version': '"v1"', 'tz': 'America/Los_Angeles', 'series_version': 's1',
+                      'wall_time': '10:30', 'duration_minutes': 30, 'confirm': True}]
+
+
+def test_unconfirmed_series_time_requires_refresh(browser_page):
+    page, calls = browser_page
+    page.route('**/api/calendar/editor/series/preview', lambda route: route.fulfill(
+        content_type='application/json', body=json.dumps({'series': {'version': 's1', 'frequency': 'weekly', 'interval': 1,
+            'has_attendees': False, 'frequencies': ['weekly'], 'anchor_date': '2026-12-02',
+            'time_edit': {'wall_time': '14:00', 'duration_minutes': 60, 'zone': 'America/Los_Angeles'}}})))
+    page.route('**/api/calendar/editor/series/time', lambda route: route.fulfill(
+        status=502, content_type='application/json', body=json.dumps({'message': 'Calendar did not confirm the change.'})))
+    page.locator('summary').click()
+    page.locator('[name=account]').select_option('0')
+    page.locator('[name=calendar]').select_option('primary')
+    page.locator('[name=event]').select_option('0')
+    page.locator('#eventRepeatLoad').click()
+    page.locator('#eventSeriesTimeFields').wait_for(state='visible')
+    page.locator('#eventSeriesTimeReview').click()
+    page.locator('#eventSeriesTimeSave').click()
+    page.locator('#eventEditorStatus').get_by_text('Refresh events before trying again.').wait_for()
+    assert page.locator('#eventSeriesTimeSave').is_hidden()
+    assert page.locator('#eventEditorReview').is_disabled()
+    assert not calls
 
 
 @pytest.mark.parametrize('provider', ['google', 'outlook'])

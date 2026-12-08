@@ -1,6 +1,7 @@
 """Validate explicitly selected calendar times without guessing a DST offset."""
 
-from datetime import date, datetime, timezone, tzinfo
+from datetime import date, datetime, timedelta, timezone, tzinfo
+import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -26,6 +27,25 @@ def unique_local_instant(local, zone):
     if len(candidates) != 1:
         raise ValueError("The local time is ambiguous or does not exist.")
     return next(iter(candidates))
+
+
+def new_series_times(start_utc, zone, wall_time, minutes):
+    """Apply a wall time and elapsed duration to a series' original start day."""
+    if type(minutes) is not int or not 1 <= minutes <= 10080:
+        raise ValueError("Choose a duration between one minute and seven days.")
+    if not isinstance(wall_time, str) or not re.fullmatch(r'\d{2}:\d{2}', wall_time):
+        raise ValueError("Choose a valid series start time.")
+    if not isinstance(start_utc, datetime) or start_utc.utcoffset() is None or not isinstance(zone, tzinfo):
+        raise ValueError("The series time zone is unavailable.")
+    anchor = start_utc.astimezone(zone).date()
+    hour, minute = map(int, wall_time.split(':'))
+    local = datetime(anchor.year, anchor.month, anchor.day, hour, minute)
+    new_start = unique_local_instant(local, zone)
+    new_end = new_start + timedelta(minutes=minutes)
+    end_wall = new_end.astimezone(zone).replace(tzinfo=None)
+    if unique_local_instant(end_wall, zone) != new_end:
+        raise ValueError("The series end time is ambiguous.")
+    return new_start, new_end
 
 
 def validate_weekdays(days):

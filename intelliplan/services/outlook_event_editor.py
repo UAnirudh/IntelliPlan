@@ -284,7 +284,73 @@ def series_details(token, calendar_id, event_id, version, zone=None):
             "interval": interval, "has_attendees": bool(series.get("attendees")), "recurrence": recurrence,
             "frequencies": ["daily", "weekly", "monthly", "yearly"] if simple else [family], "anchor_date": anchor,
             "recurrence_zone": recurrence["range"].get("recurrenceTimeZone") or series.get("originalStartTimeZone"),
-            "is_new": False, "weekly_days": weekly_days}
+            "is_new": False, "weekly_days": weekly_days, "_master": series}
+
+
+def _series_master_time(info):
+    master = info.get('_master')
+    if info.get('is_new') or not isinstance(master, dict) or master.get('isAllDay') is not False:
+        return None
+    if not isinstance(master.get('start'), dict) or not isinstance(master.get('end'), dict):
+        return None
+    name = master.get('originalStartTimeZone')
+    end_name = master.get('originalEndTimeZone')
+    if not isinstance(name, str) or not name or not isinstance(end_name, str) or not end_name:
+        return None
+    try:
+        zone = graph._graph_zone(name)
+        if graph._graph_zone(end_name) != zone or graph._graph_zone(info.get('recurrence_zone')) != zone:
+            return None
+        first = datetime.fromisoformat(_listing_instant(master['start']).replace('Z', '+00:00'))
+        last = datetime.fromisoformat(_listing_instant(master['end']).replace('Z', '+00:00'))
+        local_start, local_end = first.astimezone(zone), last.astimezone(zone)
+        if local_start.date().isoformat() != info.get('anchor_date'):
+            return None
+        if (unique_local_instant(local_start.replace(tzinfo=None), zone) != first
+                or unique_local_instant(local_end.replace(tzinfo=None), zone) != last):
+            return None
+        seconds = (last - first).total_seconds()
+        if local_start.second or local_start.microsecond or seconds % 60 or not 60 <= seconds <= 604800:
+            return None
+        return first, last, zone, name
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def series_time_preview(info):
+    times = _series_master_time(info)
+    if not times:
+        return None
+    first, last, zone, name = times
+    return {'wall_time': first.astimezone(zone).strftime('%H:%M'),
+            'duration_minutes': int((last - first).total_seconds() // 60), 'zone': name}
+
+
+def update_series_time(token, calendar_id, event_id, version, series_version, wall_time, minutes):
+    from intelliplan.services.event_edit_times import new_series_times
+    info = series_details(token, calendar_id, event_id, version)
+    if info['version'] != series_version:
+        raise EventChanged('This series changed. Refresh and review it again.')
+    times = _series_master_time(info)
+    if not times:
+        raise UnsupportedEvent('This series time needs to be edited in its calendar.')
+    start, _end, zone, name = times
+    try:
+        first, last = new_series_times(start, zone, wall_time, minutes)
+    except ValueError:
+        raise UnsupportedEvent('Choose a series time outside the clock change.') from None
+    path = _calendar_path(calendar_id) + '/events/' + quote(info['series_id'], safe='')
+    response = requests.patch(graph._graph_url(path),
+                              json={'start': _local_boundary(first, name), 'end': _local_boundary(last, name)},
+                              headers={**graph._headers(token), 'If-Match': series_version},
+                              timeout=15, allow_redirects=False)
+    if 300 <= response.status_code < 400:
+        raise CalendarIncomplete('Calendar returned an unexpected redirect.')
+    response.raise_for_status()
+    result = response.json()
+    if not isinstance(result, dict) or result.get('id') != info['series_id']:
+        raise CalendarIncomplete('Calendar did not confirm the update.')
+    return result
 
 
 def update_interval(token, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None, end_date=None, remove_end=False, weekdays=None, occurrence_count=None):

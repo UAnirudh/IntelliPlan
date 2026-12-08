@@ -102,6 +102,88 @@ def test_move_requires_confirmation_and_passes_selected_identity(fixture):
     assert seen[0][1:4] == ("primary", "event-1", '"v1"')
 
 
+def test_series_time_requires_confirmation_and_both_versions(fixture):
+    client, monkeypatch, _ = fixture
+    seen = []
+    monkeypatch.setattr(api.google_event_editor, 'update_series_time', lambda *args: seen.append(args))
+    body = {'account': '7', 'calendar': 'primary', 'event': 'e', 'version': 'v',
+            'series_version': 's', 'wall_time': '10:30', 'duration_minutes': 45}
+    assert client.post('/api/calendar/editor/series/time', json=body).status_code == 400
+    assert client.post('/api/calendar/editor/series/time', json={**body, 'confirm': True, 'duration_minutes': True}).status_code == 400
+    assert client.post('/api/calendar/editor/series/time', json={**body, 'confirm': True, 'wall_time': '25:30'}).status_code == 400
+    assert client.post('/api/calendar/editor/series/time', json={**body, 'confirm': True, 'calendar': 'other'}).status_code == 400
+    assert not seen
+    assert client.post('/api/calendar/editor/series/time', json={**body, 'confirm': True}).get_json()['saved'] is True
+    assert seen[0][1:] == ('primary', 'e', 'v', 's', '10:30', 45)
+
+
+def test_google_series_time_preview_and_write_through_provider(fixture):
+    client, monkeypatch, row = fixture
+    class Request:
+        def __init__(self, value):
+            self.value, self.headers = value, {}
+        def execute(self):
+            return self.value
+    class Events:
+        def __init__(self):
+            self.master_version, self.calls, self.patch_request = 's1', [], Request({'id': 'series'})
+        def get(self, **kwargs):
+            if kwargs['eventId'] == 'series':
+                return Request({'id': 'series', 'etag': self.master_version, 'recurrence': ['RRULE:FREQ=WEEKLY'],
+                    'start': {'dateTime': '2026-12-02T14:00:00-08:00', 'timeZone': 'America/Los_Angeles'},
+                    'end': {'dateTime': '2026-12-02T15:00:00-08:00', 'timeZone': 'America/Los_Angeles'}})
+            return Request({'id': 'e', 'etag': 'v1', 'recurringEventId': 'series'})
+        def patch(self, **kwargs):
+            self.calls.append(kwargs)
+            return self.patch_request
+    events = Events()
+    service = SimpleNamespace(events=lambda: events)
+    monkeypatch.setattr(api, '_google_service', lambda grant: (service, SimpleNamespace(token='synthetic'), json.loads(row.token_data)))
+    selected = {'account': '7', 'calendar': 'primary', 'event': 'e', 'version': 'v1'}
+    preview = client.post('/api/calendar/editor/series/preview', json=selected)
+    assert preview.status_code == 200
+    assert preview.get_json()['series']['time_edit'] == {'wall_time': '14:00', 'duration_minutes': 60, 'zone': 'America/Los_Angeles'}
+    change = {**selected, 'series_version': 's1', 'wall_time': '10:30', 'duration_minutes': 45, 'confirm': True}
+    events.master_version = 's2'
+    assert client.post('/api/calendar/editor/series/time', json=change).status_code == 409
+    assert not events.calls
+    events.master_version = 's1'
+    assert client.post('/api/calendar/editor/series/time', json=change).get_json()['saved'] is True
+    assert events.calls[0]['eventId'] == 'series' and events.patch_request.headers['If-Match'] == 's1'
+
+
+def test_outlook_series_time_preview_and_write_through_provider(fixture):
+    client, monkeypatch, _ = fixture
+    token = {'access_token': 'synthetic'}
+    monkeypatch.setattr(api, '_outlook_token', lambda identity: (token, object()))
+    monkeypatch.setattr(api, '_same_outlook_grant', lambda row: True)
+    monkeypatch.setattr(api.outlook_event_editor, 'list_calendars', lambda token: [{'id': 'cal', 'name': 'Calendar'}])
+    master = {'id': 'series', '@odata.etag': 's1', 'type': 'seriesMaster', 'isAllDay': False,
+              'start': {'dateTime': '2026-12-02T22:00:00', 'timeZone': 'UTC'},
+              'end': {'dateTime': '2026-12-02T23:00:00', 'timeZone': 'UTC'},
+              'originalStartTimeZone': 'Pacific Standard Time', 'originalEndTimeZone': 'Pacific Standard Time',
+              'recurrence': {'pattern': {'type': 'daily', 'interval': 1},
+                             'range': {'type': 'noEnd', 'startDate': '2026-12-02', 'recurrenceTimeZone': 'Pacific Standard Time'}}}
+    monkeypatch.setattr(api.outlook_event_editor.graph, 'graph_get', lambda token, path, params=None: master if path.endswith('/series') else
+                        {'id': 'e', '@odata.etag': 'v1', 'seriesMasterId': 'series'})
+    writes = []
+    def patch(url, **kwargs):
+        writes.append((url, kwargs))
+        return SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {'id': 'series'})
+    monkeypatch.setattr(api.outlook_event_editor.requests, 'patch', patch)
+    selected = {'provider': 'outlook', 'account': '7', 'calendar': 'cal', 'event': 'e', 'version': 'v1'}
+    preview = client.post('/api/calendar/editor/series/preview', json=selected)
+    assert preview.status_code == 200
+    assert preview.get_json()['series']['time_edit']['zone'] == 'Pacific Standard Time'
+    change = {**selected, 'series_version': 's1', 'wall_time': '10:30', 'duration_minutes': 45, 'confirm': True}
+    master['@odata.etag'] = 's2'
+    assert client.post('/api/calendar/editor/series/time', json=change).status_code == 409
+    assert not writes
+    master['@odata.etag'] = 's1'
+    assert client.post('/api/calendar/editor/series/time', json=change).get_json()['saved'] is True
+    assert writes[0][1]['headers']['If-Match'] == 's1'
+
+
 def test_connection_change_stops_write(fixture):
     client, monkeypatch, _ = fixture
     monkeypatch.setattr(api, "_same_google_grant", lambda row: False)

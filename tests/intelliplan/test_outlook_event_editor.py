@@ -110,6 +110,42 @@ def test_series_edit_does_not_write_after_master_changes(monkeypatch):
         editor.update_interval({"access_token": "synthetic"}, "cal", "occurrence", 'W/"v1"', 'W/"old"', 2)
 
 
+def test_series_time_uses_master_zone_and_conditional_version(monkeypatch):
+    master = {'id': 'series', '@odata.etag': 'W/"s1"', 'type': 'seriesMaster', 'isAllDay': False,
+              'start': {'dateTime': '2026-12-02T22:00:00', 'timeZone': 'UTC'},
+              'end': {'dateTime': '2026-12-02T23:00:00', 'timeZone': 'UTC'},
+              'originalStartTimeZone': 'Pacific Standard Time', 'originalEndTimeZone': 'Pacific Standard Time',
+              'recurrence': {'pattern': {'type': 'weekly', 'interval': 1, 'daysOfWeek': ['wednesday']},
+                             'range': {'type': 'noEnd', 'startDate': '2026-12-02', 'recurrenceTimeZone': 'Pacific Standard Time'}}}
+    monkeypatch.setattr(editor.graph, 'graph_get', lambda token, path, params=None: master if path.endswith('/series') else
+                        {'id': 'occurrence', '@odata.etag': 'W/"v1"', 'seriesMasterId': 'series'})
+    calls = []
+    def patch(url, **kwargs):
+        calls.append((url, kwargs))
+        return SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {'id': 'series'})
+    monkeypatch.setattr(editor.requests, 'patch', patch)
+    token = {'access_token': 'synthetic'}
+    info = editor.series_details(token, 'cal', 'occurrence', 'W/"v1"')
+    assert editor.series_time_preview(info) == {'wall_time': '14:00', 'duration_minutes': 60, 'zone': 'Pacific Standard Time'}
+    with pytest.raises(editor.EventChanged):
+        editor.update_series_time(token, 'cal', 'occurrence', 'W/"v1"', 'W/"old"', '10:30', 45)
+    assert not calls
+    editor.update_series_time(token, 'cal', 'occurrence', 'W/"v1"', 'W/"s1"', '10:30', 45)
+    assert calls[0][0].endswith('/me/calendars/cal/events/series')
+    assert calls[0][1]['headers']['If-Match'] == 'W/"s1"'
+    assert calls[0][1]['json'] == {
+        'start': {'dateTime': '2026-12-02T10:30:00', 'timeZone': 'Pacific Standard Time'},
+        'end': {'dateTime': '2026-12-02T11:15:00', 'timeZone': 'Pacific Standard Time'}}
+    calls.clear()
+    master['@odata.etag'] = 'W/"new"'
+    with pytest.raises(editor.EventChanged):
+        editor.update_series_time(token, 'cal', 'occurrence', 'W/"v1"', 'W/"s1"', '10:30', 45)
+    assert not calls
+    master['isAllDay'] = True
+    assert editor.series_time_preview({**info, '_master': master}) is None
+    assert editor.series_time_preview({**info, '_master': {**master, 'isAllDay': False, 'start': None}}) is None
+
+
 def test_all_day_edit_preserves_calendar_zone_across_dst(monkeypatch):
     event = {"id": "e", "@odata.etag": 'W/"v1"', "type": "occurrence", "isAllDay": True,
              "originalStartTimeZone": "Pacific Standard Time", "originalEndTimeZone": "Pacific Standard Time",

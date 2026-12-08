@@ -25,6 +25,14 @@
   const repeatReview = document.getElementById('eventRepeatReview');
   const repeatSave = document.getElementById('eventRepeatSave');
   const repeatPreview = document.getElementById('eventRepeatPreview');
+  const seriesTimeFields = document.getElementById('eventSeriesTimeFields');
+  const seriesTimeUnavailable = document.getElementById('eventSeriesTimeUnavailable');
+  const seriesTimeZone = document.getElementById('eventSeriesTimeZone');
+  const seriesStart = document.getElementById('eventSeriesStart');
+  const seriesDuration = document.getElementById('eventSeriesDuration');
+  const seriesTimeReview = document.getElementById('eventSeriesTimeReview');
+  const seriesTimeSave = document.getElementById('eventSeriesTimeSave');
+  const seriesTimePreview = document.getElementById('eventSeriesTimePreview');
   const timedFields = document.getElementById('eventEditorTimedFields');
   const allDayFields = document.getElementById('eventEditorAllDayFields');
   const earlier = document.getElementById('eventEarlier');
@@ -35,6 +43,7 @@
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   let accounts = [], events = [], generation = 0, reviewed = null, busy = false;
   let seriesGeneration = 0, series = null, repeatDraft = null;
+  let seriesTimeDraft = null;
   let requiresRefresh = false;
   let previousTimedStart = '', previousFirstDay = '';
 
@@ -51,10 +60,14 @@
   function resetSeries() {
     seriesGeneration++;
     series = repeatDraft = null;
+    seriesTimeDraft = null;
     repeatLoad.hidden = true;
     repeatFields.hidden = true;
     repeatSave.hidden = true;
     repeatPreview.hidden = true;
+    seriesTimeFields.hidden = true;
+    seriesTimeUnavailable.hidden = true;
+    seriesTimeSave.hidden = seriesTimePreview.hidden = true;
   }
   function account() { return accounts[Number(fields.account.value)]; }
   function selected() { return events[Number(fields.event.value)]; }
@@ -84,6 +97,7 @@
     repeatEndMode.disabled = value || requiresRefresh;
     repeatEndDate.disabled = value || requiresRefresh || repeatEndMode.value !== 'on';
     repeatEndCount.disabled = value || requiresRefresh || repeatEndMode.value !== 'count';
+    seriesStart.disabled = seriesDuration.disabled = seriesTimeReview.disabled = seriesTimeSave.disabled = value || requiresRefresh;
     weekdayInputs.forEach(input => { input.disabled = value || requiresRefresh; });
   }
   async function read(path, options) {
@@ -455,6 +469,15 @@
         'Changes apply to the whole series. Occurrence dates may change. Change complex patterns in your calendar. Attendees may be notified.';
       repeatCurrent.textContent = series.is_new ? 'This event does not currently repeat.' :
         'Currently repeats every ' + series.interval + ' ' + unit(series.frequency, series.interval) + '. ' + describeEnd(series.end_rule);
+      seriesTimeDraft = null;
+      seriesTimeSave.hidden = seriesTimePreview.hidden = true;
+      seriesTimeFields.hidden = !series.time_edit;
+      seriesTimeUnavailable.hidden = !!series.time_edit || !!series.is_new;
+      if (series.time_edit) {
+        seriesStart.value = series.time_edit.wall_time;
+        seriesDuration.value = String(series.time_edit.duration_minutes);
+        seriesTimeZone.textContent = 'Times use the series time zone: ' + series.time_edit.zone + '.';
+      }
       repeatFields.hidden = false;
       status.textContent = '';
     } catch (error) { if (request === seriesGeneration) status.textContent = error.message; }
@@ -481,6 +504,8 @@
   repeatEndCount.addEventListener('input', () => { repeatDraft = null; repeatSave.hidden = repeatPreview.hidden = true; });
   repeatReview.addEventListener('click', () => {
     if (!series || busy) return;
+    seriesTimeDraft = null;
+    seriesTimeSave.hidden = seriesTimePreview.hidden = true;
     const interval = Number(repeatInterval.value);
     if (!Number.isInteger(interval) || interval < 1 || interval > 365) {
       status.textContent = 'Choose an interval from 1 to 365.';
@@ -543,6 +568,46 @@
       const refreshed = await loadEvents();
       status.textContent = data.reconnect_required ? 'Series updated. Reconnect your calendar before the next change.' :
         refreshed ? (isNew ? 'Repeating series created.' : 'Repeat interval updated.') : 'Series updated, but the event list could not refresh.';
+      document.dispatchEvent(new CustomEvent('scheduler:calendar'));
+    } catch (error) {
+      requiresRefresh = true;
+      resetReview();
+      resetSeries();
+      status.textContent = error.message + ' Refresh events before trying again.';
+    } finally { setBusy(false); }
+  });
+  [seriesStart, seriesDuration].forEach(input => input.addEventListener('input', () => {
+    seriesTimeDraft = null;
+    seriesTimeSave.hidden = seriesTimePreview.hidden = true;
+  }));
+  seriesTimeReview.addEventListener('click', () => {
+    if (!series || !series.time_edit || busy || requiresRefresh) return;
+    const minutes = Number(seriesDuration.value);
+    if (!seriesStart.value || !seriesStart.validity.valid || !Number.isInteger(minutes) || minutes < 1 || minutes > 10080) {
+      status.textContent = 'Choose a valid start time and a length from 1 to 10080 minutes.';
+      return;
+    }
+    repeatDraft = null;
+    repeatSave.hidden = repeatPreview.hidden = true;
+    seriesTimeDraft = { ...selection(), series_version: series.version, wall_time: seriesStart.value,
+      duration_minutes: minutes, confirm: true };
+    seriesTimePreview.textContent = 'Change the whole series to ' + seriesStart.value + ' for ' + minutes +
+      ' minutes in ' + series.time_edit.zone + ', starting from the series date ' + series.anchor_date +
+      '. Occurrences may move or disappear; exceptions and extra dates may stay at their old times or change. Clock changes can affect local duration. Attendees may be notified.';
+    seriesTimePreview.hidden = seriesTimeSave.hidden = false;
+    status.textContent = 'Review the series time, then confirm.';
+    seriesTimeSave.focus();
+  });
+  seriesTimeSave.addEventListener('click', async () => {
+    if (!seriesTimeDraft || busy) return;
+    const change = seriesTimeDraft;
+    setBusy(true);
+    status.textContent = 'Saving the series time…';
+    try {
+      const data = await read('series/time', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) });
+      const refreshed = await loadEvents();
+      status.textContent = data.reconnect_required ? 'Series updated. Reconnect your calendar before the next change.' :
+        refreshed ? 'Series time updated.' : 'Series updated, but the event list could not refresh.';
       document.dispatchEvent(new CustomEvent('scheduler:calendar'));
     } catch (error) {
       requiresRefresh = true;

@@ -142,6 +142,46 @@ def test_series_interval_preserves_rule_components_and_exceptions():
     assert events.patch_request.headers["If-Match"] == '"series-v1"'
 
 
+def test_series_time_updates_only_master_with_reviewed_versions():
+    class SeriesEvents(Events):
+        def __init__(self):
+            super().__init__()
+            self.current['recurringEventId'] = 'series'
+            self.patch_request = Request({'id': 'series'})
+        def get(self, **kwargs):
+            if kwargs['eventId'] == 'series':
+                return Request({'id': 'series', 'etag': '"s1"', 'recurrence': ['RRULE:FREQ=WEEKLY'],
+                                'start': {'dateTime': '2026-12-02T14:00:00-08:00', 'timeZone': 'America/Los_Angeles'},
+                                'end': {'dateTime': '2026-12-02T15:00:00-08:00', 'timeZone': 'America/Los_Angeles'}})
+            return Request(self.current)
+    events = SeriesEvents()
+    service = SimpleNamespace(events=lambda: events)
+    info = editor.series_details(service, 'cal', 'occurrence', '"v1"')
+    assert editor.series_time_preview(info) == {'wall_time': '14:00', 'duration_minutes': 60, 'zone': 'America/Los_Angeles'}
+    with pytest.raises(editor.EventChanged):
+        editor.update_series_time(service, 'cal', 'occurrence', '"v1"', '"old"', '10:30', 45)
+    assert not events.calls
+    editor.update_series_time(service, 'cal', 'occurrence', '"v1"', '"s1"', '10:30', 45)
+    assert events.patch_request.headers['If-Match'] == '"s1"'
+    assert events.calls[0]['eventId'] == 'series'
+    assert events.calls[0]['body'] == {
+        'start': {'dateTime': '2026-12-02T10:30:00-08:00', 'timeZone': 'America/Los_Angeles'},
+        'end': {'dateTime': '2026-12-02T11:15:00-08:00', 'timeZone': 'America/Los_Angeles'}}
+    events.calls.clear()
+    events.current['etag'] = '"changed"'
+    with pytest.raises(editor.EventChanged):
+        editor.update_series_time(service, 'cal', 'occurrence', '"v1"', '"s1"', '10:30', 45)
+    assert not events.calls
+
+
+def test_series_time_preview_rejects_unsupported_or_ambiguous_master():
+    master = {'start': {'dateTime': '2026-11-01T01:30:00-07:00', 'timeZone': 'America/Los_Angeles'},
+              'end': {'dateTime': '2026-11-01T02:30:00-08:00', 'timeZone': 'America/Los_Angeles'}}
+    assert editor.series_time_preview({'_master': master, 'is_new': False}) is None
+    assert editor.series_time_preview({'_master': {'start': {'date': '2026-12-02'},
+                                                  'end': {'date': '2026-12-03'}}, 'is_new': False}) is None
+
+
 def test_series_edit_refuses_stale_or_invalid_interval():
     class SeriesEvents(Events):
         def get(self, **kwargs):

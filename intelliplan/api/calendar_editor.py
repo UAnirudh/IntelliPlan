@@ -1,6 +1,7 @@
 """Authenticated, explicitly selected calendar event editing."""
 
 import json
+import re
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -383,6 +384,9 @@ def series_preview():
             result["end_rule"] = _repeat_end(provider, info.get("recurrence"))
         if "weekly_days" in info:
             result["weekly_days"] = info["weekly_days"]
+        time_edit = adapter.series_time_preview(info)
+        if time_edit:
+            result['time_edit'] = time_edit
         return jsonify(status="ok", series=result)
     except Exception as exc:
         return _provider_error(exc)
@@ -431,5 +435,32 @@ def series_interval():
         adapter.update_interval(*args, **options)
         refreshed = _persist_refresh(row, creds, token) if provider == "google" else True
         return jsonify(status="ok", saved=True, reconnect_required=not refreshed)
+    except Exception as exc:
+        return _provider_error(exc, write_possible=write_possible)
+
+
+@bp.post('/series/time')
+def series_time():
+    if error := _authorized():
+        return error
+    body = request.get_json(silent=True)
+    if (not isinstance(body, dict) or body.get('confirm') is not True
+            or not isinstance(body.get('series_version'), str) or not 0 < len(body['series_version']) <= 1024
+            or not isinstance(body.get('wall_time'), str) or not re.fullmatch(r'\d{2}:\d{2}', body['wall_time'])
+            or type(body.get('duration_minutes')) is not int or not 1 <= body['duration_minutes'] <= 10080):
+        return _error('Review and confirm a valid series time and duration.', 400)
+    try:
+        time.fromisoformat(body['wall_time'])
+    except ValueError:
+        return _error('Choose a valid series start time.', 400)
+    write_possible = False
+    try:
+        provider, client, row, creds, token = _series_context(body)
+        adapter = google_event_editor if provider == 'google' else outlook_event_editor
+        write_possible = True
+        adapter.update_series_time(client, body['calendar'], body['event'], body['version'],
+                                   body['series_version'], body['wall_time'], body['duration_minutes'])
+        refreshed = _persist_refresh(row, creds, token) if provider == 'google' else True
+        return jsonify(status='ok', saved=True, reconnect_required=not refreshed)
     except Exception as exc:
         return _provider_error(exc, write_possible=write_possible)
