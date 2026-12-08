@@ -1,8 +1,28 @@
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
-from intelliplan.services.event_edit_times import validate_dates, validate_times
+from intelliplan.services.event_edit_times import unique_local_instant, validate_dates, validate_times
+
+
+def test_wall_time_resolves_to_utc_without_guessing():
+    zone = ZoneInfo('America/Los_Angeles')
+    assert unique_local_instant(datetime(2026, 12, 2, 14), zone) == datetime(2026, 12, 2, 22, tzinfo=timezone.utc)
+    with pytest.raises(ValueError):
+        unique_local_instant(datetime(2026, 3, 8, 2, 30), zone)
+    with pytest.raises(ValueError):
+        unique_local_instant(datetime(2026, 11, 1, 1, 30), zone)
+    with pytest.raises(ValueError):
+        unique_local_instant(datetime(2026, 12, 2, 14, tzinfo=timezone.utc), zone)
+    with pytest.raises(ValueError):
+        unique_local_instant(datetime(2026, 12, 2, 14), None)
+
+
+def test_non_hour_clock_change_is_not_guessed():
+    zone = ZoneInfo('Australia/Lord_Howe')
+    with pytest.raises(ValueError):
+        unique_local_instant(datetime(2026, 4, 5, 1, 45), zone)
 
 
 def test_selected_times_become_utc_instants():

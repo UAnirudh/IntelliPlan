@@ -1,6 +1,6 @@
 """Validate explicitly selected calendar times without guessing a DST offset."""
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -9,6 +9,23 @@ class InvalidRepeatEnd(ValueError):
 
 
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def unique_local_instant(local, zone):
+    """Resolve a wall time only when it represents exactly one UTC instant."""
+    if local.tzinfo is not None:
+        raise ValueError("Expected a local wall time without an offset.")
+    if not isinstance(zone, tzinfo):
+        raise ValueError("A valid time zone is required.")
+    candidates = set()
+    for fold in (0, 1):
+        aware = local.replace(tzinfo=zone, fold=fold)
+        utc = aware.astimezone(timezone.utc)
+        if utc.astimezone(zone).replace(tzinfo=None) == local:
+            candidates.add(utc)
+    if len(candidates) != 1:
+        raise ValueError("The local time is ambiguous or does not exist.")
+    return next(iter(candidates))
 
 
 def validate_weekdays(days):

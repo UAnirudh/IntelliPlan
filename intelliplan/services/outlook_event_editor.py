@@ -8,7 +8,7 @@ from urllib.parse import quote
 import requests
 import outlook_calendar_helper as graph
 
-from intelliplan.services.event_edit_times import validate_times
+from intelliplan.services.event_edit_times import unique_local_instant, validate_times
 
 MAX_PAGES = 10
 
@@ -114,13 +114,7 @@ def _listing_instant(boundary):
     if not isinstance(name, str) or not name:
         raise ValueError("Missing calendar time zone.")
     zone = graph._graph_zone(name)
-    candidates = {parsed.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc)
-                  for fold in (0, 1)
-                  if parsed.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc)
-                  .astimezone(zone).replace(tzinfo=None) == parsed}
-    if len(candidates) != 1:
-        raise ValueError("Ambiguous calendar time.")
-    return next(iter(candidates)).isoformat().replace("+00:00", "Z")
+    return unique_local_instant(parsed, zone).isoformat().replace("+00:00", "Z")
 
 
 def _all_day_dates(event):
@@ -150,12 +144,9 @@ def _local_boundary(instant, zone_name):
         zone = graph._graph_zone(zone_name)
         local = instant.astimezone(zone)
         wall = local.replace(tzinfo=None)
-        candidates = set()
-        for fold in (0, 1):
-            candidate = wall.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc)
-            if candidate.astimezone(zone).replace(tzinfo=None) == wall:
-                candidates.add(candidate)
-        if len(candidates) != 1:
+        try:
+            unique_local_instant(wall, zone)
+        except ValueError:
             raise UnsupportedEvent("Choose a time outside the clock change.")
     except (ValueError, OverflowError):
         raise UnsupportedEvent("This event's time zone is unavailable.") from None
