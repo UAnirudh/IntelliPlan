@@ -202,13 +202,32 @@ def test_series_preview_and_confirmed_interval_use_both_versions(fixture):
     result = client.post("/api/calendar/editor/series/preview", json=selected)
     assert result.status_code == 200
     assert result.get_json()["series"] == {"version": '"series-v1"', "frequency": "weekly", "interval": 1, "has_attendees": True,
-                                            "frequencies": ["weekly"], "anchor_date": "2026-12-02", "is_new": False, "recurrence_zone": None}
+                                            "frequencies": ["weekly"], "anchor_date": "2026-12-02", "is_new": False, "recurrence_zone": None,
+                                            "end_rule": {"kind": "unknown"}}
     assert not writes
     assert client.post("/api/calendar/editor/series/interval", json={**selected, "interval": 2, "series_version": '"series-v1"'}).status_code == 400
     assert client.post("/api/calendar/editor/series/interval", json={**selected, "confirm": True, "interval": True, "series_version": '"series-v1"'}).status_code == 400
     saved = client.post("/api/calendar/editor/series/interval", json={**selected, "confirm": True, "interval": 2, "series_version": '"series-v1"'})
     assert saved.get_json()["saved"] is True
     assert writes[0][1:] == ("primary", "e", '"v1"', '"series-v1"', 2)
+
+
+@pytest.mark.parametrize("provider,recurrence,expected", [
+    ("google", ["RRULE:FREQ=WEEKLY;COUNT=12", "EXDATE;VALUE=DATE:20261214"], {"kind": "count", "value": 12}),
+    ("google", ["RRULE:FREQ=DAILY;UNTIL=20261231"], {"kind": "date", "value": "2026-12-31"}),
+    ("google", ["RRULE:FREQ=DAILY;UNTIL=20261231T235959Z"], {"kind": "utc", "value": "2026-12-31T23:59:59Z"}),
+    ("google", ["RRULE:FREQ=DAILY"], {"kind": "none"}),
+    ("google", ["RRULE:FREQ=DAILY;COUNT=2;UNTIL=20261231"], {"kind": "unknown"}),
+    ("google", ["RRULE:FREQ=DAILY", "RDATE;VALUE=DATE:20270101"], {"kind": "unknown"}),
+    ("google", ["RRULE:FREQ=DAILY;UNTIL=20260230"], {"kind": "unknown"}),
+    ("outlook", {"range": {"type": "noEnd"}}, {"kind": "none"}),
+    ("outlook", {"range": {"type": "numbered", "numberOfOccurrences": 5}}, {"kind": "count", "value": 5}),
+    ("outlook", {"range": {"type": "endDate", "endDate": "2026-12-31"}}, {"kind": "date", "value": "2026-12-31"}),
+    ("outlook", {"range": {"type": "numbered", "numberOfOccurrences": True}}, {"kind": "unknown"}),
+    ("outlook", {"range": {"type": "endDate", "endDate": "2026-02-30"}}, {"kind": "unknown"}),
+])
+def test_repeat_end_summary_never_guesses(provider, recurrence, expected):
+    assert api._repeat_end(provider, recurrence) == expected
 
 
 def test_all_day_update_uses_date_path_only_after_confirmation(fixture):

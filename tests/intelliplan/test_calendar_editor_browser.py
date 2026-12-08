@@ -55,7 +55,8 @@ def browser_page():
                 body = {"saved": True, "status": "ok"}
             elif path.endswith("/series/preview"):
                 body = {"series": {"version": '"s1"', "frequency": "weekly", "interval": 1, "has_attendees": True,
-                                   "frequencies": ["daily", "weekly", "monthly", "yearly"], "anchor_date": "2026-12-02"}}
+                                   "frequencies": ["daily", "weekly", "monthly", "yearly"], "anchor_date": "2026-12-02",
+                                   "end_rule": {"kind": "count", "value": 12}}}
             elif path.endswith("/series/interval"):
                 calls.append(json.loads(handler.request.post_data))
                 body = {"saved": True, "status": "ok"}
@@ -335,6 +336,9 @@ def test_series_repeat_is_reviewed_before_whole_series_write(browser_page):
     page.locator("[name=calendar]").select_option("primary")
     page.locator("[name=event]").select_option("0")
     page.locator("#eventRepeatLoad").click()
+    page.locator("#eventRepeatFields").wait_for(state="visible")
+    assert "ends after 12 occurrences" in page.locator("#eventRepeatCurrent").inner_text()
+    assert "excluded dates" in page.locator("#eventRepeatCurrent").inner_text()
     page.locator("#eventRepeatInterval").fill("2")
     page.locator("#eventRepeatFrequency").select_option("monthly")
     page.locator("#eventRepeatReview").click()

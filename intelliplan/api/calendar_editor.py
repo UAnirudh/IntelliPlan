@@ -24,6 +24,64 @@ def _error(message, status, **extra):
     return jsonify(status="error", message=message, **extra), status
 
 
+def _repeat_end(provider, recurrence):
+    """Describe only provider end rules that can be interpreted unambiguously."""
+    unknown = {"kind": "unknown"}
+    if provider == "outlook":
+        if not isinstance(recurrence, dict) or not isinstance(recurrence.get("range"), dict):
+            return unknown
+        data = recurrence["range"]
+        if data.get("type") == "noEnd":
+            return {"kind": "none"}
+        if data.get("type") == "numbered":
+            count = data.get("numberOfOccurrences")
+            return {"kind": "count", "value": count} if type(count) is int and count > 0 else unknown
+        if data.get("type") == "endDate":
+            value = data.get("endDate")
+            try:
+                if isinstance(value, str) and len(value) == 10 and date.fromisoformat(value).isoformat() == value:
+                    return {"kind": "date", "value": value}
+            except ValueError:
+                pass
+        return unknown
+    if provider != "google" or not isinstance(recurrence, list):
+        return unknown
+    rules = []
+    for line in recurrence:
+        if not isinstance(line, str):
+            return unknown
+        if line.startswith("RRULE:"):
+            rules.append(line[6:])
+        elif not line.startswith(("EXDATE:", "EXDATE;")):
+            return unknown
+    if len(rules) != 1:
+        return unknown
+    parts = {}
+    for part in rules[0].split(";"):
+        key, sep, value = part.partition("=")
+        if not sep or not key or not value or key in parts:
+            return unknown
+        parts[key] = value
+    if "COUNT" in parts and "UNTIL" in parts:
+        return unknown
+    if "COUNT" in parts:
+        count = parts["COUNT"]
+        return {"kind": "count", "value": int(count)} if count.isascii() and count.isdigit() and 0 < len(count) <= 6 and int(count) > 0 else unknown
+    if "UNTIL" in parts:
+        value = parts["UNTIL"]
+        try:
+            if len(value) == 8 and value.isascii() and value.isdigit():
+                return {"kind": "date", "value": datetime.strptime(value, "%Y%m%d").date().isoformat()}
+            if len(value) == 16:
+                parsed = datetime.strptime(value, "%Y%m%dT%H%M%SZ")
+                if parsed.strftime("%Y%m%dT%H%M%SZ") == value:
+                    return {"kind": "utc", "value": parsed.isoformat() + "Z"}
+        except ValueError:
+            pass
+        return unknown
+    return {"kind": "none"}
+
+
 @bp.after_request
 def _no_cache(response):
     response.headers["Cache-Control"] = "no-store"
@@ -321,6 +379,8 @@ def series_preview():
             _persist_refresh(row, creds, token)
         result = {key: info[key] for key in ("version", "frequency", "interval", "has_attendees", "frequencies", "anchor_date")}
         result.update(is_new=info.get("is_new", False), recurrence_zone=info.get("recurrence_zone"))
+        if not info.get("is_new", False):
+            result["end_rule"] = _repeat_end(provider, info.get("recurrence"))
         if "weekly_days" in info:
             result["weekly_days"] = info["weekly_days"]
         return jsonify(status="ok", series=result)

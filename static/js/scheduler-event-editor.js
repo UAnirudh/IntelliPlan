@@ -320,6 +320,16 @@
     const name = units[frequency] || 'period';
     return name + (count === 1 ? '' : 's');
   }
+  function describeEnd(end) {
+    if (!end || !end.kind) return 'Check the current end rule in your calendar.';
+    switch (end.kind) {
+      case 'none': return 'The repeat rule has no end date.';
+      case 'count': return `The repeat rule ends after ${end.value} occurrences; excluded dates may reduce the number shown.`;
+      case 'date': return `The repeat rule ends on or before ${end.value}.`;
+      case 'utc': return `The repeat rule ends on or before ${end.value} (UTC).`;
+      default: return 'Check the current end rule in your calendar.';
+    }
+  }
   panel.addEventListener('toggle', () => { if (panel.open && !accounts.length && !busy) loadAccounts(); });
   fields.account.addEventListener('change', loadCalendars);
   fields.calendar.addEventListener('change', loadEvents);
@@ -436,7 +446,7 @@
         'Changes apply to the whole series. Changing the unit uses the series start date. Occurrence dates may change. Attendees may be notified.' :
         'Changes apply to the whole series. Occurrence dates may change. Change complex patterns in your calendar. Attendees may be notified.';
       repeatCurrent.textContent = series.is_new ? 'This event does not currently repeat.' :
-        'Currently repeats every ' + series.interval + ' ' + unit(series.frequency, series.interval) + '.';
+        'Currently repeats every ' + series.interval + ' ' + unit(series.frequency, series.interval) + '. ' + describeEnd(series.end_rule);
       repeatFields.hidden = false;
       status.textContent = '';
     } catch (error) { if (request === seriesGeneration) status.textContent = error.message; }
