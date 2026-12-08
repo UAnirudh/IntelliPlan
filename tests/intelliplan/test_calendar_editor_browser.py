@@ -108,6 +108,8 @@ def test_quick_adjustments_preserve_duration_and_require_review(browser_page):
     page.locator("[name=account]").select_option("0")
     page.locator("[name=calendar]").select_option("primary")
     page.locator("[name=event]").select_option("0")
+    assert page.locator("#eventShorter").inner_text() == '15 minutes shorter'
+    assert page.locator("#eventLonger").inner_text() == '15 minutes longer'
     page.locator("#eventEditorReview").click()
     page.locator("#eventLater").click()
     assert page.locator("[name=start]").input_value() == "2026-12-03T14:00"
@@ -345,8 +347,11 @@ def test_series_repeat_is_reviewed_before_whole_series_write(browser_page):
     assert calls[0]["interval"] == 2 and calls[0]["frequency"] == "monthly" and calls[0]["series_version"] == '"s1"' and calls[0]["confirm"] is True
 
 
-def test_all_day_dates_are_reviewed_and_sent_with_exclusive_end(browser_page):
+@pytest.mark.parametrize('provider', ['google', 'outlook'])
+def test_all_day_dates_are_reviewed_and_sent_with_exclusive_end(browser_page, provider):
     page, calls = browser_page
+    page.route('**/api/calendar/editor/accounts', lambda route: route.fulfill(
+        content_type='application/json', body=json.dumps({'accounts': [{'id': '7', 'name': 'Example', 'provider': provider}]})))
     page.route("**/api/calendar/editor/events**", lambda route: route.fulfill(
         content_type="application/json", body=json.dumps({"events": [{"id": "all-day", "version": '"v1"',
             "title": "Trip", "start": {"date": "2026-12-02"}, "end": {"date": "2026-12-04"},
@@ -356,8 +361,18 @@ def test_all_day_dates_are_reviewed_and_sent_with_exclusive_end(browser_page):
     page.locator("[name=calendar]").select_option("primary")
     page.locator("[name=event]").select_option("0")
     assert page.locator("[name=lastDay]").input_value() == "2026-12-03"
-    assert page.locator("#eventShorter").is_disabled()
-    assert page.locator("#eventLonger").is_disabled() is True
+    assert page.locator("#eventShorter").inner_text() == '1 day shorter'
+    assert page.locator("#eventLonger").inner_text() == '1 day longer'
+    page.locator("#eventEditorReview").click()
+    page.locator("#eventShorter").click()
+    assert page.locator("#eventEditorSave").is_hidden()
+    assert not calls
+    assert page.locator("[name=lastDay]").input_value() == "2026-12-02"
+    page.locator("#eventShorter").click()
+    assert page.locator("[name=lastDay]").input_value() == "2026-12-02"
+    assert 'at least one day' in page.locator("#eventEditorStatus").inner_text()
+    page.locator("#eventLonger").click()
+    assert page.locator("[name=lastDay]").input_value() == "2026-12-03"
     page.locator("[name=firstDay]").fill("2026-12-06")
     assert page.locator("[name=lastDay]").input_value() == "2026-12-07"
     page.locator("[name=firstDay]").fill("2026-12-02")
@@ -371,7 +386,7 @@ def test_all_day_dates_are_reviewed_and_sent_with_exclusive_end(browser_page):
     assert not calls
     page.locator("#eventEditorSave").click()
     page.locator("#eventEditorStatus").get_by_text("Event updated.").wait_for()
-    assert calls[0]["all_day"] is True and calls[0]["start"] == "2026-12-02" and calls[0]["end"] == "2026-12-03"
+    assert calls[0]["provider"] == provider and calls[0]["all_day"] is True and calls[0]["start"] == "2026-12-02" and calls[0]["end"] == "2026-12-03"
 
 
 def test_starting_recurrence_discloses_no_end_before_write(browser_page):

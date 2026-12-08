@@ -76,8 +76,10 @@
     fields.start.disabled = fields.end.disabled = value || requiresRefresh || isAllDay;
     fields.firstDay.disabled = fields.lastDay.disabled = value || requiresRefresh || !isAllDay;
     earlier.disabled = later.disabled = value || !canReview();
-    shorter.disabled = value || !canReview() || isAllDay;
-    longer.disabled = value || !canReview() || isAllDay;
+    shorter.disabled = value || !canReview();
+    longer.disabled = value || !canReview();
+    shorter.textContent = isAllDay ? '1 day shorter' : '15 minutes shorter';
+    longer.textContent = isAllDay ? '1 day longer' : '15 minutes longer';
     repeatLoad.disabled = repeatReview.disabled = repeatSave.disabled = repeatInterval.disabled = repeatFrequency.disabled = value || requiresRefresh;
     repeatEndMode.disabled = value || requiresRefresh;
     repeatEndDate.disabled = value || requiresRefresh || repeatEndMode.value !== 'on';
@@ -284,8 +286,8 @@
     try {
       if (selected().all_day) {
         const first = shiftDate(fields.firstDay.value, days);
-        const last = shiftDate(fields.lastDay.value, days);
-        if (last < first) throw new Error('Choose a last day on or after the first day.');
+        const last = shiftDate(fields.lastDay.value, days + Math.sign(minutes));
+        if (last < first) throw new Error('An all-day event must be at least one day.');
         fields.firstDay.value = first;
         fields.lastDay.value = last;
         previousFirstDay = first;
