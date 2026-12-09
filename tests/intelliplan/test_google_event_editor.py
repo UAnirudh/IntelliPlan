@@ -28,7 +28,8 @@ class Events:
             return Request({"items": [{"id": "occurrence", "etag": '"v1"',
                                        "summary": "Practice", "start": {"dateTime": "2026-12-02T14:00:00-08:00"},
                                        "end": {"dateTime": "2026-12-02T15:00:00-08:00"},
-                                       "recurringEventId": "series"}], "nextPageToken": "p2"})
+                                       "recurringEventId": "series",
+                                       "htmlLink": "https://www.google.com/calendar/event?eid=synthetic"}], "nextPageToken": "p2"})
         return Request({"items": []})
 
     def patch(self, **kwargs):
@@ -44,6 +45,8 @@ def test_lists_occurrences_across_pages_with_versions():
     service = SimpleNamespace(events=lambda: events)
     rows = editor.list_events(service, "calendar", "2026-12-01T00:00:00Z", "2026-12-03T00:00:00Z")
     assert len(rows) == 1 and rows[0]["series_id"] == "series" and rows[0]["version"] == '"v1"'
+    assert rows[0]["event_url"] == "https://www.google.com/calendar/event?eid=synthetic"
+    assert "htmlLink" in events.calls[0]["fields"]
     assert events.calls[0]["singleEvents"] is True and events.calls[1]["pageToken"] == "p2"
 
 

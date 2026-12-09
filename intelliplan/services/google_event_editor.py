@@ -4,6 +4,8 @@ This adapter takes an already authorized service; account selection and policy
 are owned by the caller. It never converts free/busy intervals into events.
 """
 
+from intelliplan.services.calendar_event_links import google_event_link
+
 MAX_PAGES = 10
 PAGE_SIZE = 250
 
@@ -80,7 +82,7 @@ def list_events(service, calendar_id, start, end):
     rows = _pages(lambda page: service.events().list(
         calendarId=calendar_id, timeMin=start, timeMax=end,
         singleEvents=True, orderBy="startTime", maxResults=PAGE_SIZE, pageToken=page,
-        fields="items(id,etag,status,summary,start,end,recurringEventId,eventType,attendees),nextPageToken"))
+        fields="items(id,etag,status,summary,start,end,recurringEventId,eventType,attendees,htmlLink),nextPageToken"))
     out = []
     for event in rows:
         if isinstance(event, dict) and event.get("status") == "cancelled":
@@ -97,7 +99,8 @@ def list_events(service, calendar_id, start, end):
                     "all_day": bool(start_value.get("date") and end_value.get("date")),
                     "series_id": event.get("recurringEventId"),
                     "event_type": event.get("eventType") or "default",
-                    "has_attendees": bool(event.get("attendees"))})
+                    "has_attendees": bool(event.get("attendees")),
+                    "event_url": google_event_link(event.get("htmlLink"))})
     return out
 
 

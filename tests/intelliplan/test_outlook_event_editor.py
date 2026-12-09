@@ -182,6 +182,19 @@ def test_listing_keeps_unsafe_timed_events_visible_but_uneditable(monkeypatch, b
     assert event["title"] == "Example" and event["start"] == {} and event["end"] == {}
 
 
+def test_listing_returns_a_current_outlook_link_for_the_selected_occurrence(monkeypatch):
+    def calendar_view(_token, _path, params):
+        assert "webLink" in params["$select"]
+        boundary = {"dateTime": "2026-12-02T14:00:00", "timeZone": "UTC"}
+        return {"value": [{"id": "occurrence/1=", "@odata.etag": "v", "type": "occurrence",
+                           "seriesMasterId": "series", "start": boundary, "end": boundary,
+                           "webLink": "https://outlook.live.com/owa/?itemid=occurrence%2F1%3D&path=/calendar/item"}]}
+
+    monkeypatch.setattr(editor.graph, "graph_get", calendar_view)
+    [event] = editor.list_events({"access_token": "synthetic"}, "cal", "start", "end")
+    assert event["event_url"] == "https://outlook.live.com/calendar/item/occurrence%2F1%3D"
+
+
 @pytest.mark.parametrize("event_type", ["occurrence", "exception"])
 def test_edit_targets_occurrence_and_sends_conditional_version(monkeypatch, event_type):
     token = {"access_token": "synthetic"}

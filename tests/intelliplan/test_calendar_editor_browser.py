@@ -82,6 +82,55 @@ def test_one_account_and_calendar_are_selected_but_not_an_event(browser_page):
     assert not calls
 
 
+@pytest.mark.parametrize("provider, event_url, label", [
+    ("google", "https://calendar.google.com/calendar/event?eid=Synthetic", "Open in Google Calendar"),
+    ("outlook", "https://outlook.office365.com/calendar/item/Selected%2FOccurrence%3D", "Open in Outlook"),
+])
+def test_series_handoff_opens_only_the_selected_event_in_a_new_tab(browser_page, provider, event_url, label):
+    page, calls = browser_page
+    page.route("**/api/calendar/editor/accounts", lambda route: route.fulfill(json={
+        "accounts": [{"id": "7", "name": "Example", "provider": provider}]}))
+    start = {"dateTime": "2026-12-02T22:00:00Z"}
+    end = {"dateTime": "2026-12-02T23:00:00Z"}
+    page.route("**/api/calendar/editor/events", lambda route: route.fulfill(json={"events": [
+        {"id": "selected", "version": "v1", "title": "Practice", "start": start, "end": end,
+         "series_id": "series", "event_url": event_url},
+        {"id": "hostile", "version": "v1", "title": "Other practice", "start": start, "end": end,
+         "series_id": "series", "event_url": "https://calendar.google.com.evil.example/calendar/event?eid=Other"},
+        {"id": "single", "version": "v1", "title": "One-off", "start": start, "end": end, "event_url": event_url},
+    ]}))
+    visited = []
+
+    def calendar_page(route):
+        visited.append((route.request.url, route.request.headers.get("referer")))
+        route.fulfill(content_type="text/html", body="<title>Synthetic calendar</title>")
+
+    page.context.route(f"https://{urlsplit(event_url).hostname}/**", calendar_page)
+    page.locator("summary").click()
+    page.wait_for_function("document.querySelector('[name=event]').options.length === 4")
+    handoff = page.get_by_role("link", name=label)
+    assert handoff.is_hidden()
+    selected = page.locator("[name=event]")
+    selected.select_option("0")
+    assert handoff.is_visible()
+    assert "whole series" in page.locator("#eventSeriesHandoffHelp").inner_text()
+    assert page.get_by_role("button", name="Change how often this repeats").is_visible()
+    with page.expect_popup() as opened:
+        handoff.focus()
+        handoff.press("Enter")
+    popup = opened.value
+    popup.wait_for_load_state()
+    assert popup.title() == "Synthetic calendar"
+    assert popup.evaluate("window.opener === null")
+    assert visited == [(event_url, None)]
+    popup.close()
+    for option in ("1", "2"):
+        selected.select_option(option)
+        assert handoff.is_hidden()
+        assert page.locator("#eventSeriesHandoffLink").get_attribute("href") is None
+    assert not calls
+
+
 def test_multiple_accounts_require_selection(browser_page):
     page, calls = browser_page
     page.route("**/api/calendar/editor/accounts", lambda route: route.fulfill(

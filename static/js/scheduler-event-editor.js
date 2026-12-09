@@ -16,6 +16,8 @@
   const restore = document.getElementById('eventEditorRestore');
   const adjustment = document.getElementById('eventEditorAdjustment');
   const adjustmentNote = document.getElementById('eventEditorNote');
+  const seriesHandoff = document.getElementById('eventSeriesHandoff');
+  const seriesHandoffLink = document.getElementById('eventSeriesHandoffLink');
   const repeatLoad = document.getElementById('eventRepeatLoad');
   const repeatFields = document.getElementById('eventRepeatFields');
   const repeatCurrent = document.getElementById('eventRepeatCurrent');
@@ -87,6 +89,33 @@
   function account() { return accounts[Number(fields.account.value)]; }
   function selected() { return events[Number(fields.event.value)]; }
   function hasSelection(select) { return select.value !== ''; }
+  function trustedEventLink(value, provider) {
+    if (typeof value !== 'string') return null;
+    try {
+      const url = new URL(value);
+      if (url.href !== value || url.protocol !== 'https:' || url.port || url.username || url.password || url.hash) return null;
+      if (provider === 'google' && ['www.google.com', 'calendar.google.com'].includes(url.hostname) &&
+          /^\/calendar\/(?:u\/[0-9]+\/)?event$/.test(url.pathname) && /^\?eid=[A-Za-z0-9_-]+(?:%3D){0,2}$/.test(url.search)) {
+        return url;
+      }
+      if (provider === 'outlook' && ['outlook.office365.com', 'outlook.live.com'].includes(url.hostname) &&
+          /^\/calendar\/item\/(?:[A-Za-z0-9_-]|%2F|%2B)+(?:%3D){0,2}$/.test(url.pathname) && !url.search) {
+        return url;
+      }
+    } catch (_) { return null; }
+    return null;
+  }
+  function updateSeriesHandoff() {
+    const item = !busy && !requiresRefresh && hasSelection(fields.event) && selected();
+    const url = item && item.series_id && trustedEventLink(item.event_url, account().provider);
+    seriesHandoff.hidden = !url;
+    if (url) {
+      seriesHandoffLink.href = url.href;
+      seriesHandoffLink.textContent = account().provider === 'google' ? 'Open in Google Calendar' : 'Open in Outlook';
+    } else {
+      seriesHandoffLink.removeAttribute('href');
+    }
+  }
   function canReview() {
     const item = hasSelection(fields.event) && selected();
     if (requiresRefresh || !item || item.event_type && !['default', 'singleInstance', 'occurrence', 'exception'].includes(item.event_type)) return false;
@@ -116,6 +145,7 @@
     seriesStart.disabled = seriesDuration.disabled = seriesTimeReview.disabled = seriesTimeSave.disabled = value || requiresRefresh;
     seriesDays.disabled = seriesDaysReview.disabled = seriesDaysSave.disabled = value || requiresRefresh;
     weekdayInputs.forEach(input => { input.disabled = value || requiresRefresh; });
+    updateSeriesHandoff();
   }
   async function read(path, options) {
     const response = await fetch('/api/calendar/editor/' + path, options);

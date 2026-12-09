@@ -8,6 +8,7 @@ from urllib.parse import quote
 import requests
 import outlook_calendar_helper as graph
 
+from intelliplan.services.calendar_event_links import outlook_event_link
 from intelliplan.services.event_edit_times import unique_local_instant, validate_times
 
 MAX_PAGES = 10
@@ -64,7 +65,7 @@ def list_calendars(token):
 def list_events(token, calendar_id, start, end):
     path = _calendar_path(calendar_id) + "/calendarView"
     rows = _pages(token, path, {"startDateTime": start, "endDateTime": end,
-                                 "$select": "id,subject,start,end,isAllDay,isCancelled,type,seriesMasterId,changeKey,attendees,originalStartTimeZone,originalEndTimeZone",
+                                 "$select": "id,subject,start,end,isAllDay,isCancelled,type,seriesMasterId,changeKey,attendees,originalStartTimeZone,originalEndTimeZone,webLink",
                                  "$top": "250", "$orderby": "start/dateTime"})
     events = []
     for row in rows:
@@ -94,7 +95,8 @@ def list_events(token, calendar_id, start, end):
                        "series_id": row.get("seriesMasterId"), "event_type": row.get("type"),
                        "all_day": row.get("isAllDay") is True, "has_attendees": bool(row.get("attendees")),
                        "start_date": all_day_dates[0] if all_day_dates else None,
-                       "end_date": all_day_dates[1] if all_day_dates else None})
+                       "end_date": all_day_dates[1] if all_day_dates else None,
+                       "event_url": outlook_event_link(row.get("webLink"), row["id"])})
     return events
 
 
