@@ -270,8 +270,20 @@ function makeStudyAssistant({
       if (result.error) return result;
       if (managed !== clock) return { refresh: true };
       if (operation === 'finish') {
+        const outcome = result.session?.state;
+        const notices = {
+          completed: 'Study session completed.',
+          abandoned: 'Study session ended without completion.',
+          expired: 'Study session expired before this change could be saved.',
+        };
+        if (result.session?.id !== clock.id || !Object.hasOwn(notices, outcome)) {
+          return { refresh: true, error: 'IntelliPlan could not confirm that the study session ended.' };
+        }
         stopManaging();
-        return { refresh: true, finished: true };
+        const notice = outcome === 'completed' && result.plan_update === 'unavailable'
+          ? 'Session saved. Your plan could not be updated. Check your schedule before continuing.'
+          : notices[outcome];
+        return { refresh: true, finished: true, outcome, notice };
       }
       if (transition && result.session?.state === transition &&
           result.session.pause_count === payload.pause_count) {

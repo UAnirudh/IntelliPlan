@@ -24,25 +24,30 @@
     </button>
   </header>
 
-  <section class="session" aria-labelledby="session-label">
+  <section class="session" aria-labelledby="session-label" aria-busy="true">
     <div class="session-summary">
       <div class="session-copy" aria-live="polite" aria-atomic="true">
         <h2 id="session-label">Active Study</h2>
         <p id="session-title">Checking your plan…</p>
         <p id="session-info" class="muted" hidden></p>
       </div>
-      <div id="session-timer" role="timer" aria-label="Study time" hidden></div>
-      <div class="session-actions">
-        <button id="start-study" type="button" class="primary" hidden>Start</button>
-        <button id="open-active" type="button" class="quiet">Open Active Study</button>
-        <button id="refresh-session" type="button" class="quiet icon-button" aria-label="Refresh study session">
+      <div class="session-tools">
+        <div id="session-timer" role="timer" aria-label="Study time" hidden></div>
+        <button id="refresh-session" type="button" class="quiet icon-button" aria-label="Refresh study session" disabled>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5m10-1a7 7 0 0 0-12-4m-2 6a7 7 0 0 0 12 4"/></svg>
         </button>
       </div>
     </div>
-    <div id="study-controls" hidden>
-      <button id="pause-study" type="button">Pause</button>
-      <button id="finish-study" type="button" class="quiet">Finish…</button>
+    <div class="session-actions">
+      <button id="start-study" type="button" class="primary" hidden>Start study</button>
+      <div id="study-controls" hidden>
+        <button id="pause-study" type="button" class="primary">Pause</button>
+        <button id="finish-study" type="button">Finish…</button>
+      </div>
+      <button id="study-sign-in" type="button" class="primary" hidden>Sign in</button>
+      <button id="open-study-planner" type="button" class="primary" hidden>Open Planner</button>
+      <button id="open-active" type="button" class="quiet" hidden>Open Active Study</button>
+      <button id="retry-session" type="button" class="primary" hidden>Try again</button>
     </div>
     <div id="finish-confirmation" hidden>
       <p>Did you complete the work?</p>

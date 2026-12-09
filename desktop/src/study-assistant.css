@@ -95,7 +95,7 @@ h2 { font-size: 14px; font-weight: 660; }
 .app-mark svg { width: 21px; height: 21px; fill: currentColor; }
 .session {
   display: grid;
-  gap: 5px;
+  gap: 8px;
   margin: 0 16px 9px;
   padding: 11px 10px 11px 12px;
   border: 1px solid var(--line);
@@ -103,21 +103,20 @@ h2 { font-size: 14px; font-weight: 660; }
   background: var(--surface);
 }
 .session-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 7px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
 }
-.session-copy { min-width: 0; flex: 1 1 140px; }
-.session h2 { color: var(--muted); font-size: 10px; letter-spacing: .03em; }
-#session-title { font-size: 13px; font-weight: 660; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-#session-info { overflow-wrap: anywhere; font-size: 11px; }
+.session-copy { min-width: 0; }
+.session-tools { display: flex; align-items: center; gap: 4px; }
+.session h2 { color: var(--muted); font-size: 11px; }
+#session-title { font-size: 15px; font-weight: 660; line-height: 1.3; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+#session-info { margin-top: 2px; overflow-wrap: anywhere; font-size: 11px; }
 .session-actions, .capture-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
-.session-actions { flex: 0 0 auto; }
-#open-active { font-size: 11px; color: var(--accent); padding-inline: 4px; }
-#session-timer { color: var(--accent); font-variant-numeric: tabular-nums; font-weight: 650; }
-#study-controls { display: flex; gap: 3px; }
+#open-active.quiet { color: var(--accent); }
+#session-timer { align-self: center; color: var(--accent); font-size: 15px; font-variant-numeric: tabular-nums; font-weight: 650; }
+#study-controls { display: contents; }
 #study-status { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 #study-status[data-error="true"] { color: var(--alert); }
 .muted { color: var(--muted); }
@@ -153,10 +152,6 @@ textarea { min-height: 60px; resize: vertical; }
 footer { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; padding: 9px 16px; color: var(--muted); font-size: 11px; }
 kbd { font: inherit; border: 1px solid var(--line); padding: 0 4px 1px; border-radius: 4px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-@media (max-width: 365px) {
-  .session-summary { align-items: flex-start; flex-direction: column; }
-  .session-copy { flex-basis: auto; }
-}
 @media (max-height: 500px) {
   #conversation { flex-shrink: 0; min-height: 75px; max-height: 150px; }
   main { flex: 0 0 auto; overflow: visible; }

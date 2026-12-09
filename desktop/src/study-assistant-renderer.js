@@ -5,6 +5,7 @@ const $ = id => document.getElementById(id);
 const question = $('question');
 const conversation = $('conversation');
 const sourceSelect = $('screen-source');
+const studySection = document.querySelector('.session');
 const maxRecordingMs = 30_000;
 let busy = false;
 let recording = null;
@@ -82,8 +83,9 @@ function studyStatus(message = '', error = false) {
 }
 
 function updateStudyControls() {
-  for (const id of ['refresh-session', 'start-study', 'open-active', 'pause-study',
-    'finish-study', 'complete-study', 'end-study', 'cancel-finish']) {
+  studySection.setAttribute('aria-busy', String(sessionBusy));
+  for (const id of ['refresh-session', 'retry-session', 'start-study', 'open-active', 'pause-study',
+    'finish-study', 'complete-study', 'end-study', 'cancel-finish', 'study-sign-in', 'open-study-planner']) {
     $(id).disabled = sessionBusy;
   }
 }
@@ -97,19 +99,33 @@ function showSession(plan) {
   sessionView = plan;
   const sessionStates = { running: 'In progress', paused: 'Paused', next: 'Up next' };
   const active = plan.kind === 'running' || plan.kind === 'paused';
+  const needsPlan = plan.kind === 'done' || plan.kind === 'empty';
+  const retry = Boolean(plan.error && !plan.signIn);
   $('session-label').textContent = sessionStates[plan.kind] || 'Active Study';
-  const fallback = plan.error || (plan.kind === 'done' ? 'Plan complete' : 'No session scheduled');
+  const fallback = plan.signIn ? 'Sign in to see your study plan' :
+    retry ? 'Could not load your study plan' :
+    plan.kind === 'done' ? 'Plan complete' : 'No session scheduled';
   $('session-title').textContent = plan.title || fallback;
   const minutes = Number.isInteger(plan.minutes) && plan.minutes > 0 ? plan.minutes + ' min' : '';
-  const metadata = [plan.course, minutes, plan.date, plan.time].filter(Boolean).join(' · ');
+  const metadata = retry ? plan.error : [plan.course, minutes, plan.date, plan.time].filter(Boolean).join(' · ');
   $('session-info').textContent = metadata;
   $('session-info').hidden = !metadata;
   $('start-study').hidden = !plan.canStart;
   $('study-controls').hidden = !plan.managed;
+  $('study-sign-in').hidden = !plan.signIn;
+  $('open-study-planner').hidden = !needsPlan;
+  $('open-planner').hidden = needsPlan;
+  const activeButton = $('open-active');
+  const opensFullSession = !plan.canStart && !plan.managed;
+  activeButton.hidden = !active && plan.kind !== 'next';
+  activeButton.textContent = active ? 'Open session' : 'Open Active Study';
+  activeButton.classList.toggle('quiet', !opensFullSession);
+  activeButton.classList.toggle('primary', opensFullSession);
+  $('refresh-session').hidden = Boolean(plan.error || plan.signIn);
+  $('retry-session').hidden = !retry;
   $('finish-confirmation').hidden = true;
   $('pause-study').textContent = plan.kind === 'paused' ? 'Resume' : 'Pause';
   updateControls();
-  $('open-active').textContent = active ? 'Open session' : 'Open Active Study';
   const timer = $('session-timer');
   timer.hidden = !active;
   clearInterval(sessionClock);
@@ -147,9 +163,9 @@ async function studyAction(action) {
   try {
     const result = await action();
     if (result.view) showSession(result.view);
+    if (result.signIn) showSession(result);
     refresh = Boolean(result.refresh);
-    if (result.finished) studyStatus('Study session ended.');
-    if (result.notice || result.error) studyStatus(result.notice || result.error, Boolean(result.error));
+    if (!result.signIn && (result.notice || result.error)) studyStatus(result.notice || result.error, Boolean(result.error));
   } catch {
     studyStatus('Could not update the study session. Try Refresh.', true);
   } finally {
@@ -368,7 +384,12 @@ $('resume-chat').addEventListener('click', () => run(async () => {
   question.focus();
 }));
 $('discard-voice').addEventListener('click', () => { discardClip(); feedback(); });
-$('refresh-session').addEventListener('click', refreshPlan);
+for (const id of ['refresh-session', 'retry-session']) {
+  $(id).addEventListener('click', () => {
+    studyStatus();
+    refreshPlan();
+  });
+}
 $('close').addEventListener('click', () => assistant.close());
 $('open-active').addEventListener('click', () => studyAction(assistant.openActive));
 $('start-study').addEventListener('click', () => studyAction(assistant.startStudy));
@@ -390,7 +411,9 @@ $('complete-study').addEventListener('click', () => studyAction(() => assistant.
 $('end-study').addEventListener('click', () => studyAction(() => assistant.updateStudy('end')));
 $('open-tutor').addEventListener('click', () => assistant.openTutor());
 $('open-planner').addEventListener('click', () => assistant.openPlanner());
+$('open-study-planner').addEventListener('click', () => assistant.openPlanner());
 $('sign-in').addEventListener('click', () => assistant.openLogin());
+$('study-sign-in').addEventListener('click', () => assistant.openLogin());
 question.addEventListener('input', updateControls);
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') assistant.close();

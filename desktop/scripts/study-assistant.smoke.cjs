@@ -33,6 +33,8 @@ const guard = [
 let active;
 let concurrentStart = false;
 let supportsAtomicStart = true;
+let planState = 'next';
+let finishResponse = 'confirmed';
 const server = http.createServer(async (req, res) => {
   if (req.url === '/static/desktop-reminders.html') {
     res.writeHead(200, { 'Content-Type': 'text/html' });
@@ -61,7 +63,14 @@ const server = http.createServer(async (req, res) => {
     reminderReads.push(req.url);
     return send(200, { notifications: [{ id: 314, title: 'Synthetic study reminder', body: 'Time to study', url: '/active' }] });
   }
-  if (req.url === '/api/active/current') return send(200, { session: active, supports_atomic_start: supportsAtomicStart });
+  if (req.url === '/api/active/current') {
+    if (planState === 'signed-out') return send(401, { error: 'sign_in_required' });
+    if (planState === 'unavailable') return send(503, { message: 'Synthetic plan temporarily unavailable.' });
+    return send(200, { session: active, supports_atomic_start: supportsAtomicStart });
+  }
+  if (req.url === '/api/active/next' && (planState === 'empty' || planState === 'done')) {
+    return send(200, { all_done: planState === 'done' });
+  }
   if (req.url === '/api/active/next') return send(200, {
     next: { title: 'Synthetic geometry review', course: 'Synthetic Algebra', planned_minutes: 25,
       block_id: 'geometry-block', task_id: 'geometry-task', kind: 'homework', difficulty: 'medium',
@@ -109,8 +118,9 @@ const server = http.createServer(async (req, res) => {
   if (req.url === '/api/active/92/finish') {
     studyWrites.push({ route: 'finish', body });
     const session = { ...active, ...body, state: body.completed ? 'completed' : 'abandoned' };
+    if (finishResponse === 'mismatched') return send(200, { session: { ...session, id: 93 } });
     active = null;
-    return send(200, { session });
+    return send(200, { session, plan_update: finishResponse === 'plan-unavailable' ? 'unavailable' : undefined });
   }
   if (req.url === '/api/tutor/vision') {
     received.push({ route: 'vision', body });
@@ -155,6 +165,10 @@ async function setQuestion(window, question) {
 
 function readText(window, selector) {
   return script(window, 'document.querySelector(' + JSON.stringify(selector) + ').textContent');
+}
+
+function shownControl(window, id) {
+  return script(window, '!document.getElementById(' + JSON.stringify(id) + ').hidden');
 }
 
 async function captureForReview(window, filename) {
@@ -251,19 +265,40 @@ async function main() {
   const panel = await until(() => BrowserWindow.getAllWindows()
     .find(window => window !== fixture && window.isVisible()), 'visible panel');
   await until(async () => (await readText(panel, '#session-title')) === 'Synthetic geometry review', 'next session');
+  assert.equal(await shownControl(panel, 'start-study'), true);
+  assert.equal(await script(panel, 'document.querySelector("#open-active").classList.contains("quiet")'), true);
   const normalBounds = panel.getBounds();
   panel.setBounds({ ...normalBounds, width: 330, height: 420 });
   await pause(150);
+  assert.equal(await script(panel, 'document.body.scrollWidth <= document.body.clientWidth'), true);
+  assert.equal(await script(panel, 'document.querySelector("#refresh-session").getBoundingClientRect().bottom <= ' +
+    'document.querySelector("#start-study").getBoundingClientRect().top'), true);
   await click(panel, '#question');
   const composerVisible = await script(panel, '(() => { const r = document.querySelector("#question").getBoundingClientRect();' +
     'return r.top >= 0 && r.bottom <= innerHeight; })()');
   assert.equal(composerVisible, true, 'the composer remains reachable on a small screen');
   await captureForReview(panel, 'study-assistant-small.png');
   panel.setBounds(normalBounds);
+  planState = 'unavailable';
+  await click(panel, '#refresh-session');
+  await until(() => shownControl(panel, 'retry-session'), 'explicit plan retry');
+  assert.equal(await shownControl(panel, 'start-study'), false);
+  assert.equal(await shownControl(panel, 'open-active'), false);
+  assert.equal(await readText(panel, '#session-info'), 'Synthetic plan temporarily unavailable.');
+  for (const [state, title] of [['empty', 'No session scheduled'], ['done', 'Plan complete']]) {
+    planState = state;
+    await click(panel, state === 'empty' ? '#retry-session' : '#refresh-session');
+    await until(async () => (await readText(panel, '#session-title')) === title, 'plan state ' + state);
+    assert.equal(await shownControl(panel, 'open-study-planner'), true);
+    assert.equal(await shownControl(panel, 'retry-session'), false);
+  }
+  planState = 'next';
   active = { title: 'Synthetic orbital mechanics', state: 'paused', planned_minutes: 15 };
   await click(panel, '#refresh-session');
   await until(async () => (await readText(panel, '#session-title')) === active.title, 'current session');
   assert.equal(await readText(panel, '#session-label'), 'Paused');
+  assert.equal(await shownControl(panel, 'study-controls'), false);
+  assert.equal(await script(panel, 'document.querySelector("#open-active").classList.contains("primary")'), true);
   const unauthorized = await script(panel, 'navigator.mediaDevices.getUserMedia({audio:true})' +
     '.then(stream => {stream.getTracks().forEach(track => track.stop()); return "opened"}).catch(error => error.name)');
   assert.equal(unauthorized, 'NotAllowedError', 'microphone is denied before the Record button');
@@ -311,10 +346,21 @@ async function main() {
   await click(panel, '#finish-study');
   await until(() => script(panel, '!document.querySelector("#finish-confirmation").hidden'), 'finish confirmation');
   assert.equal(studyWrites.at(-1).route, 'heartbeat');
+  finishResponse = 'mismatched';
+  await click(panel, '#complete-study');
+  await until(async () => /could not confirm/i.test(await readText(panel, '#study-status')) &&
+    !(await shownControl(panel, 'finish-confirmation')), 'unconfirmed finish recovered through refresh');
+  assert.equal(await readText(panel, '#session-label'), 'In progress');
+  assert.equal(await script(panel, 'document.querySelector("#study-status").dataset.error'), 'true');
+  finishResponse = 'plan-unavailable';
+  await click(panel, '#finish-study');
+  await until(() => shownControl(panel, 'finish-confirmation'), 'finish confirmation after refresh');
   await click(panel, '#complete-study');
   await until(async () => studyWrites.at(-1).route === 'finish' &&
     (await readText(panel, '#session-label')) === 'Up next', 'finished session');
   assert.equal(studyWrites.at(-1).body.completed, true);
+  assert.match(await readText(panel, '#study-status'), /plan could not be updated/i);
+  assert.equal(await script(panel, 'document.querySelector("#study-status").dataset.error'), 'false');
   console.log('PASS capability-gated atomic start, conflict recovery, real elapsed time, pause/resume and confirmed finish');
 
   const firstQuestion = '<b>Explain synthetic geometry</b>';
@@ -382,6 +428,19 @@ async function main() {
   await until(() => opened.includes('active'), 'Active Study handoff');
   assert.ok(reopened.isDestroyed());
   console.log('PASS Active Study handoff');
+
+  planState = 'signed-out';
+  assistant.toggle();
+  const signedOut = await until(() => BrowserWindow.getAllWindows()
+    .find(window => window !== fixture && window.isVisible()), 'signed-out panel');
+  await until(() => shownControl(signedOut, 'study-sign-in'), 'study sign-in action');
+  assert.equal(await readText(signedOut, '#session-title'), 'Sign in to see your study plan');
+  assert.equal(await shownControl(signedOut, 'open-active'), false);
+  await click(signedOut, '#study-sign-in');
+  await until(() => opened.includes('login'), 'sign-in handoff');
+  assert.ok(signedOut.isDestroyed());
+  planState = 'next';
+  console.log('PASS study plan retry, empty and completed states, and sign-in recovery');
 
   worker.start();
   await until(() => worker.isReady(), 'background reminder worker handshake');
