@@ -150,6 +150,12 @@ def timed_series():
             self.current['recurringEventId'] = 'series'
             self.patch_request = Request({'id': 'series'})
             self.recurrence = ['RRULE:FREQ=WEEKLY']
+            self.scan_calls = []
+            self.scan_pages = {None: {'items': [{'id': 'series'}]}}
+
+        def list(self, **kwargs):
+            self.scan_calls.append(kwargs)
+            return Request(self.scan_pages[kwargs['pageToken']])
 
         def get(self, **kwargs):
             if kwargs['eventId'] == 'series':
@@ -172,6 +178,10 @@ def test_series_time_updates_only_master_with_reviewed_versions(timed_series):
     editor.update_series_time(service, 'cal', 'occurrence', '"v1"', '"s1"', '10:30', 45)
     assert events.patch_request.headers['If-Match'] == '"s1"'
     assert events.calls[0]['eventId'] == 'series'
+    assert events.scan_calls == [{
+        'calendarId': 'cal', 'singleEvents': False, 'showDeleted': True, 'maxResults': 2500,
+        'pageToken': None, 'fields': 'items(id,recurringEventId),nextPageToken',
+    }]
     assert events.calls[0]['body'] == {
         'start': {'dateTime': '2026-12-02T10:30:00-08:00', 'timeZone': 'America/Los_Angeles'},
         'end': {'dateTime': '2026-12-02T11:15:00-08:00', 'timeZone': 'America/Los_Angeles'}}
@@ -220,6 +230,52 @@ def test_series_clock_change_accepts_day_based_rules(timed_series, end_rule):
         'start': {'dateTime': '2026-12-02T18:00:00-08:00', 'timeZone': 'America/Los_Angeles'},
         'end': {'dateTime': '2026-12-02T18:30:00-08:00', 'timeZone': 'America/Los_Angeles'},
     }
+
+
+@pytest.mark.parametrize('exception_id', ['edited-occurrence', 'cancelled-occurrence'])
+def test_series_clock_change_refuses_detached_exceptions_on_later_pages(timed_series, exception_id):
+    # Google's cancelled resources can lack all event details other than identity and parent.
+    timed_series.scan_pages = {
+        None: {'items': [{'id': 'series'}, {'id': 'other', 'recurringEventId': 'different-series'}],
+               'nextPageToken': 'p2'},
+        'p2': {'items': [{'id': exception_id, 'recurringEventId': 'series'}]},
+    }
+    service = SimpleNamespace(events=lambda: timed_series)
+    args = (service, 'cal', 'occurrence', '"v1"', '"s1"')
+    with pytest.raises(editor.UnsupportedEvent, match='changed or cancelled occurrences'):
+        editor.update_series_time(*args, '10:30', 45)
+    assert not timed_series.calls
+    assert [call['pageToken'] for call in timed_series.scan_calls] == [None, 'p2']
+
+    editor.update_series_time(*args, '14:00', 45)
+    assert set(timed_series.calls[0]['body']) == {'end'}
+    assert len(timed_series.scan_calls) == 2
+
+
+@pytest.mark.parametrize('pages', [
+    pytest.param({None: {'items': []}}, id='missing-master'),
+    pytest.param({None: {'items': [{'id': 'series'}], 'nextPageToken': False}}, id='malformed-token'),
+    pytest.param({None: {'items': [{'id': 'series'}, {'id': 'event', 'recurringEventId': None}]}}, id='malformed-parent'),
+    pytest.param({
+        None: {'items': [{'id': 'series'}], 'nextPageToken': 'repeat'},
+        'repeat': {'items': [], 'nextPageToken': 'repeat'},
+    }, id='repeated-token'),
+])
+def test_series_clock_change_refuses_an_incomplete_exception_scan(timed_series, pages):
+    timed_series.scan_pages = pages
+    service = SimpleNamespace(events=lambda: timed_series)
+    with pytest.raises(editor.UnsupportedEvent, match='could not verify'):
+        editor.update_series_time(service, 'cal', 'occurrence', '"v1"', '"s1"', '10:30', 45)
+    assert not timed_series.calls
+
+
+def test_series_clock_change_refuses_to_write_past_page_limit(timed_series, monkeypatch):
+    monkeypatch.setattr(editor, 'MAX_PAGES', 1)
+    timed_series.scan_pages = {None: {'items': [{'id': 'series'}], 'nextPageToken': 'p2'}}
+    service = SimpleNamespace(events=lambda: timed_series)
+    with pytest.raises(editor.UnsupportedEvent, match='could not verify'):
+        editor.update_series_time(service, 'cal', 'occurrence', '"v1"', '"s1"', '10:30', 45)
+    assert not timed_series.calls
 
 
 def test_series_time_preview_rejects_unsupported_or_ambiguous_master():

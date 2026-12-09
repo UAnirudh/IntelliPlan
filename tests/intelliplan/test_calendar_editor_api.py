@@ -224,6 +224,9 @@ def test_google_series_time_preview_and_write_through_provider(fixture):
     class Events:
         def __init__(self):
             self.master_version, self.calls, self.patch_request = 's1', [], Request({'id': 'series'})
+            self.items = [{'id': 'series'}]
+        def list(self, **kwargs):
+            return Request({'items': self.items})
         def get(self, **kwargs):
             if kwargs['eventId'] == 'series':
                 return Request({'id': 'series', 'etag': self.master_version, 'recurrence': ['RRULE:FREQ=WEEKLY'],
@@ -245,6 +248,12 @@ def test_google_series_time_preview_and_write_through_provider(fixture):
     assert client.post('/api/calendar/editor/series/time', json=change).status_code == 409
     assert not events.calls
     events.master_version = 's1'
+    events.items.append({'id': 'cancelled-occurrence', 'recurringEventId': 'series'})
+    declined = client.post('/api/calendar/editor/series/time', json=change)
+    assert declined.status_code == 422
+    assert 'changed or cancelled occurrences' in declined.get_json()['message']
+    assert not events.calls
+    events.items.pop()
     assert client.post('/api/calendar/editor/series/time', json=change).get_json()['saved'] is True
     assert events.calls[0]['eventId'] == 'series' and events.patch_request.headers['If-Match'] == 's1'
 

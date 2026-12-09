@@ -51,7 +51,7 @@ def _pages(call):
             raise CalendarIncomplete("Calendar listing is incomplete.")
         yield from result.get("items", [])
         page = result.get("nextPageToken")
-        if not page:
+        if page is None or page == "":
             return
         if not isinstance(page, str) or page in seen:
             break
@@ -306,6 +306,34 @@ def _can_change_series_wall_time(info, zone):
         return False
 
 
+def _require_no_detached_exceptions(service, calendar_id, series_id):
+    """Check for existing exceptions before changing the series' instance start times."""
+    # Google lists detached changes and cancellations separately from the master RRULE.
+    # A date window or iCalUID filter could miss exceptions. Request only identities.
+    rows = _pages(lambda page: service.events().list(
+        calendarId=calendar_id, singleEvents=False, showDeleted=True, maxResults=2500,
+        pageToken=page, fields="items(id,recurringEventId),nextPageToken"))
+    master_seen = False
+    try:
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]:
+                raise CalendarIncomplete("Calendar listing is incomplete.")
+            if "recurringEventId" in row:
+                parent_id = row["recurringEventId"]
+                if not isinstance(parent_id, str) or not parent_id:
+                    raise CalendarIncomplete("Calendar listing is incomplete.")
+                if parent_id == series_id:
+                    raise UnsupportedEvent(
+                        "This series has changed or cancelled occurrences. Change its start time in Google Calendar.")
+            if row["id"] == series_id:
+                master_seen = True
+        if not master_seen:
+            raise CalendarIncomplete("Calendar listing is incomplete.")
+    except CalendarIncomplete:
+        raise UnsupportedEvent(
+            "Google Calendar could not verify the series' occurrences. Change its start time in Google Calendar.") from None
+
+
 def update_series_time(service, calendar_id, event_id, version, series_version, wall_time, minutes):
     from intelliplan.services.event_edit_times import new_series_times
     info = series_details(service, calendar_id, event_id, version)
@@ -323,6 +351,9 @@ def update_series_time(service, calendar_id, event_id, version, series_version, 
     if first != start:
         if not _can_change_series_wall_time(info, zone):
             raise UnsupportedEvent('Change the start time for this recurrence in Google Calendar.')
+        # The master ETag protects the master update; Google provides no joint
+        # precondition for an exception added independently after this check.
+        _require_no_detached_exceptions(service, calendar_id, info['series_id'])
         body['start'] = {'dateTime': first.astimezone(zone).isoformat(), 'timeZone': name}
     request = service.events().patch(
         calendarId=calendar_id, eventId=info['series_id'], sendUpdates='all', body=body)
