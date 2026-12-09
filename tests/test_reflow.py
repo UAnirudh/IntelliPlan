@@ -174,3 +174,23 @@ def test_reflow_endpoint_returns_the_retimed_plan(client, two_days):
     body = r.get_json()
     assert body["status"] == "ok"
     assert _titles(body["data"]["schedule"][0]) == ["A"]
+
+
+def test_guest_preview_and_saved_move_are_distinct(client, two_days, monkeypatch):
+    monkeypatch.setattr(App, "_planner_busy_by_date", lambda **kwargs: {})
+    d0, d1 = two_days
+    plan = {"schedule": [_day(d0, "A"), _day(d1)]}
+    saved = client.post("/schedule/save", json={"name": "Guest study plan", "schedule_data": plan}).get_json()
+    assert saved["status"] == "ok"
+    moved = {"schedule": [_day(d0), _day(d1, "A")]}
+    preview = client.post("/schedule/reflow", json={"schedule_data": moved})
+    assert preview.status_code == 200 and preview.get_json()["saved"] is False
+    assert client.get("/schedule/saved").get_json()["revision"] == saved["revision"]
+
+    result = client.post("/schedule/reflow", json={
+        "schedule_data": moved, "schedule_id": saved["id"], "revision": saved["revision"],
+    })
+    assert result.status_code == 200 and result.get_json()["saved"] is True
+    current = client.get("/schedule/saved").get_json()
+    assert current["id"] == saved["id"] and current["revision"] == result.get_json()["revision"]
+    assert _titles(current["data"]["schedule"][1]) == ["A"]

@@ -16452,6 +16452,16 @@ def api_import_status():
 
 
 # ── SAVED SCHEDULE ────────────────────────────────────────────
+def _schedule_edit_revision(raw):
+    """Identify the exact saved schedule data that an editor loaded."""
+    serialized = raw if isinstance(raw, str) else json.dumps(raw, sort_keys=True)
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def _guest_active_schedule_query(gid):
+    return SavedSchedule.query.filter_by(user_id=None, guest_session_id=gid, is_active=True)
+
+
 @app.route("/schedule/save", methods=["POST"])
 def save_schedule():
     from intelliplan.services.schedule_input import validate_saved_schedule
@@ -16470,15 +16480,16 @@ def save_schedule():
     s = SavedSchedule(user_id=uid, guest_session_id=gid, name=name, schedule_data=json.dumps(schedule_data), is_active=True)
     db.session.add(s)
     db.session.commit()
-    return flask.jsonify({"status": "ok", "id": s.id})
+    return flask.jsonify({"status": "ok", "id": s.id, "revision": _schedule_edit_revision(s.schedule_data)})
 
 @app.route("/schedule/saved")
 def get_saved_schedule():
     if current_user.is_authenticated:
-        s = SavedSchedule.query.filter_by(user_id=current_user.id, is_active=True).order_by(SavedSchedule.created_at.desc()).first()
+        s = SavedSchedule.query.filter_by(user_id=current_user.id, is_active=True).order_by(
+            SavedSchedule.created_at.desc(), SavedSchedule.id.desc()).first()
     else:
-        gid = get_guest_session_id()
-        s = SavedSchedule.query.filter_by(guest_session_id=gid, is_active=True).order_by(SavedSchedule.created_at.desc()).first()
+        s = _guest_active_schedule_query(get_guest_session_id()).order_by(
+            SavedSchedule.created_at.desc(), SavedSchedule.id.desc()).first()
     if not s:
         return flask.jsonify({"status": "none"})
     data = json.loads(s.schedule_data)
@@ -16500,7 +16511,10 @@ def get_saved_schedule():
             progress = {}
     except Exception:
         progress = {}
-    return flask.jsonify({"status": "ok", "id": s.id, "name": s.name, "created_at": s.created_at.strftime("%b %d, %Y"), "data": data, "progress": progress})
+    return flask.jsonify({"status": "ok", "id": s.id, "name": s.name,
+                          "created_at": s.created_at.strftime("%b %d, %Y"),
+                          "data": data, "progress": progress,
+                          "revision": _schedule_edit_revision(s.schedule_data)})
 
 
 @app.route("/schedule/progress", methods=["POST"])
@@ -16800,29 +16814,75 @@ def recover_schedule():
     })
 
 
+def _interactive_schedule_edit_available(uid):
+    """The web editor's load and save paths currently use SQL."""
+    if uid is None:
+        return True
+    from intelliplan.persistence.schedule_plans import plans, SQLPlans
+    return isinstance(plans(), SQLPlans)
+
+
+def _interactive_schedule_edit_unavailable():
+    return flask.jsonify(status="error", saved=False,
+                         message="Use the Today timeline to move a saved study session."), 409
+
+
+def _schedule_edit_target(data, uid, gid):
+    """Take the plan snapshot to compare again when the move is ready to write."""
+    from intelliplan.persistence.schedule_plans import Plan, plans
+
+    if uid:
+        row = plans().active(uid)
+    else:
+        guest = _guest_active_schedule_query(gid).order_by(
+            SavedSchedule.created_at.desc(), SavedSchedule.id.desc()).first()
+        row = Plan({"id": guest.id, "schedule_data": guest.schedule_data}) if guest else None
+    if (row is not None and type(data.get("schedule_id")) is int
+            and data["schedule_id"] == row.id
+            and data.get("revision") == _schedule_edit_revision(row.schedule_data)):
+        return row
+    return None
+
+
+def _schedule_edit_conflict():
+    return flask.jsonify(status="error", saved=False,
+                         message="Your saved plan changed. Refresh before moving a session."), 409
+
+
+def _commit_schedule_edit(uid, gid, target, raw):
+    from intelliplan.persistence.schedule_plans import plans
+
+    if uid:
+        updated = plans().replace(uid, target, raw)
+    else:
+        updated = _guest_active_schedule_query(gid).filter_by(
+            id=target.id, schedule_data=target.schedule_data).update(
+                {"schedule_data": raw}, synchronize_session=False)
+        db.session.commit()
+    if updated:
+        invalidate_schedule_cache(user_id=uid, guest_id=gid)
+    return updated
+
+
 @app.route("/schedule/update", methods=["POST"])
 def update_saved_schedule():
-    """Replace the active saved schedule's data in place.
-
-    Used when the student reschedules blocks in the Interactive View.
-    Unlike /schedule/save this never inserts a new row, so the plan's
-    name, created date, and synced progress all survive the edit."""
-    data = request.json or {}
-    schedule_data = data.get("schedule_data")
+    """Replace the same saved plan revision the editor started from."""
+    data = request.get_json(silent=True)
+    schedule_data = data.get("schedule_data") if isinstance(data, dict) else None
     if not isinstance(schedule_data, dict) or not schedule_data.get("schedule"):
-        return flask.jsonify({"status": "error", "message": "schedule_data required"}), 400
+        return flask.jsonify(status="error", message="schedule_data required"), 400
     raw = json.dumps(schedule_data)
     if len(raw) > 500_000:
-        return flask.jsonify({"status": "error", "message": "schedule too large"}), 413
-    if current_user.is_authenticated:
-        s = SavedSchedule.query.filter_by(user_id=current_user.id, is_active=True).order_by(SavedSchedule.created_at.desc()).first()
-    else:
-        s = SavedSchedule.query.filter_by(guest_session_id=get_guest_session_id(), is_active=True).order_by(SavedSchedule.created_at.desc()).first()
-    if not s:
-        return flask.jsonify({"status": "none", "message": "No active saved schedule"})
-    s.schedule_data = raw
-    db.session.commit()
-    return flask.jsonify({"status": "ok"})
+        return flask.jsonify(status="error", message="schedule too large"), 413
+    uid = current_user.id if current_user.is_authenticated else None
+    gid = None if uid else get_guest_session_id()
+    if not _interactive_schedule_edit_available(uid):
+        return _interactive_schedule_edit_unavailable()
+    target = _schedule_edit_target(data, uid, gid)
+    if target is None or not _commit_schedule_edit(uid, gid, target, raw):
+        return _schedule_edit_conflict()
+    return flask.jsonify(status="ok", saved=True, revision=_schedule_edit_revision(raw))
+
 
 @app.route("/schedule/reflow", methods=["POST"])
 def reflow_saved_schedule():
@@ -16834,14 +16894,21 @@ def reflow_saved_schedule():
     commitments, so it's what catches "you just dragged this into your soccer
     practice". Block order is preserved exactly — only clock times move.
     """
-    data = request.json or {}
-    schedule_data = data.get("schedule_data")
+    data = request.get_json(silent=True)
+    schedule_data = data.get("schedule_data") if isinstance(data, dict) else None
     if not isinstance(schedule_data, dict) or not schedule_data.get("schedule"):
         return flask.jsonify({"status": "error", "message": "schedule_data required"}), 400
     if len(json.dumps(schedule_data)) > 500_000:
         return flask.jsonify({"status": "error", "message": "schedule too large"}), 413
     uid = current_user.id if current_user.is_authenticated else None
     gid = None if uid else get_guest_session_id()
+    target = None
+    if data.get("schedule_id") is not None or data.get("revision") is not None:
+        if not _interactive_schedule_edit_available(uid):
+            return _interactive_schedule_edit_unavailable()
+        target = _schedule_edit_target(data, uid, gid)
+        if target is None:
+            return _schedule_edit_conflict()
     try:
         verified_busy = _planner_busy_by_date(require_complete=True)
     except CalendarUnavailable as exc:
@@ -16857,17 +16924,13 @@ def reflow_saved_schedule():
     except Exception as e:
         print(f"[reflow] failed: {e}")
         return flask.jsonify({"status": "error", "message": "Could not re-time the plan."}), 500
-    # Persist in place so the rearrangement survives a reload, exactly like
-    # /schedule/update. Missing row is not an error — an unsaved preview can
-    # still be reflowed, the client just keeps it client-side.
-    if uid:
-        s = SavedSchedule.query.filter_by(user_id=uid, is_active=True).order_by(SavedSchedule.created_at.desc()).first()
-    else:
-        s = SavedSchedule.query.filter_by(guest_session_id=gid, is_active=True).order_by(SavedSchedule.created_at.desc()).first()
-    if s:
-        s.schedule_data = json.dumps(schedule_data)
-        db.session.commit()
-    return flask.jsonify({"status": "ok", "data": schedule_data, "saved": bool(s)})
+    if target is None:
+        return flask.jsonify(status="ok", data=schedule_data, saved=False)
+    raw = json.dumps(schedule_data)
+    if not _commit_schedule_edit(uid, gid, target, raw):
+        return _schedule_edit_conflict()
+    return flask.jsonify(status="ok", data=schedule_data, saved=True,
+                         revision=_schedule_edit_revision(raw))
 
 
 @app.route("/schedule/delete", methods=["POST"])

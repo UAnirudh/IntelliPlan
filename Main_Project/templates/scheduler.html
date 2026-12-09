@@ -1595,6 +1595,7 @@ let _assignmentQueueRows = [];
 let _assignmentQueueFilter = 'actionable';
 let _lastScheduleData = null;
 let _activeSavedScheduleId = null;
+let _scheduleEditRevision = null;
 let _activeBlockId = null;
 let _currentTab = 'creator';
 
@@ -2284,6 +2285,7 @@ async function autoSaveSchedule() {
     }).then(r => r.json());
     if (res.status === 'ok') {
       _activeSavedScheduleId = res.id;
+      _scheduleEditRevision = res.revision;
       _progressSyncEnabled = true;
       pushProgress();
       if (window.FT) FT.refresh();
@@ -2295,7 +2297,7 @@ async function autoSaveSchedule() {
 }
 
 async function saveSchedule() {
-  if (!_lastScheduleData) return;
+  if (!_lastScheduleData || _interactiveMovePending) return;
   const btn = document.getElementById('saveScheduleBtn');
   if (!btn || btn.disabled) return;
   btn.disabled = true;
@@ -2314,6 +2316,8 @@ async function saveSchedule() {
         }
       }
       _checklistState = Object.assign(savedState, _checklistState);
+      _activeSavedScheduleId = res.id;
+      _scheduleEditRevision = res.revision;
       _progressSyncEnabled = true;
       saveChecklistState(_checklistState);
       status.textContent = 'Saved as your active study plan.';
@@ -2327,6 +2331,7 @@ async function saveSchedule() {
   btn.disabled = false;
   if (res.status === 'ok') {
     _activeSavedScheduleId = res.id;
+    _scheduleEditRevision = res.revision;
     // The plan is now the active saved schedule — progress can sync to it.
     _progressSyncEnabled = true;
     pushProgress();
@@ -2764,7 +2769,7 @@ function renderInteractive() {
    start time, and the edit persists to the active saved plan in place
    (name, created date, and progress survive). */
 let _moveMenuReturnFocus = null;
-let _schedUpdateTimer = null;
+let _interactiveMovePending = false;
 
 function findBlockLocation(blockId) {
   const sched = (_lastScheduleData && _lastScheduleData.schedule) || [];
@@ -2883,6 +2888,7 @@ _placeConfirm.addEventListener('click', async () => {
       chosen.finished = true;
       _placeStatus.textContent = 'Saved. Refresh your plan to see the updated session.'; return;
     }
+    if (result.data.schedule_id === chosen.scheduleId) _scheduleEditRevision = result.data.revision;
     Object.assign(current.block, placed, {moved_by_student: true});
     delete current.block.unplaced;
     delete current.block.conflict;
@@ -2974,10 +2980,12 @@ function recomputeDayStats(day) {
   day.total_hours = Math.round(((study + brk) / 60) * 10) / 10;
 }
 
-function performMove(blockId, action) {
+async function performMove(blockId, action) {
+  if (_interactiveMovePending) return;
   const loc = findBlockLocation(blockId);
   if (!loc) return;
-  const sched = _lastScheduleData.schedule;
+  const draft = structuredClone(_lastScheduleData);
+  const sched = draft.schedule;
   const day = sched[loc.dayIdx];
   const blocks = day.blocks;
   // Anchor each affected day to its pre-move start time, so reordering
@@ -3014,50 +3022,49 @@ function performMove(blockId, action) {
   }
 
   touched.forEach(d => { normalizeDayBlocks(d); retimeDay(d, anchors.get(d)); recomputeDayStats(d); });
+  await saveInteractiveMove(draft);
+}
+
+async function saveInteractiveMove(draft) {
+  const original = _lastScheduleData;
+  const scheduleId = _progressSyncEnabled ? _activeSavedScheduleId : null;
+  const revision = scheduleId ? _scheduleEditRevision : null;
+  const pane = document.getElementById('pane-interactive');
+  _interactiveMovePending = true;
+  pane.setAttribute('aria-busy', 'true');
+  ivAnnounce(scheduleId ? 'Saving study time.' : 'Updating the draft plan.');
+  let result;
+  try {
+    const response = await fetch('/schedule/reflow', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ schedule_data: draft, schedule_id: scheduleId, revision }),
+    });
+    result = await response.json();
+    if (!response.ok || result.status !== 'ok' || !Array.isArray(result.data?.schedule) ||
+        (scheduleId && (!result.saved || !result.revision))) {
+      throw new Error('Study move was not confirmed');
+    }
+  } catch {
+    const message = result?.message || 'Could not confirm the move. Refresh your plan and try again.';
+    ivAnnounce(message);
+    if (window.IP?.toast) IP.toast(message, 'error');
+    return false;
+  } finally {
+    _interactiveMovePending = false;
+    pane.removeAttribute('aria-busy');
+  }
+  // The editor may have opened a different plan while the request was running.
+  if (_lastScheduleData !== original || (_progressSyncEnabled ? _activeSavedScheduleId : null) !== scheduleId ||
+      (scheduleId && _scheduleEditRevision !== revision)) return false;
+  _lastScheduleData = result.data;
+  if (scheduleId) _scheduleEditRevision = result.revision;
   renderInteractive();
   renderSchedule(_lastScheduleData);
-  scheduleDataPush();
-}
-
-function scheduleDataPush() {
-  if (!_progressSyncEnabled || !_lastScheduleData) return;
-  clearTimeout(_schedUpdateTimer);
-  _schedUpdateTimer = setTimeout(() => {
-    fetch('/schedule/update', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ schedule_data: _lastScheduleData })
-    }).catch(() => {});
-  }, 900);
-}
-
-/* Ask the server to re-time the plan against the student's real availability.
-   The local retimeDay() above is an optimistic guess that only knows about
-   block durations; this is the pass that knows about school hours, soccer
-   practice, and everything else the student told us — so it's what turns
-   "dragged somewhere" into "dragged somewhere that actually works". */
-let _reflowTimer = null;
-let _reflowSeq = 0;
-function scheduleReflow() {
-  if (!_lastScheduleData) return;
-  clearTimeout(_reflowTimer);
-  _reflowTimer = setTimeout(() => {
-    const seq = ++_reflowSeq;
-    fetch('/schedule/reflow', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ schedule_data: _lastScheduleData })
-    })
-      .then(r => r.ok ? r.json() : null)
-      .then(body => {
-        // Ignore a stale response if the student kept dragging while it flew.
-        if (!body || body.status !== 'ok' || seq !== _reflowSeq) return;
-        _lastScheduleData = body.data;
-        renderInteractive();
-        renderSchedule(_lastScheduleData);
-        updateBadge();
-        if (window.FT) FT.refresh();
-      })
-      .catch(() => {});   // offline / unsaved preview. The local retime stands
-  }, 700);
+  updateBadge();
+  if (window.FT) FT.refresh();
+  if (_currentTab === 'calendar') document.dispatchEvent(new Event('scheduler:calendar'));
+  ivAnnounce(scheduleId ? 'Study time saved.' : 'Draft study time updated.');
+  return true;
 }
 
 /* ════════════════════════════════════════════════════════
@@ -3241,38 +3248,36 @@ function ivEndDrag() {
 /* Move a block to an arbitrary (day, index). Mirrors performMove()'s
    contract: renormalize, re-time from each affected day's original anchor,
    refresh stats, persist. */
-function ivPerformDrop(blockId, destDayIdx, destIdx) {
+async function ivPerformDrop(blockId, destDayIdx, destIdx) {
+  if (_interactiveMovePending) return;
   const loc = findBlockLocation(blockId);
   if (!loc) return;
-  const sched = _lastScheduleData.schedule;
+  const draft = structuredClone(_lastScheduleData);
+  const sched = draft.schedule;
   const srcDay = sched[loc.dayIdx];
   const destDay = sched[destDayIdx];
   if (!srcDay || !destDay) return;
-  if (loc.dayIdx === destDayIdx && (destIdx === loc.blockIdx || destIdx === loc.blockIdx + 1)) {
-    return;   // dropped exactly where it already was
-  }
+  if (srcDay === destDay && destIdx === loc.blockIdx) return;
 
   const anchors = new Map([[srcDay, dayAnchor(srcDay)], [destDay, dayAnchor(destDay)]]);
   const [blk] = srcDay.blocks.splice(loc.blockIdx, 1);
-  // Removing from an earlier position in the same day shifts the target left.
-  let insertAt = destIdx;
-  if (srcDay === destDay && loc.blockIdx < destIdx) insertAt -= 1;
+  // The drop index already excludes the block that is being dragged.
   destDay.blocks = destDay.blocks || [];
-  insertAt = Math.max(0, Math.min(insertAt, destDay.blocks.length));
+  const insertAt = Math.max(0, Math.min(destIdx, destDay.blocks.length));
   destDay.blocks.splice(insertAt, 0, blk);
 
-  [srcDay, destDay].forEach(d => {
+  anchors.forEach((anchor, d) => {
     normalizeDayBlocks(d);
-    retimeDay(d, anchors.get(d));
+    retimeDay(d, anchor);
     recomputeDayStats(d);
   });
-  renderInteractive();
-  renderSchedule(_lastScheduleData);
-  scheduleReflow();   // authoritative re-time + conflict detection
-  ivAnnounce(`Moved ${blk.assignment || 'block'} to ${destDay.day_name || 'another day'}.`);
-  // A block dragged to another day can leave that day overfull or starve a
-  // deadline. Offer — never force — a rebalance that keeps it where it was put.
-  if (srcDay !== destDay && window.FT) FT.offerRebalance(blk, srcDay.date, destDay.date);
+  if (!await saveInteractiveMove(draft)) return;
+  // Only offer a rebalance if the server could keep the chosen day.
+  const savedLocation = findBlockLocation(blockId);
+  if (srcDay !== destDay && _progressSyncEnabled && window.FT && savedLocation &&
+      _lastScheduleData.schedule[savedLocation.dayIdx].date === destDay.date) {
+    FT.offerRebalance(blk, srcDay.date, destDay.date);
+  }
 }
 
 /* Politely tell a screen reader what the drag did. */
@@ -3676,6 +3681,7 @@ function dismissSavedPlan() {
   if (res.status !== 'ok' || _lastScheduleData) return;
   _lastScheduleData = res.data;
   _activeSavedScheduleId = res.id;
+  _scheduleEditRevision = res.revision;
   mergeServerProgress(res.progress);
   // Progress pushes are queued while offline rather than dropped, so this
   // stays on: IP.queue owns the retry, and the op id keeps a replay from

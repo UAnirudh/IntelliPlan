@@ -484,6 +484,73 @@ def test_private_subscription_revalidates_a_moved_study_session(client, user_id,
     assert datetime.fromisoformat(refreshed).utcoffset() == timedelta(0)
 
 
+def test_interactive_move_updates_active_study_and_the_subscribed_feed(client, user_id, monkeypatch):
+    import App
+    import notifications_glue
+
+    day = date.today().isoformat()
+    monkeypatch.setattr(App, "_planner_busy_by_date", lambda **kwargs: {})
+    monkeypatch.setattr(App, "build_scheduler_personalization", lambda **kwargs: (None, None, None))
+    monkeypatch.setattr(notifications_glue, "_timezone_for", lambda uid: "")
+    login(client, user_id)
+    path = feed_path(create(client)["urls"])
+    previous = client.get(path)
+    original = next(event for event in events(previous.get_data(as_text=True)) if "Bio reading" in event)
+    uid = re.search(r"^UID:(.*)\r$", original, re.M)[1]
+    loaded = client.get("/schedule/saved").get_json()
+    schedule = loaded["data"]["schedule"]
+    block = schedule[0]["blocks"].pop()
+    tomorrow = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
+    block.update(start_iso=f"{tomorrow}T18:00:00", end_iso=f"{tomorrow}T18:30:00",
+                 duration_minutes=30, time_slot="6:00 PM - 6:30 PM")
+    schedule.append({"date": tomorrow, "blocks": [block]})
+    payload = {"schedule_data": loaded["data"]}
+    preview = client.post("/schedule/reflow", json=payload)
+    assert preview.status_code == 200 and preview.get_json()["saved"] is False
+    assert client.get(path, headers={"If-None-Match": previous.headers["ETag"]}).status_code == 304
+
+    payload.update(schedule_id=loaded["id"], revision=loaded["revision"])
+    moved = client.post("/schedule/reflow", json=payload)
+    assert moved.status_code == 200 and moved.get_json()["saved"] is True
+    assert client.get("/schedule/saved").get_json()["revision"] == moved.get_json()["revision"]
+    next_session = client.get("/api/active/next", query_string={
+        "block_id": block["block_id"], "date": tomorrow}).get_json()["next"]
+    assert next_session["start_iso"] == f"{tomorrow}T18:00:00"
+    assert next_session["planned_minutes"] == 30
+
+    refreshed = client.get(path, headers={"If-None-Match": previous.headers["ETag"]})
+    assert refreshed.status_code == 200
+    latest = next(event for event in events(refreshed.get_data(as_text=True)) if "Bio reading" in event)
+    assert re.search(r"^UID:(.*)\r$", latest, re.M)[1] == uid
+    new_date = tomorrow.replace("-", "")
+    assert f"DTSTART:{new_date}T180000" in latest and f"DTEND:{new_date}T183000" in latest
+    assert client.post("/schedule/reflow", json=payload).status_code == 409
+
+
+def test_interactive_move_refuses_to_overwrite_a_concurrent_plan_edit(client, user_id, monkeypatch):
+    import App
+    from intelliplan.persistence.schedule_plans import plans
+
+    login(client, user_id)
+    loaded = client.get("/schedule/saved").get_json()
+    monkeypatch.setattr(App, "build_scheduler_personalization", lambda **kwargs: (None, None, None))
+
+    def concurrent_change(**kwargs):
+        repository = plans()
+        current = repository.active(user_id)
+        data = json.loads(current.schedule_data)
+        data["concurrent_edit"] = True
+        assert repository.replace(user_id, current, json.dumps(data))
+        return {}
+
+    monkeypatch.setattr(App, "_planner_busy_by_date", concurrent_change)
+    response = client.post("/schedule/reflow", json={
+        "schedule_data": loaded["data"], "schedule_id": loaded["id"], "revision": loaded["revision"],
+    })
+    assert response.status_code == 409 and response.get_json()["saved"] is False
+    assert client.get("/schedule/saved").get_json()["data"]["concurrent_edit"] is True
+
+
 def test_timeline_move_reaches_subscribed_feed_with_same_uid(client, user_id, monkeypatch):
     import App
     import notifications_glue
@@ -636,6 +703,17 @@ def test_calendar_feed_follows_the_configured_mongo_plan_repository(client, user
     assert 'Bio reading' not in before.get_data(as_text=True)  # stale SQL fixture
     original = next(event for event in events(before.get_data(as_text=True)) if 'Synthetic Mongo work' in event)
     uid = re.search(r'^UID:(.*)\r$', original, re.M)[1]
+
+    sql_plan = client.get("/schedule/saved").get_json()
+    interactive_edit = {"schedule_data": sql_plan["data"], "schedule_id": sql_plan["id"],
+                        "revision": sql_plan["revision"]}
+    for url in ("/schedule/reflow", "/schedule/update"):
+        blocked = client.post(url, json=interactive_edit)
+        assert blocked.status_code == 409
+        assert blocked.get_json()["saved"] is False
+        assert "Today timeline" in blocked.get_json()["message"]
+    assert client.get("/schedule/saved").get_json()["revision"] == sql_plan["revision"]
+    assert client.get(path, headers={"If-None-Match": before.headers["ETag"]}).status_code == 304
 
     payload = {'block_id': 'mongo-block', 'date': day, 'start': '18:00'}
     reviewed = client.post('/api/today/timeline/move', json={**payload, 'preview': True}).get_json()['reviewed']

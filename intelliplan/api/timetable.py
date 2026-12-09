@@ -774,7 +774,8 @@ def today_timeline_move():
 
     timeline_service.apply_move(data, day, block_id, check)
     try:
-        if not plans().replace(uid, row, dumps_exact(data)):
+        serialized = dumps_exact(data)
+        if not plans().replace(uid, row, serialized):
             return _fail("Your plan changed while moving that block. Refresh and try again.", 409)
     except Exception as exc:
         logger.warning("timeline move save failed: %s", type(exc).__name__)
@@ -785,4 +786,5 @@ def today_timeline_move():
     placed_fields = {key: placed[key] for key in ("block_id", "start_iso", "end_iso", "time_slot", "duration_minutes")
                      if placed is not None and key in placed}
     return jsonify({**result, "saved": True, "placed": placed_fields,
+                    "schedule_id": row.id, "revision": _app()._schedule_edit_revision(serialized),
                     "timeline": _timeline_payload(uid, day, _client_now(day))})

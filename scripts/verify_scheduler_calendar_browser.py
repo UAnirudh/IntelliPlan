@@ -10,6 +10,7 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -80,7 +81,7 @@ def run_width(browser, width):
     page = context.new_page()
     page.clock.install(time=datetime(2026, 11, 1, 23, 30, tzinfo=timezone.utc))
     errors, exports, generated, requests, hostile_requests = [], [], [], [], []
-    submission_writes, event_edits, editor_dates = [], [], []
+    submission_writes, event_edits, editor_dates, study_reflows = [], [], [], []
     state = {'outlook': True, 'export': 'partial', 'submitted': False, 'single': False, 'all_day': False, 'study_failure': False, 'cross_calendar': True}
     page.on('pageerror', lambda error: errors.append(str(error)))
 
@@ -207,6 +208,11 @@ def run_width(browser, width):
         if parsed.path == '/generate_schedule':
             generated.append(json.loads(req.post_data))
             return handler.fulfill(json={'status': 'ok', 'data': PLAN})
+        if parsed.path == '/schedule/reflow':
+            study_reflows.append(json.loads(req.post_data))
+            with patch.object(App, 'build_scheduler_personalization', return_value=(None, None, None)):
+                response = client.post(parsed.path, json=study_reflows[-1])
+            return handler.fulfill(status=response.status_code, json=response.get_json())
         if parsed.path in ('/schedule/save', '/schedule/saved'):
             response = client.open(parsed.path, method=req.method, data=req.post_data,
                                    content_type=req.headers.get('content-type'))
@@ -542,6 +548,25 @@ def run_width(browser, width):
             placed = next(b for b in saved_plan['schedule'][0]['blocks'] if b['block_id'] == 'untimed-test')
             assert not placed.get('unplaced') and placed['start_iso'].endswith('16:30:00')
         checks.append('An untimed session is placed only after conflict checking and review')
+        exact_plan = client.get('/schedule/saved').get_json()
+        assert page.evaluate('_scheduleEditRevision') == exact_plan['revision']
+        move_button = page.get_by_role('button', name='Move Algebra practice', exact=True)
+        move_button.focus()
+        move_button.press('Enter')
+        with page.expect_response(lambda res: urlsplit(res.url).path == '/schedule/reflow') as keyboard_move:
+            page.get_by_role('menuitem', name='Move later in the day').press('Enter')
+        assert keyboard_move.value.status == 200 and keyboard_move.value.json()['saved']
+        assert study_reflows[-1]['schedule_id'] == exact_plan['id']
+        assert study_reflows[-1]['revision'] == exact_plan['revision']
+        expect(page.locator('#ivLive')).to_have_text('Study time saved.')
+        expect(page.locator('.iv-block').first).to_contain_text('Imported task')
+        with page.expect_response(lambda res: urlsplit(res.url).path == '/schedule/reflow') as drop:
+            page.evaluate("ivPerformDrop('d1-b2', 0, 1)")
+        assert drop.value.status == 200 and drop.value.json()['saved']
+        expect(page.locator('.iv-block').first).to_contain_text('Algebra practice')
+        stored_order = [b['block_id'] for b in client.get('/schedule/saved').get_json()['data']['schedule'][0]['blocks']]
+        assert stored_order[:2] == ['d1-b1', 'd1-b2']
+        checks.append('Keyboard and adjacent drop both save the exact loaded revision')
         with App.app.app_context():
             row = App.SavedSchedule.query.filter_by(user_id=uid, is_active=True).one()
             persisted = json.loads(row.schedule_data)
