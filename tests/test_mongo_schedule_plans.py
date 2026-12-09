@@ -86,6 +86,17 @@ def test_plan_replace_preserves_unknown_fields_and_clears_compression_metadata(e
     assert unpack_document(raw)['schedule_data'] == '{"schedule":[]}'
 
 
+def test_only_latest_active_plan_accepts_a_write(environment):
+    browser, store, repo = environment
+    seed(store)
+    old = repo.active(1)
+    seed(store, id=101)
+    assert repo.active(1).id == 101
+    assert not repo.replace(1, old, '{"schedule":[]}')
+    assert not repo.replace_progress(1, old, '{"other":true}')
+    assert unpack_document(store.database.saved_schedules.find_one({'id': old.id}))['schedule_data'] == old.schedule_data
+
+
 def test_finished_active_session_updates_the_native_plan(environment):
     from datetime import datetime
     from types import SimpleNamespace

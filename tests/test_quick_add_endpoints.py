@@ -113,6 +113,82 @@ def test_quick_add_saves_parses_and_says_where_it_landed(client, student):
         assert task.user_id == student and task.import_source == "quickadd"
 
 
+@pytest.mark.parametrize('outcome', ['success', 'conflict', 'unavailable'])
+def test_quick_add_uses_only_the_configured_plan(client, student, monkeypatch, outcome):
+    import mongomock
+    from intelliplan.persistence.codec import pack_document, update_fields
+    from intelliplan.persistence.mongo import MongoStore
+    from intelliplan.persistence.mongo_schedule_plans import MongoPlans
+
+    login(client, student)
+    save_plan(student)
+    store = MongoStore('mongodb://test', 'quick_add', client_factory=mongomock.MongoClient)
+    store.transaction = lambda work: work(store.database, None)
+    other = student + 10
+    store.database.users.insert_many([{'id': student}, {'id': other}])
+    raw = '{"schedule":[{"date":"2026-10-05","blocks":[]}],"precision":0.1234567890123456789}'
+    before_progress = '{"b9":{"done":true}}'
+    for plan_id, owner in enumerate((student, other), start=100):
+        store.database.saved_schedules.insert_one(pack_document({
+            'id': plan_id, 'user_id': owner, 'is_active': True,
+            'created_at': '2026-10-01T00:00:00', 'schedule_data': raw, 'progress_json': before_progress,
+        }))
+    repo = MongoPlans(store)
+    monkeypatch.setitem(App.app.extensions, 'schedule_plan_repository', repo)
+    edited = raw.replace('"blocks":[]', '"blocks":[{"id":"b1","assignment":"Concurrency fixture"}]')
+
+    def verified_busy(**kwargs):
+        if outcome == 'conflict':
+            store.database.saved_schedules.update_one({'id': 100}, update_fields({'schedule_data': edited}))
+        return {}
+
+    def failed_transaction(work):
+        raise OSError('Synthetic repository failure')
+
+    if outcome == 'unavailable':
+        store.transaction = failed_transaction
+    monkeypatch.setattr(App, '_planner_busy_by_date', verified_busy)
+    response = client.post('/api/quick-add', json={'text': 'bio quiz wed 30m'})
+    assert response.status_code == 201
+    body = response.get_json()
+    current = repo.active(student)
+    assert current.id == 100 and current.progress_json == before_progress
+    assert not plan_blocks(student)
+    assert repo.active(other).schedule_data == raw
+    if outcome == 'success':
+        assert body['placement']['status'] == 'ok'
+        assert '0.1234567890123456789' in current.schedule_data
+        block = json.loads(current.schedule_data)['schedule'][0]['blocks'][0]
+        assert block['task_id'] == str(body['task']['id']) and block['id'] == 'b10'
+    else:
+        assert body['placement']['status'] == 'error' and not body['placement']['placed']
+        assert current.schedule_data == (edited if outcome == 'conflict' else raw)
+    with App.app.app_context():
+        assert db.session.get(ManualTask, body['task']['id']).user_id == student
+
+
+def test_sql_placement_refuses_a_superseded_plan(client, student, monkeypatch):
+    login(client, student)
+    save_plan(student)
+    with App.app.app_context():
+        original = SavedSchedule.query.filter_by(user_id=student, is_active=True).one()
+        original_id, original_plan, created_at = original.id, original.schedule_data, original.created_at
+
+    def activate_newer_plan(**kwargs):
+        db.session.add(SavedSchedule(name='Newer plan', user_id=student, is_active=True,
+                                     created_at=created_at, schedule_data=original_plan))
+        db.session.commit()
+        return {}
+
+    monkeypatch.setattr(App, '_planner_busy_by_date', activate_newer_plan)
+    response = client.post('/api/quick-add', json={'text': 'bio quiz wed 30m'})
+    assert response.status_code == 201 and response.json['placement']['status'] == 'error'
+    with App.app.app_context():
+        rows = SavedSchedule.query.filter_by(user_id=student).order_by(SavedSchedule.id).all()
+        assert len(rows) == 2 and rows[0].id == original_id
+        assert all(row.schedule_data == original_plan for row in rows)
+
+
 def test_without_a_plan_the_task_is_still_saved(client, student):
     login(client, student)
     body = client.post("/api/quick-add", json={"text": "chem quiz tmrw"}).get_json()
@@ -194,6 +270,37 @@ def test_a_guest_can_quick_add_to_their_own_session(client):
         assert task.user_id is None and task.guest_session_id
         db.session.delete(task)
         db.session.commit()
+
+
+def test_guest_placement_keeps_using_their_sql_plan(client, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from uuid import uuid4
+
+    guest_id, other_id = uuid4().hex, uuid4().hex
+    with client.session_transaction() as cookie:
+        cookie['guest_id'] = guest_id
+    raw = '{"schedule":[{"date":"2026-10-05","blocks":[]}]}'
+    with App.app.app_context():
+        db.session.add_all([SavedSchedule(guest_session_id=gid, schedule_data=raw, is_active=True)
+                            for gid in (guest_id, other_id)])
+        db.session.commit()
+    active = Mock(side_effect=AssertionError('Guest plans use SQL'))
+    monkeypatch.setitem(App.app.extensions, 'schedule_plan_repository', SimpleNamespace(active=active))
+    try:
+        response = client.post('/api/quick-add', json={'text': 'guest essay fri 30m'})
+        assert response.status_code == 201 and response.json['placement']['status'] == 'ok'
+        with App.app.app_context():
+            own = SavedSchedule.query.filter_by(guest_session_id=guest_id).one()
+            other = SavedSchedule.query.filter_by(guest_session_id=other_id).one()
+            assert json.loads(own.schedule_data)['schedule'][0]['blocks'][0]['assignment'] == response.json['task']['title']
+            assert other.schedule_data == raw
+        active.assert_not_called()
+    finally:
+        with App.app.app_context():
+            SavedSchedule.query.filter(SavedSchedule.guest_session_id.in_((guest_id, other_id))).delete()
+            ManualTask.query.filter_by(guest_session_id=guest_id).delete()
+            db.session.commit()
 
 
 # ── /api/v1: bearer token (Android share sheet, desktop tray) ─────────

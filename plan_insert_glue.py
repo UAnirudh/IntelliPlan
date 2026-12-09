@@ -14,13 +14,16 @@ the other ``*_glue`` modules.
 
 from __future__ import annotations
 
-import json
 import logging
+from copy import deepcopy
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Sequence
 
 import scheduler_engine
+from intelliplan.persistence.json_values import dumps_exact, loads_exact
+from intelliplan.persistence.schedule_plans import plans
 from intelliplan.services.calendar_availability import CalendarUnavailable
+from intelliplan.services.timeline import block_key
 from time_utils import local_now, valid_timezone
 
 logger = logging.getLogger(__name__)
@@ -51,17 +54,22 @@ def student_now(user_id: int | None, hint: str | None = None) -> datetime:
 
 
 def active_plan_row(user_id: int | None, guest_id: str | None) -> Any | None:
+    if user_id is not None:
+        return plans().active(user_id)
+    if not guest_id:
+        return None
     from App import SavedSchedule
 
-    query = SavedSchedule.query.filter(SavedSchedule.is_active.is_(True))
-    if user_id:
-        query = query.filter(SavedSchedule.user_id == user_id)
-    elif guest_id:
-        query = query.filter(SavedSchedule.user_id.is_(None),
-                             SavedSchedule.guest_session_id == guest_id)
-    else:
-        return None
-    return query.order_by(SavedSchedule.created_at.desc()).first()
+    return (SavedSchedule.query.filter_by(user_id=None, guest_session_id=guest_id, is_active=True)
+            .order_by(SavedSchedule.created_at.desc(), SavedSchedule.id.desc()).first())
+
+
+def plan_json_object(raw: Any) -> dict[str, Any]:
+    """Read a plan field without rounding numbers or mutating the CAS snapshot."""
+    if isinstance(raw, dict):
+        return deepcopy(raw)
+    value = loads_exact(raw) if raw else {}
+    return value if isinstance(value, dict) else {}
 
 
 def _busy_by_date(user_id: int | None) -> dict:
@@ -84,38 +92,44 @@ def insert_into_plan(
     *,
     now: datetime,
     deadline: date | None = None,
-    prune: Callable[[dict[str, Any]], None] | None = None,
+    prune: Callable[[dict[str, Any], dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Place ``blocks`` into the owner's active plan and save it.
 
-    ``prune`` gets the plan first, to drop blocks the new ones replace (a
-    re-broken-down assignment's old sittings). Returns
+    ``prune`` gets the plan and its progress from the same snapshot, to drop
+    blocks the new ones replace (a re-broken-down assignment's old sittings). Returns
     ``{"status": "ok"|"no_plan"|"no_room"|"error", "placed": [...],
     "label": "Scheduled Wed 4:00–5:00 PM"}``.
     """
     from App import (build_scheduler_personalization, db,
                      invalidate_schedule_cache)
 
-    row = active_plan_row(user_id, guest_id)
+    try:
+        row = active_plan_row(user_id, guest_id)
+    except Exception as exc:
+        db.session.rollback()
+        logger.warning("Could not load plan for new work: %s", type(exc).__name__)
+        return {"status": "error", "placed": [], "label": ""}
     if row is None:
         return {"status": "no_plan", "placed": [], "label": ""}
     try:
-        data = json.loads(row.schedule_data) if row.schedule_data else {}
-        if not isinstance(data, dict):
-            data = {}
+        data = plan_json_object(row.schedule_data)
     except (TypeError, ValueError):
         return {"status": "error", "placed": [], "label": ""}
 
     first_id = scheduler_engine._next_block_id(data.get("schedule") or [])
     try:
-        progress = json.loads(row.progress_json) if row.progress_json else {}
-        for key in progress if isinstance(progress, dict) else ():
-            if str(key).startswith("b") and str(key)[1:].isdigit():
-                first_id = max(first_id, int(str(key)[1:]) + 1)
+        progress = plan_json_object(row.progress_json)
     except (TypeError, ValueError):
-        pass
+        progress = {}
+    keys = set(progress)
+    for day in data.get("schedule") or []:
+        keys.update(block_key(block, index) for index, block in enumerate(day.get("blocks") or []))
+    for key in keys:
+        if str(key).startswith("b") and str(key)[1:].isdigit():
+            first_id = max(first_id, int(str(key)[1:]) + 1)
     if prune is not None:
-        prune(data)
+        prune(data, progress)
 
     try:
         _dna, availability, commitments = build_scheduler_personalization(
@@ -146,12 +160,18 @@ def insert_into_plan(
     landed = [b for b in placed if not b.get("unplaced")]
     if landed or prune is not None:
         try:
-            row.schedule_data = json.dumps(data)
-            db.session.commit()
+            serialized = dumps_exact(data)
+            if user_id is not None:
+                if not plans().replace(user_id, row, serialized):
+                    return {"status": "error", "placed": [],
+                            "label": "Your plan changed before this work could be scheduled."}
+            else:
+                row.schedule_data = serialized
+                db.session.commit()
             invalidate_schedule_cache(user_id=user_id, guest_id=guest_id)
         except Exception as exc:
             db.session.rollback()
-            logger.warning("plan save after insert failed: %s", exc)
+            logger.warning("plan save after insert failed: %s", type(exc).__name__)
             return {"status": "error", "placed": [], "label": ""}
     return {
         "status": "ok" if landed else "no_room",

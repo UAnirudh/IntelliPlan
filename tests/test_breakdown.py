@@ -395,6 +395,54 @@ def test_ticking_steps_records_actual_time_and_ticks_the_plan_block(client):
     assert body["steps"]
 
 
+def test_breakdown_step_progress_retries_against_the_configured_plan(client, monkeypatch):
+    import mongomock
+    from intelliplan.persistence.codec import update_fields
+    from intelliplan.persistence.mongo import MongoStore
+    from intelliplan.persistence.mongo_schedule_plans import MongoPlans
+
+    uid = make_user()
+    login(client, uid)
+    save_plan(uid)
+    sql_plan = plan_of(uid)
+    store = MongoStore('mongodb://test', 'breakdown', client_factory=mongomock.MongoClient)
+    store.transaction = lambda work: work(store.database, None)
+    store.database.users.insert_one({'id': uid})
+    store.database.saved_schedules.insert_one({
+        'id': 101, 'user_id': uid, 'is_active': True, 'created_at': '2026-10-01T00:00:00',
+        'schedule_data': '{"schedule":[]}', 'progress_json': '{}',
+    })
+    repo = MongoPlans(store)
+    monkeypatch.setitem(App.app.extensions, 'schedule_plan_repository', repo)
+    response = client.post('/api/breakdown', json=BODY)
+    assert response.status_code == 200 and response.json['placement']['status'] == 'ok'
+    plan = json.loads(repo.active(uid).schedule_data)
+    first_block = next(b for d in plan['schedule'] for b in d['blocks'] if b.get('step_ids'))
+    block_id = first_block['id']
+    progress = {block_id: {'checked': [0]}, 'unrelated': {'done': True}}
+    original_replace = repo.replace_progress
+    raced = []
+
+    def concurrent_progress(owner, expected, serialized):
+        if not raced:
+            raced.append(True)
+            store.database.saved_schedules.update_one({'id': 101},
+                update_fields({'progress_json': json.dumps(progress)}))
+        return original_replace(owner, expected, serialized)
+
+    monkeypatch.setattr(repo, 'replace_progress', concurrent_progress)
+    for sid in first_block['step_ids']:
+        assert client.patch(f'/api/breakdown/steps/{sid}', json={'done': True}).status_code == 200
+    assert raced == [True]
+    assert json.loads(repo.active(uid).progress_json) == {
+        'unrelated': {'done': True}, block_id: {'checked': [0], 'done': True, 'via': 'steps'},
+    }
+    sid = first_block['step_ids'][0]
+    assert client.patch(f'/api/breakdown/steps/{sid}', json={'done': False}).status_code == 200
+    assert json.loads(repo.active(uid).progress_json) == progress
+    assert plan_of(uid) == sql_plan
+
+
 def test_ticking_without_a_timer_or_answer_records_no_actual(client):
     uid = make_user()
     login(client, uid)

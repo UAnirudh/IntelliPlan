@@ -292,28 +292,22 @@ def _schedule_steps(uid: int | None, gid: str | None, title: str, course: str,
     if uid is not None and not _policy_allows('scheduler', uid):
         return {'status': 'denied', 'placed': [],
                 'label': 'Scheduling is unavailable under your current institution policy.'}
-    from plan_insert_glue import active_plan_row, insert_into_plan, student_now
+    from intelliplan.services.timeline import block_key
+    from plan_insert_glue import insert_into_plan, student_now
 
     now = student_now(uid, tz_hint)
     open_steps = [r.to_dict() for r in rows if not r.done]
     if not open_steps:
         return {"status": "ok", "placed": [], "label": "Every step is done. Nothing left to schedule."}
-    row = active_plan_row(uid, gid)
-    progress: dict[str, Any] = {}
-    if row is not None and row.progress_json:
-        try:
-            progress = json.loads(row.progress_json) or {}
-        except (TypeError, ValueError):
-            progress = {}
     today = now.date().isoformat()
 
-    def prune(data: dict[str, Any]) -> None:
+    def prune(data: dict[str, Any], progress: dict[str, Any]) -> None:
         for day in data.get("schedule") or []:
             if str(day.get("date") or "")[:10] < today:
                 continue
             kept = []
-            for block in day.get("blocks") or []:
-                entry = progress.get(str(block.get("id")))
+            for index, block in enumerate(day.get("blocks") or []):
+                entry = progress.get(block_key(block, index), progress.get(str(block.get("id"))))
                 done = entry is True or (isinstance(entry, dict) and entry.get("done"))
                 if _block_is_for(block, title) and not block.get("is_break") and not done:
                     continue
@@ -354,45 +348,65 @@ def _sync_plan_progress(uid: int | None, gid: str | None, title: str) -> None:
     """
     if uid is not None and not _policy_allows('scheduler', uid):
         return
-    from App import AssignmentStep, db
-    from plan_insert_glue import active_plan_row
+    from App import AssignmentStep, db, invalidate_schedule_cache
+    from intelliplan.persistence.json_values import dumps_exact
+    from intelliplan.persistence.schedule_plans import plans
+    from plan_insert_glue import active_plan_row, plan_json_object
 
-    row = active_plan_row(uid, gid)
-    if row is None:
-        return
     try:
-        data = json.loads(row.schedule_data or "{}")
-        progress = json.loads(row.progress_json) if row.progress_json else {}
-        if not isinstance(progress, dict):
-            progress = {}
-    except (TypeError, ValueError):
-        return
-    done_ids = {
-        r.id for r in _owned(AssignmentStep.query, AssignmentStep, uid, gid)
-        .filter(AssignmentStep.assignment_key == assignment_key(title), AssignmentStep.done.is_(True)).all()
-    }
+        for _ in range(3):
+            row = active_plan_row(uid, gid)
+            if row is None:
+                return
+            data = plan_json_object(row.schedule_data)
+            progress = plan_json_object(row.progress_json)
+            steps = _owned(AssignmentStep.query.with_entities(AssignmentStep.id), AssignmentStep, uid, gid)
+            done_ids = {r.id for r in steps.filter(AssignmentStep.assignment_key == assignment_key(title),
+                                                  AssignmentStep.done.is_(True)).all()}
+            if not _apply_step_progress(data, progress, title, done_ids):
+                return
+            serialized = dumps_exact(progress)
+            if uid is not None:
+                if not plans().replace_progress(uid, row, serialized):
+                    continue
+            else:
+                row.progress_json = serialized
+                db.session.commit()
+            invalidate_schedule_cache(user_id=uid, guest_id=gid)
+            return
+        logger.warning("Could not sync step progress after concurrent plan changes")
+    except Exception as exc:
+        db.session.rollback()
+        logger.warning("Could not sync step progress: %s", type(exc).__name__)
+
+
+def _apply_step_progress(data: dict, progress: dict, title: str, done_ids: set[int]) -> bool:
+    from intelliplan.services.timeline import block_key
+
     changed = False
     for day in data.get("schedule") or []:
-        for block in day.get("blocks") or []:
+        for index, block in enumerate(day.get("blocks") or []):
             m = re.search(r"::steps:([\d-]+)$", str(block.get("task_id") or ""))
             if not m or not _block_is_for(block, title):
                 continue
             ids = {int(x) for x in m.group(1).split("-") if x}
-            key = str(block.get("id"))
+            key = block_key(block, index)
+            # Existing step progress may predate block_id and still use id.
+            legacy_key = str(block.get("id"))
+            if key not in progress and legacy_key in progress:
+                key = legacy_key
             entry = progress.get(key)
             all_done = bool(ids) and ids <= done_ids
             if all_done and not (isinstance(entry, dict) and entry.get("done")) and entry is not True:
-                progress[key] = {"done": True, "via": "steps"}
+                progress[key] = {**(entry if isinstance(entry, dict) else {}), "done": True, "via": "steps"}
                 changed = True
             elif not all_done and isinstance(entry, dict) and entry.get("via") == "steps":
-                progress.pop(key, None)
+                entry.pop("done", None)
+                entry.pop("via", None)
+                if not entry:
+                    progress.pop(key)
                 changed = True
-    if changed:
-        try:
-            row.progress_json = json.dumps(progress)
-            db.session.commit()
-        except Exception:
-            db.session.rollback()
+    return changed
 
 
 # ── routes ────────────────────────────────────────────────────────────

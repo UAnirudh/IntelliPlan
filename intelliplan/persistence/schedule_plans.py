@@ -33,9 +33,12 @@ class SQLPlans:
         self.db, self.model, self.users = db, model, users
 
     def active(self, uid):
-        row = self.model.query.filter_by(user_id=int(uid), is_active=True).populate_existing().order_by(
-            self.model.created_at.desc(), self.model.id.desc()).first()
+        row = self._active_query(uid).populate_existing().first()
         return Plan({column.name: getattr(row, column.name) for column in row.__table__.columns}) if row else None
+
+    def _active_query(self, uid):
+        return self.model.query.filter_by(user_id=int(uid), is_active=True).order_by(
+            self.model.created_at.desc(), self.model.id.desc())
 
     def replace(self, uid, expected, serialized):
         return self._replace_field(uid, expected, serialized, 'schedule_data')
@@ -52,8 +55,13 @@ class SQLPlans:
             if self.users.query.filter_by(id=int(uid)).populate_existing().with_for_update().first() is None:
                 self.db.session.rollback()
                 return False
+            active = self._active_query(uid).with_entities(self.model.id, self.model.created_at).first()
+            if active is None or active.id != expected.id or active.created_at != expected.created_at:
+                self.db.session.rollback()
+                return False
             changed = self.model.query.filter_by(user_id=int(uid), id=expected.id, is_active=True,
-                schedule_data=expected.schedule_data, progress_json=expected.progress_json).update(
+                created_at=expected.created_at, schedule_data=expected.schedule_data,
+                progress_json=expected.progress_json).update(
                     {field: serialized}, synchronize_session=False)
             self.db.session.commit()
             return bool(changed)
