@@ -244,7 +244,7 @@ def series_details(service, calendar_id, event_id, version, zone=None):
             "interval": interval, "has_attendees": bool(series.get("attendees")), "recurrence": recurrence,
             "frequencies": choices, "anchor_date": anchor, "is_new": False,
             "recurrence_zone": boundary.get("timeZone"), "all_day": bool(boundary.get("date")), "weekly_days": weekly_days,
-            "_master": series}
+            "_master": series, "_rule": rule}
 
 
 def _series_master_time(info):
@@ -284,6 +284,28 @@ def series_time_preview(info):
             'duration_minutes': int((last - first).total_seconds() // 60), 'zone': name}
 
 
+def _can_change_series_wall_time(info, zone):
+    """Reject recurrence clauses that depend on the old clock time."""
+    from datetime import datetime, time, timezone
+
+    rule = info['_rule']
+    if len(info['recurrence']) != 1 or set(rule) - {
+            'FREQ', 'INTERVAL', 'COUNT', 'UNTIL', 'WKST', 'BYDAY', 'BYMONTH',
+            'BYMONTHDAY', 'BYYEARDAY', 'BYWEEKNO', 'BYSETPOS'}:
+        return False
+    if 'UNTIL' not in rule:
+        return True
+    if 'COUNT' in rule:
+        return False
+    try:
+        until = rule['UNTIL']
+        fmt = '%Y%m%dT%H%M%SZ'
+        cutoff = datetime.strptime(until, fmt).replace(tzinfo=timezone.utc)
+        return cutoff.strftime(fmt) == until and cutoff.astimezone(zone).time() == time(23, 59, 59)
+    except (ValueError, OverflowError):
+        return False
+
+
 def update_series_time(service, calendar_id, event_id, version, series_version, wall_time, minutes):
     from intelliplan.services.event_edit_times import new_series_times
     info = series_details(service, calendar_id, event_id, version)
@@ -297,10 +319,13 @@ def update_series_time(service, calendar_id, event_id, version, series_version, 
         first, last = new_series_times(start, zone, wall_time, minutes)
     except ValueError:
         raise UnsupportedEvent('Choose a series time outside the clock change.') from None
+    body = {'end': {'dateTime': last.astimezone(zone).isoformat(), 'timeZone': name}}
+    if first != start:
+        if not _can_change_series_wall_time(info, zone):
+            raise UnsupportedEvent('Change the start time for this recurrence in Google Calendar.')
+        body['start'] = {'dateTime': first.astimezone(zone).isoformat(), 'timeZone': name}
     request = service.events().patch(
-        calendarId=calendar_id, eventId=info['series_id'], sendUpdates='all',
-        body={'start': {'dateTime': first.astimezone(zone).isoformat(), 'timeZone': name},
-              'end': {'dateTime': last.astimezone(zone).isoformat(), 'timeZone': name}})
+        calendarId=calendar_id, eventId=info['series_id'], sendUpdates='all', body=body)
     request.headers['If-Match'] = series_version
     result = request.execute()
     if not isinstance(result, dict) or result.get('id') != info['series_id']:

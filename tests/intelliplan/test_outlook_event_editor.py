@@ -303,6 +303,24 @@ def test_all_day_edit_preserves_calendar_zone_across_dst(monkeypatch):
     assert writes[0]["headers"]["If-Match"] == 'W/"v1"'
 
 
+@pytest.mark.parametrize("start,end", [
+    ("2027-03-13", "2027-03-14"),
+    ("2027-03-14", "2027-03-15"),
+    ("2027-11-06", "2027-11-07"),
+    ("2027-11-07", "2027-11-08"),
+])
+def test_all_day_edit_rejects_missing_or_ambiguous_midnight(monkeypatch, start, end):
+    event = {"id": "e", "@odata.etag": "v", "type": "occurrence", "isAllDay": True,
+             "originalStartTimeZone": "America/Havana", "originalEndTimeZone": "America/Havana",
+             "start": {"dateTime": "2027-03-11T05:00:00", "timeZone": "UTC"},
+             "end": {"dateTime": "2027-03-12T05:00:00", "timeZone": "UTC"}}
+    monkeypatch.setattr(editor.graph, "graph_get", lambda *args: event)
+    monkeypatch.setattr(editor.requests, "patch", lambda *args, **kwargs: pytest.fail("unexpected write"))
+
+    with pytest.raises(editor.UnsupportedEvent, match="clock change"):
+        editor.update_dates({"access_token": "synthetic"}, "cal", "e", "v", start, end)
+
+
 def test_all_day_unknown_zone_does_not_write(monkeypatch):
     monkeypatch.setattr(editor.graph, "graph_get", lambda *args: {"id": "e", "@odata.etag": "v", "isAllDay": True,
                                                                     "originalStartTimeZone": "tzone://Microsoft/Custom",

@@ -6,9 +6,16 @@
   if (!panel || !form || !day) return;
   const status = document.getElementById('eventEditorStatus');
   const preview = document.getElementById('eventEditorPreview');
+  const previewTitle = document.getElementById('eventEditorPreviewTitle');
+  const currentTime = document.getElementById('eventEditorCurrentTime');
+  const proposedTime = document.getElementById('eventEditorProposedTime');
+  const previewNote = document.getElementById('eventEditorPreviewNote');
   const review = document.getElementById('eventEditorReview');
   const save = document.getElementById('eventEditorSave');
   const refresh = document.getElementById('eventEditorRefresh');
+  const restore = document.getElementById('eventEditorRestore');
+  const adjustment = document.getElementById('eventEditorAdjustment');
+  const adjustmentNote = document.getElementById('eventEditorNote');
   const repeatLoad = document.getElementById('eventRepeatLoad');
   const repeatFields = document.getElementById('eventRepeatFields');
   const repeatCurrent = document.getElementById('eventRepeatCurrent');
@@ -60,7 +67,6 @@
     reviewed = null;
     save.hidden = true;
     preview.hidden = true;
-    preview.textContent = '';
   }
   function resetSeries() {
     seriesGeneration++;
@@ -87,20 +93,18 @@
   }
   function setBusy(value) {
     busy = value;
-    review.disabled = value || !canReview();
+    const editable = canReview();
+    review.disabled = restore.disabled = value || !editable;
     save.disabled = value;
     fields.account.disabled = value || !accounts.length;
     fields.calendar.disabled = value || fields.calendar.options.length <= 1;
     fields.event.disabled = value || fields.event.options.length <= 1;
     fields.eventSearch.disabled = value || !events.length;
     refresh.disabled = value || !hasSelection(fields.account) || !fields.calendar.value;
-    const hasEvent = hasSelection(fields.event) && !!selected();
-    const isAllDay = hasEvent && !!selected().all_day;
-    fields.start.disabled = fields.end.disabled = value || requiresRefresh || !hasEvent || isAllDay;
-    fields.firstDay.disabled = fields.lastDay.disabled = value || requiresRefresh || !isAllDay;
-    earlier.disabled = later.disabled = value || !canReview();
-    shorter.disabled = value || !canReview();
-    longer.disabled = value || !canReview();
+    const isAllDay = editable && !!selected().all_day;
+    fields.start.disabled = fields.end.disabled = value || !editable || isAllDay;
+    fields.firstDay.disabled = fields.lastDay.disabled = value || !isAllDay;
+    earlier.disabled = later.disabled = shorter.disabled = longer.disabled = value || !editable;
     shorter.textContent = isAllDay ? '1 day shorter' : '15 minutes shorter';
     longer.textContent = isAllDay ? '1 day longer' : '15 minutes longer';
     repeatLoad.disabled = repeatReview.disabled = repeatSave.disabled = repeatInterval.disabled = repeatFrequency.disabled = value || requiresRefresh;
@@ -204,12 +208,14 @@
     if (date.getMilliseconds()) options.fractionalSecondDigits = 3;
     return date.toLocaleString(undefined, options);
   }
+  function reviewDates(first, last) {
+    return 'All day, ' + first + (last === first ? '' : ' through ' + last);
+  }
   function clearEventFields() {
     fields.start.value = fields.end.value = '';
     fields.firstDay.value = fields.lastDay.value = '';
     previousTimedStart = previousFirstDay = '';
-    timedFields.hidden = false;
-    allDayFields.hidden = true;
+    adjustment.hidden = timedFields.hidden = allDayFields.hidden = true;
   }
   async function loadAccounts() {
     const request = ++generation;
@@ -305,33 +311,39 @@
       return;
     }
     clearEventFields();
-    if (!hasSelection(fields.event)) { setBusy(false); return; }
-    const item = selected(), provider = account().provider;
-    const start = eventDate(item.start, provider), end = eventDate(item.end, provider);
-    const range = item.all_day && allDayRange(item);
-    if ((!item.all_day && (!start || !end)) || (item.all_day && !range) || item.event_type && !['default', 'singleInstance', 'occurrence', 'exception'].includes(item.event_type)) {
-      status.textContent = 'This event must be edited in its calendar.';
-      review.disabled = true;
-      earlier.disabled = later.disabled = shorter.disabled = longer.disabled = true;
+    if (!canReview()) {
+      status.textContent = hasSelection(fields.event) ? 'This event must be edited in its calendar.' : '';
+      setBusy(false);
       return;
     }
+    const item = selected();
+    fillEventFields(item);
+    adjustment.hidden = false;
+    timedFields.hidden = !!item.all_day;
+    allDayFields.hidden = !item.all_day;
+    adjustmentNote.textContent = item.all_day ?
+      'Changing the first day keeps the same length. Dates use the event’s calendar time zone.' :
+      'Changing the start keeps the same length. Times use your device’s time zone.';
+    repeatLoad.hidden = false;
+    repeatLoad.textContent = item.series_id ? 'Change how often this repeats' : 'Make this repeat';
+    status.textContent = item.series_id ? 'This changes only the selected occurrence.' : '';
+    setBusy(false);
+  }
+  function fillEventFields(item) {
     if (item.all_day) {
-      timedFields.hidden = true;
-      allDayFields.hidden = false;
+      const range = allDayRange(item);
       fields.firstDay.value = range.first;
       fields.lastDay.value = range.last;
       previousFirstDay = range.first;
     } else {
+      const provider = account().provider;
+      const start = eventDate(item.start, provider), end = eventDate(item.end, provider);
       fields.start.step = start.getMilliseconds() ? '0.001' : start.getSeconds() ? '1' : '60';
       fields.end.step = end.getMilliseconds() ? '0.001' : end.getSeconds() ? '1' : '60';
       fields.start.value = localValue(start);
       fields.end.value = localValue(end);
       previousTimedStart = fields.start.value;
     }
-    repeatLoad.hidden = false;
-    repeatLoad.textContent = item.series_id ? 'Change how often this repeats' : 'Make this repeat';
-    status.textContent = item.series_id ? 'This changes only the selected occurrence.' : '';
-    setBusy(false);
   }
   function draft() {
     const item = selected(), acc = account();
@@ -386,6 +398,12 @@
   later.addEventListener('click', () => quickAdjust(1, 0));
   shorter.addEventListener('click', () => quickAdjust(0, -15));
   longer.addEventListener('click', () => quickAdjust(0, 15));
+  restore.addEventListener('click', () => {
+    if (busy || !canReview()) return;
+    fillEventFields(selected());
+    resetReview();
+    status.textContent = 'Original timing restored.';
+  });
   function unit(frequency, count) {
     const units = {daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year',
                    absoluteMonthly: 'month', relativeMonthly: 'month', absoluteYearly: 'year', relativeYearly: 'year'};
@@ -482,10 +500,20 @@
     try {
       reviewed = draft();
       const item = selected();
-      const when = reviewed.all_day ? 'All day, ' + reviewed.start + ' through ' + fields.lastDay.value :
-        reviewTime(reviewed.start) + ' to ' + reviewTime(reviewed.end);
-      preview.textContent = item.title + ': ' + when +
-        (item.series_id ? '. Only this occurrence changes.' : '.') + (item.has_attendees ? ' Attendees may be notified.' : '');
+      previewTitle.textContent = item.title;
+      if (reviewed.all_day) {
+        const { first, last } = allDayRange(item);
+        currentTime.textContent = reviewDates(first, last);
+        proposedTime.textContent = reviewDates(reviewed.start, fields.lastDay.value);
+      } else {
+        currentTime.textContent = reviewTime(item.start.dateTime) + ' to ' + reviewTime(item.end.dateTime);
+        proposedTime.textContent = reviewTime(reviewed.start) + ' to ' + reviewTime(reviewed.end);
+      }
+      previewNote.textContent = [
+        item.series_id && 'Only this occurrence changes.',
+        item.has_attendees && 'Attendees may be notified.'
+      ].filter(Boolean).join(' ');
+      previewNote.hidden = !previewNote.textContent;
       preview.hidden = false;
       save.hidden = false;
       status.textContent = 'Review the change, then confirm.';

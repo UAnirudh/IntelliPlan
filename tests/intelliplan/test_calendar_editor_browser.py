@@ -1,6 +1,7 @@
 """Browser checks use synthetic events and intercept every request."""
 
 import json
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -8,38 +9,23 @@ import pytest
 from playwright.sync_api import sync_playwright
 
 
-SOURCE = Path(__file__).resolve().parents[2] / "static/js/scheduler-event-editor.js"
-HTML = """<!doctype html><html><body>
+ROOT = Path(__file__).resolve().parents[2]
+SOURCE = ROOT / "static/js/scheduler-event-editor.js"
+PARTIAL = ROOT / "Main_Project/templates/partials/scheduler_calendar.html"
+EDITOR_MARKUP = re.search(r'<details\b[^>]*\bid="eventEditor"[^>]*>.*?</details>',
+                          PARTIAL.read_text(encoding="utf-8"), re.DOTALL).group()
+HTML = f"""<!doctype html><html><body>
 <input id="agendaDate" value="2026-12-02" type="date">
 <button id="agendaPrev">Previous</button><button id="agendaNext">Next</button><button id="agendaToday">Today</button>
-<details id="eventEditor"><summary>Edit</summary><form id="eventEditorForm">
-<select name="account"></select><select name="calendar"></select><input name="eventSearch" type="search" disabled><select name="event"></select>
-<button id="eventEditorRefresh" type="button">Refresh events</button>
-<div id="eventEditorTimedFields"><input name="start" type="datetime-local" required><input name="end" type="datetime-local" required></div>
-<div id="eventEditorAllDayFields" hidden><input name="firstDay" type="date" required disabled><input name="lastDay" type="date" required disabled></div>
-<button id="eventEarlier" type="button">Earlier</button><button id="eventLater" type="button">Later</button><button id="eventShorter" type="button">Shorter</button><button id="eventLonger" type="button">Longer</button>
-<button id="eventEditorReview" type="submit">Review</button><button id="eventEditorSave" type="button" hidden>Confirm</button>
-<p id="eventEditorPreview" hidden></p>
-<button id="eventRepeatLoad" type="button" hidden>Change repeat</button><div id="eventRepeatFields" hidden>
-<p id="eventRepeatCurrent"></p><input id="eventRepeatInterval" type="number" min="1" max="365"><select id="eventRepeatFrequency"></select>
-<fieldset id="eventRepeatWeekdays" hidden><input type="checkbox" value="monday"><input type="checkbox" value="tuesday"><input type="checkbox" value="wednesday"><input type="checkbox" value="thursday"><input type="checkbox" value="friday"><input type="checkbox" value="saturday"><input type="checkbox" value="sunday"></fieldset>
-<select id="eventRepeatEndMode"></select><label id="eventRepeatEndDateLabel" hidden><input id="eventRepeatEndDate" type="date" disabled></label><label id="eventRepeatEndCountLabel" hidden><input id="eventRepeatEndCount" type="number" min="1" max="9999" step="1" disabled></label><p id="eventRepeatHelp"></p>
-<button id="eventRepeatReview" type="button">Review repeat</button><button id="eventRepeatSave" type="button" hidden>Confirm repeat</button>
-<p id="eventRepeatPreview" hidden></p><p id="eventSeriesTimeUnavailable" hidden>Change the series time in its calendar.</p><div id="eventSeriesTimeFields" hidden>
-<p id="eventSeriesTimeZone"></p><input id="eventSeriesStart" type="time" step="60"><input id="eventSeriesDuration" type="number" min="1" max="10080">
-<button id="eventSeriesTimeReview" type="button">Review series time</button><button id="eventSeriesTimeSave" type="button" hidden>Confirm</button><p id="eventSeriesTimePreview" hidden></p>
-</div><div id="eventSeriesDayFields" hidden><input id="eventSeriesDays" type="number" min="1" max="366">
-<button id="eventSeriesDaysReview" type="button">Review series length</button>
-<button id="eventSeriesDaysSave" type="button" hidden>Confirm series length</button>
-<p id="eventSeriesDaysPreview" hidden></p></div></div><p id="eventEditorStatus" role="status"></p>
-</form></details></body></html>"""
+{EDITOR_MARKUP}
+</body></html>"""
 
 
 @pytest.fixture
 def browser_page():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
-        context = browser.new_context(timezone_id="America/Los_Angeles")
+        context = browser.new_context(locale="en-US", timezone_id="America/Los_Angeles")
         page = context.new_page()
         calls = []
 
@@ -92,6 +78,7 @@ def test_one_account_and_calendar_are_selected_but_not_an_event(browser_page):
     assert page.locator("[name=calendar]").input_value() == "primary"
     assert page.locator("[name=event]").input_value() == ""
     assert page.locator("[name=event]").is_enabled()
+    assert page.locator("#eventEditorAdjustment").is_hidden()
     assert not calls
 
 
@@ -143,6 +130,7 @@ def test_search_keeps_original_identity_and_requires_reselection(browser_page):
     assert page.locator("#eventEditorSave").is_visible()
     page.locator("[name=eventSearch]").fill("no such event")
     assert page.locator("#eventEditorSave").is_hidden()
+    assert page.locator("#eventEditorAdjustment").is_hidden()
     assert page.locator("#eventEditorReview").is_disabled()
     assert page.locator("[name=event]").is_disabled()
     assert "No events match" in page.locator("#eventEditorStatus").inner_text()
@@ -165,6 +153,8 @@ def test_review_precedes_one_selected_occurrence_write(browser_page):
     page.locator("[name=end]").fill("2026-12-02T14:30")
     page.locator("#eventEditorReview").click()
     assert not calls
+    assert page.locator("#eventEditorCurrentTime").inner_text() == "12/2/2026, 2:00:00 PM to 12/2/2026, 3:00:00 PM"
+    assert page.locator("#eventEditorProposedTime").inner_text() == "12/2/2026, 2:00:00 PM to 12/2/2026, 2:30:00 PM"
     assert "Only this occurrence changes" in page.locator("#eventEditorPreview").inner_text()
     assert "Attendees may be notified" in page.locator("#eventEditorPreview").inner_text()
     page.locator("#eventEditorSave").click()
@@ -184,6 +174,14 @@ def test_changing_a_reviewed_time_requires_review_again(browser_page):
     page.locator("#eventEditorReview").click()
     page.locator("[name=end]").fill("2026-12-02T14:30")
     assert page.locator("#eventEditorSave").is_hidden()
+    assert not calls
+    page.locator("#eventLater").click()
+    page.locator("#eventEditorReview").click()
+    page.locator("#eventEditorRestore").click()
+    assert page.locator("#eventEditorSave").is_hidden()
+    assert page.locator("#eventEditorPreview").is_hidden()
+    assert page.locator("[name=start]").input_value() == "2026-12-02T14:00"
+    assert page.locator("[name=end]").input_value() == "2026-12-02T15:00"
     assert not calls
 
 
@@ -659,7 +657,8 @@ def test_all_day_dates_are_reviewed_and_sent_with_exclusive_end(browser_page, pr
     page.locator("#eventEarlier").click()
     page.locator("[name=lastDay]").fill("2026-12-02")
     page.locator("#eventEditorReview").click()
-    assert "All day, 2026-12-02 through 2026-12-02" in page.locator("#eventEditorPreview").inner_text()
+    assert page.locator("#eventEditorCurrentTime").inner_text() == "All day, 2026-12-02 through 2026-12-03"
+    assert page.locator("#eventEditorProposedTime").inner_text() == "All day, 2026-12-02"
     assert not calls
     page.locator("#eventEditorSave").click()
     page.locator("#eventEditorStatus").get_by_text("Event updated.").wait_for()

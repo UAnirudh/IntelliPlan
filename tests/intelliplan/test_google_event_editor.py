@@ -142,19 +142,27 @@ def test_series_interval_preserves_rule_components_and_exceptions():
     assert events.patch_request.headers["If-Match"] == '"series-v1"'
 
 
-def test_series_time_updates_only_master_with_reviewed_versions():
+@pytest.fixture
+def timed_series():
     class SeriesEvents(Events):
         def __init__(self):
             super().__init__()
             self.current['recurringEventId'] = 'series'
             self.patch_request = Request({'id': 'series'})
+            self.recurrence = ['RRULE:FREQ=WEEKLY']
+
         def get(self, **kwargs):
             if kwargs['eventId'] == 'series':
-                return Request({'id': 'series', 'etag': '"s1"', 'recurrence': ['RRULE:FREQ=WEEKLY'],
+                return Request({'id': 'series', 'etag': '"s1"', 'recurrence': self.recurrence,
                                 'start': {'dateTime': '2026-12-02T14:00:00-08:00', 'timeZone': 'America/Los_Angeles'},
                                 'end': {'dateTime': '2026-12-02T15:00:00-08:00', 'timeZone': 'America/Los_Angeles'}})
             return Request(self.current)
-    events = SeriesEvents()
+
+    return SeriesEvents()
+
+
+def test_series_time_updates_only_master_with_reviewed_versions(timed_series):
+    events = timed_series
     service = SimpleNamespace(events=lambda: events)
     info = editor.series_details(service, 'cal', 'occurrence', '"v1"')
     assert editor.series_time_preview(info) == {'wall_time': '14:00', 'duration_minutes': 60, 'zone': 'America/Los_Angeles'}
@@ -172,6 +180,46 @@ def test_series_time_updates_only_master_with_reviewed_versions():
     with pytest.raises(editor.EventChanged):
         editor.update_series_time(service, 'cal', 'occurrence', '"v1"', '"s1"', '10:30', 45)
     assert not events.calls
+
+
+@pytest.mark.parametrize('recurrence', [
+    pytest.param(['RRULE:FREQ=WEEKLY', 'EXDATE:20261209T220000Z'], id='excluded-date'),
+    pytest.param(['RRULE:FREQ=WEEKLY', 'RDATE;TZID=America/Los_Angeles:20261210T140000'], id='extra-date'),
+    pytest.param(['RRULE:FREQ=WEEKLY;BYHOUR=14'], id='fixed-hour'),
+    pytest.param(['RRULE:FREQ=WEEKLY;BYMINUTE=0,30'], id='fixed-minute'),
+    pytest.param(['RRULE:FREQ=WEEKLY;BYSECOND=0'], id='fixed-second'),
+    pytest.param(['RRULE:FREQ=WEEKLY;UNTIL=20261209T220000Z'], id='midday-cutoff'),
+    pytest.param(['RRULE:FREQ=WEEKLY;UNTIL=20261209T235959Z'], id='utc-midnight-is-not-local-midnight'),
+    pytest.param(['RRULE:FREQ=WEEKLY;UNTIL=20261209T235959'], id='floating-cutoff'),
+    pytest.param(['RRULE:FREQ=WEEKLY;UNTIL=20261209'], id='date-only-cutoff-on-timed-event'),
+    pytest.param(['RRULE:FREQ=WEEKLY;COUNT=2;UNTIL=20261210T075959Z'], id='conflicting-end-rules'),
+    pytest.param(['RRULE:FREQ=WEEKLY;X-UNKNOWN=1'], id='unknown-rule-part'),
+])
+def test_series_clock_change_refuses_time_sensitive_rules_but_allows_duration(timed_series, recurrence):
+    timed_series.recurrence = recurrence
+    service = SimpleNamespace(events=lambda: timed_series)
+    args = (service, 'cal', 'occurrence', '"v1"', '"s1"')
+    with pytest.raises(editor.UnsupportedEvent, match='Change the start time'):
+        editor.update_series_time(*args, '18:00', 30)
+    assert not timed_series.calls
+
+    editor.update_series_time(*args, '14:00', 30)
+    assert timed_series.patch_request.headers['If-Match'] == '"s1"'
+    assert [(call['eventId'], call['body']) for call in timed_series.calls] == [
+        ('series', {'end': {'dateTime': '2026-12-02T14:30:00-08:00', 'timeZone': 'America/Los_Angeles'}})
+    ]
+
+
+@pytest.mark.parametrize('end_rule', ['COUNT=2', 'UNTIL=20261210T075959Z', 'UNTIL=20270701T065959Z'])
+def test_series_clock_change_accepts_day_based_rules(timed_series, end_rule):
+    timed_series.recurrence = [f'RRULE:FREQ=WEEKLY;BYDAY=WE;{end_rule}']
+    service = SimpleNamespace(events=lambda: timed_series)
+    editor.update_series_time(service, 'cal', 'occurrence', '"v1"', '"s1"', '18:00', 30)
+
+    assert timed_series.calls[0]['body'] == {
+        'start': {'dateTime': '2026-12-02T18:00:00-08:00', 'timeZone': 'America/Los_Angeles'},
+        'end': {'dateTime': '2026-12-02T18:30:00-08:00', 'timeZone': 'America/Los_Angeles'},
+    }
 
 
 def test_series_time_preview_rejects_unsupported_or_ambiguous_master():

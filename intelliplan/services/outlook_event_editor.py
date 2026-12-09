@@ -180,7 +180,7 @@ def update_times(token, calendar_id, event_id, version, start, end, zone):
 
 def update_dates(token, calendar_id, event_id, version, start, end):
     from intelliplan.services.event_edit_times import validate_dates
-    validate_dates(start, end)
+    first, last = validate_dates(start, end)
     if not all(isinstance(v, str) and 0 < len(v) <= 1024 for v in (event_id, version)):
         raise ValueError("Select an event and version.")
     path = _calendar_path(calendar_id) + "/events/" + quote(event_id, safe="")
@@ -195,8 +195,15 @@ def update_dates(token, calendar_id, event_id, version, start, end):
         _old_start, _old_end, zone = _all_day_dates(current)
     except (KeyError, TypeError, ValueError, OverflowError):
         raise UnsupportedEvent("This all-day event needs to be edited in its calendar.") from None
-    body = {"start": {"dateTime": start + "T00:00:00", "timeZone": zone},
-            "end": {"dateTime": end + "T00:00:00", "timeZone": zone}}
+    zone_info = graph._graph_zone(zone)
+    body = {}
+    for boundary, day in (("start", first), ("end", last)):
+        midnight = datetime.combine(day, datetime.min.time())
+        try:
+            unique_local_instant(midnight, zone_info)
+        except (ValueError, OverflowError):
+            raise UnsupportedEvent("Choose all-day event dates outside the clock change.") from None
+        body[boundary] = {"dateTime": midnight.isoformat(), "timeZone": zone}
     response = requests.patch(url, json=body, headers={**graph._headers(token), "If-Match": version},
                               timeout=15, allow_redirects=False)
     if 300 <= response.status_code < 400:

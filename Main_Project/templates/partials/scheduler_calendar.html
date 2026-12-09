@@ -22,36 +22,46 @@
   <p id="agendaStatus" role="status"></p>
   <ol class="agenda-items" id="agendaItems" aria-labelledby="agendaDayHeading"></ol>
   <details class="ip-disclosure agenda-activity" id="eventEditor">
-    <summary><span>Move or shorten a calendar event</span><span class="ip-arrow" data-direction="down" data-arrow-kind="chevron" aria-hidden="true"></span></summary>
+    <summary><span>Edit a calendar event</span><span class="ip-arrow" data-direction="down" data-arrow-kind="chevron" aria-hidden="true"></span></summary>
     <form id="eventEditorForm">
-      <p>Choose an event from the selected day and the following six days. Changes may notify its attendees.</p>
+      <p>Choose an event from the selected day and the following six days.</p>
       <p>Writable Google and Outlook calendars appear here. Additional Google calendars may need to be enabled in Settings.</p>
-      <p>Busy times can include more than one event. Choose the event by its name and time before reviewing changes.</p>
+      <p>A busy block can contain several events. Check the event name and time before changing it.</p>
       <label>Connected account <select class="form-input" name="account" required disabled></select></label>
       <label>Calendar <select class="form-input" name="calendar" required disabled></select></label>
       <label>Find an event <input class="form-input" type="search" name="eventSearch" maxlength="160" autocomplete="off" placeholder="Search by name or time" disabled></label>
       <label>Event <select class="form-input" name="event" required disabled></select></label>
       <button type="button" class="btn-secondary" id="eventEditorRefresh" disabled>Refresh events</button>
-      <div class="agenda-activity-time" id="eventEditorTimedFields">
-        <label>New start <input class="form-input" name="start" type="datetime-local" required></label>
-        <label>New end <input class="form-input" name="end" type="datetime-local" required></label>
+      <div id="eventEditorAdjustment" hidden>
+        <div class="agenda-activity-time" id="eventEditorTimedFields" hidden>
+          <label>New start <input class="form-input" name="start" type="datetime-local" required disabled></label>
+          <label>New end <input class="form-input" name="end" type="datetime-local" required disabled></label>
+        </div>
+        <div class="agenda-activity-time" id="eventEditorAllDayFields" hidden>
+          <label>First day <input class="form-input" name="firstDay" type="date" required disabled></label>
+          <label>Last day <input class="form-input" name="lastDay" type="date" required disabled></label>
+        </div>
+        <p id="eventEditorNote"></p>
+        <div class="agenda-actions" role="group" aria-label="Quick event adjustments">
+          <button type="button" class="btn-secondary" id="eventEarlier" disabled>1 day earlier</button>
+          <button type="button" class="btn-secondary" id="eventLater" disabled>1 day later</button>
+          <button type="button" class="btn-secondary" id="eventShorter" disabled>15 minutes shorter</button>
+          <button type="button" class="btn-secondary" id="eventLonger" disabled>15 minutes longer</button>
+        </div>
+        <div id="eventEditorPreview" hidden>
+          <p id="eventEditorPreviewTitle"></p>
+          <dl>
+            <dt>Current</dt><dd id="eventEditorCurrentTime"></dd>
+            <dt>Proposed</dt><dd id="eventEditorProposedTime"></dd>
+          </dl>
+          <p id="eventEditorPreviewNote" hidden></p>
+        </div>
+        <div class="agenda-actions">
+          <button type="submit" class="btn-secondary" id="eventEditorReview" disabled>Review change</button>
+          <button type="button" class="btn-secondary" id="eventEditorRestore" disabled>Restore original</button>
+          <button type="button" class="btn-primary" id="eventEditorSave" aria-describedby="eventEditorPreview" hidden>Confirm change</button>
+        </div>
       </div>
-      <div class="agenda-activity-time" id="eventEditorAllDayFields" hidden>
-        <label>First day <input class="form-input" name="firstDay" type="date" required disabled></label>
-        <label>Last day <input class="form-input" name="lastDay" type="date" required disabled></label>
-      </div>
-      <div class="agenda-actions" role="group" aria-label="Quick event adjustments">
-        <button type="button" class="btn-secondary" id="eventEarlier" disabled>1 day earlier</button>
-        <button type="button" class="btn-secondary" id="eventLater" disabled>1 day later</button>
-        <button type="button" class="btn-secondary" id="eventShorter" disabled>15 minutes shorter</button>
-        <button type="button" class="btn-secondary" id="eventLonger" disabled>15 minutes longer</button>
-      </div>
-      <p id="eventEditorNote">Changing the start keeps the current length; you can also edit the end. Times use your device’s time zone; all-day dates use the event’s calendar time zone. Recurring events are changed for the selected occurrence.</p>
-      <div class="agenda-actions">
-        <button type="submit" class="btn-secondary" id="eventEditorReview" disabled>Review change</button>
-        <button type="button" class="btn-primary" id="eventEditorSave" hidden>Confirm change</button>
-      </div>
-      <p id="eventEditorPreview" hidden></p>
       <button type="button" class="btn-secondary" id="eventRepeatLoad" hidden>Change how often this repeats</button>
       <div id="eventRepeatFields" hidden>
         <p id="eventRepeatCurrent"></p>
