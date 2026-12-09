@@ -295,6 +295,33 @@ def test_dst_ambiguity_is_never_saved_without_a_clear_time(browser_page, start, 
     assert not calls
 
 
+
+def test_switching_date_clears_and_disables_stale_fields_while_loading(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=event]").select_option("0")
+    page.locator("#eventEditorReview").click()
+    page.evaluate("""() => {
+      const original = window.fetch;
+      window.fetch = (url, options) => String(url).endsWith('/events')
+        ? new Promise(resolve => { window.resolveEvents = resolve; })
+        : original(url, options);
+    }""")
+    page.locator("#agendaDate").fill("2026-12-03")
+    page.wait_for_function("typeof window.resolveEvents === 'function'")
+    assert page.locator("[name=start]").input_value() == ""
+    assert page.locator("[name=end]").input_value() == ""
+    assert page.locator("[name=start]").is_disabled()
+    assert page.locator("[name=end]").is_disabled()
+    assert page.locator("#eventEditorReview").is_disabled()
+    assert page.locator("#eventEditorSave").is_hidden()
+    page.evaluate("window.resolveEvents(new Response(JSON.stringify({events: []}), {status: 200, headers: {'Content-Type': 'application/json'}}))")
+    page.locator("#eventEditorStatus").get_by_text("No events in these seven days.").wait_for()
+    assert page.locator("[name=start]").is_disabled()
+    assert page.locator("[name=end]").is_disabled()
+    assert not calls
+
+
 def test_stale_event_does_not_claim_success(browser_page):
     page, calls = browser_page
     page.route("**/api/calendar/editor/move", lambda route: route.fulfill(

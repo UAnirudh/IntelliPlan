@@ -85,8 +85,9 @@
     fields.calendar.disabled = value || fields.calendar.options.length <= 1;
     fields.event.disabled = value || fields.event.options.length <= 1;
     refresh.disabled = value || !hasSelection(fields.account) || !fields.calendar.value;
-    const isAllDay = hasSelection(fields.event) && !!selected().all_day;
-    fields.start.disabled = fields.end.disabled = value || requiresRefresh || isAllDay;
+    const hasEvent = hasSelection(fields.event) && !!selected();
+    const isAllDay = hasEvent && !!selected().all_day;
+    fields.start.disabled = fields.end.disabled = value || requiresRefresh || !hasEvent || isAllDay;
     fields.firstDay.disabled = fields.lastDay.disabled = value || requiresRefresh || !isAllDay;
     earlier.disabled = later.disabled = value || !canReview();
     shorter.disabled = value || !canReview();
@@ -174,6 +175,13 @@
     if (date.getMilliseconds()) options.fractionalSecondDigits = 3;
     return date.toLocaleString(undefined, options);
   }
+  function clearEventFields() {
+    fields.start.value = fields.end.value = '';
+    fields.firstDay.value = fields.lastDay.value = '';
+    previousTimedStart = previousFirstDay = '';
+    timedFields.hidden = false;
+    allDayFields.hidden = true;
+  }
   async function loadAccounts() {
     const request = ++generation;
     resetReview();
@@ -181,6 +189,8 @@
     placeholder(fields.account, 'Loading accounts…');
     placeholder(fields.calendar, 'Choose an account');
     placeholder(fields.event, 'Choose a calendar');
+    clearEventFields();
+    setBusy(true);
     status.textContent = 'Loading connected accounts…';
     try {
       const data = await read('accounts', { cache: 'no-store' });
@@ -201,6 +211,8 @@
     resetSeries();
     placeholder(fields.calendar, 'Loading calendars…');
     placeholder(fields.event, 'Choose a calendar');
+    clearEventFields();
+    setBusy(true);
     if (!hasSelection(fields.account)) { setBusy(false); return; }
     const item = account();
     status.textContent = 'Loading calendars…';
@@ -223,6 +235,8 @@
     resetSeries();
     events = [];
     placeholder(fields.event, 'Loading events…');
+    clearEventFields();
+    setBusy(true);
     if (!hasSelection(fields.account) || !fields.calendar.value || !day.value || !zone) { setBusy(false); return false; }
     const item = account();
     status.textContent = 'Loading events…';
@@ -250,11 +264,7 @@
       setBusy(false);
       return;
     }
-    fields.start.value = fields.end.value = '';
-    fields.firstDay.value = fields.lastDay.value = '';
-    previousTimedStart = previousFirstDay = '';
-    timedFields.hidden = false;
-    allDayFields.hidden = true;
+    clearEventFields();
     if (!hasSelection(fields.event)) { setBusy(false); return; }
     const item = selected(), provider = account().provider;
     const start = eventDate(item.start, provider), end = eventDate(item.end, provider);
