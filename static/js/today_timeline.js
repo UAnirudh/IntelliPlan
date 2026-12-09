@@ -37,6 +37,7 @@
   var PX_PER_MIN = 1.1;
   var SNAP = 5;
   var KEY_STEP = 15;
+  var timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
   var state = { data: null, pending: null, drag: null, nowTimer: null, focusId: null };
 
   // ── helpers ────────────────────────────────────────────────────────
@@ -364,7 +365,7 @@
     state.pending = { item: item, start: start, checked: false };
     say("Checking " + fmt12(start) + "…");
     postJSON("/api/today/timeline/move", {
-      block_id: item.id, date: state.data.date, start: hhmm(start), preview: true
+      block_id: item.id, date: state.data.date, start: hhmm(start), timezone: timezone, preview: true
     }).then(function (res) {
       if (!state.pending || state.pending.item.id !== item.id) return;
       state.pending.checked = true;
@@ -397,7 +398,7 @@
     el.confirmYes.disabled = true;
     postJSON("/api/today/timeline/move", {
       block_id: p.item.id, date: state.data.date, start: hhmm(p.start), preview: false,
-      reviewed: p.reviewed, now: hhmm(nowMinutes())
+      reviewed: p.reviewed, timezone: timezone, now: hhmm(nowMinutes())
     }).then(function (res) {
       el.confirmYes.disabled = false;
       var d = res.data || {};

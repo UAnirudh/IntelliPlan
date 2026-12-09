@@ -541,6 +541,8 @@ def test_moved_untimed_session_does_not_break_other_subscribed_events(client, us
     before = client.get(path)
     assert before.status_code == 200
     assert 'Bio reading' in before.get_data(as_text=True)
+    original = next(event for event in events(before.get_data(as_text=True)) if 'Bio reading' in event)
+    original_uid = re.search(r'^UID:(.*)\r$', original, re.M)[1]
     with App.app.app_context():
         row = App.SavedSchedule.query.filter_by(user_id=user_id, is_active=True).one()
         plan = _apply_to_schedule_data(json.loads(row.schedule_data), action='move',
@@ -553,6 +555,18 @@ def test_moved_untimed_session_does_not_break_other_subscribed_events(client, us
     assert 'Keep studying' in after.get_data(as_text=True)
     assert 'Due: Poster' in after.get_data(as_text=True)
     assert 'Bio reading' not in after.get_data(as_text=True)
+    moved_day = day + timedelta(days=1)
+    payload = {'block_id': 'd1-b1', 'date': moved_day.isoformat(), 'start': '16:00'}
+    preview = client.post('/api/today/timeline/move', json={**payload, 'preview': True})
+    assert preview.status_code == 200 and preview.get_json()['allowed'] is True
+    placed = client.post('/api/today/timeline/move', json={**payload, 'reviewed': preview.get_json()['reviewed']})
+    assert placed.status_code == 200 and placed.get_json()['saved'] is True
+    refreshed = client.get(path, headers={'If-None-Match': after.headers['ETag']})
+    assert refreshed.status_code == 200
+    event = next(event for event in events(refreshed.get_data(as_text=True)) if 'Bio reading' in event)
+    assert re.search(r'^UID:(.*)\r$', event, re.M)[1] == original_uid
+    assert f"DTSTART:{moved_day.strftime('%Y%m%d')}T160000" in event
+    assert f"DTEND:{moved_day.strftime('%Y%m%d')}T164500" in event
 
 
 def test_shortened_session_updates_the_subscribed_feed_with_same_uid(client, user_id, monkeypatch):

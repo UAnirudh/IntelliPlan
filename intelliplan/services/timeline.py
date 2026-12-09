@@ -72,6 +72,8 @@ def block_key(block: Mapping[str, Any], index: int) -> str:
 def _block_minutes(block: Mapping[str, Any]) -> tuple[int, int] | None:
     """Clock range of a plan block. ISO times carry only a trustworthy clock:
     some writers stamp every day's ISO with *today's* date."""
+    if block.get("unplaced"):
+        return None
     start = end = None
     for key in ("start_iso", "end_iso"):
         raw = block.get(key)
@@ -350,10 +352,15 @@ def check_move(
         return MoveCheck(found=False, allowed=False)
     index, block = target
     span = _block_minutes(block)
-    duration = (span[1] - span[0]) if span else int(block.get("duration_minutes") or 30)
-    duration = max(5, duration)
-    new_end = new_start + duration
     title = str(block.get("assignment") or "Study block")
+    try:
+        duration = (span[1] - span[0]) if span else int(block.get("duration_minutes") or 0)
+    except (TypeError, ValueError, OverflowError):
+        duration = 0
+    if duration < 5:
+        return MoveCheck(found=True, allowed=False, start_minute=new_start, end_minute=new_start,
+                         title=title, reason="Choose a study session of at least 5 minutes first.")
+    new_end = new_start + duration
     if new_start < MOVE_FLOOR or new_end > MOVE_CEILING:
         return MoveCheck(
             found=True, allowed=False, start_minute=new_start, end_minute=new_end, title=title,
@@ -419,6 +426,7 @@ def apply_move(schedule_data: dict[str, Any], day: date, block_id: str, check: M
             block["duration_minutes"] = check.end_minute - check.start_minute
             block["moved_by_student"] = True
             block.pop("conflict", None)
+            block.pop("unplaced", None)
             break
 
         def sort_key(b: Mapping[str, Any]) -> int:

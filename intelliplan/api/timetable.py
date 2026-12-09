@@ -735,9 +735,35 @@ def today_timeline_move():
     )
     if not check.found:
         return _fail(check.summary, 404)
+    zone_name = body.get("timezone") or ""
+    if zone_name:
+        try:
+            from zoneinfo import ZoneInfo
+            from intelliplan.services.event_edit_times import unique_local_instant
+            if not isinstance(zone_name, str) or len(zone_name) > 128:
+                raise ValueError
+            zone = ZoneInfo(zone_name)
+            midnight = datetime.combine(day, datetime.min.time())
+            first = unique_local_instant(midnight + timedelta(minutes=check.start_minute), zone)
+            last = unique_local_instant(midnight + timedelta(minutes=check.end_minute), zone)
+            if last - first != timedelta(minutes=check.end_minute - check.start_minute):
+                raise ValueError
+        except (ValueError, TypeError, KeyError, OverflowError):
+            return _fail("This time crosses a clock change or is ambiguous. Choose another time.",
+                         422, error_code="invalid_local_time", saved=False)
     details = check.to_dict()
     result = {"status": "ok", "preview": preview, **details}
-    reviewed = {"block_id": block_id, "date": day.isoformat(), "details": details}
+    original = next((block for index, block in enumerate(timeline_service.day_blocks(data, day))
+                     if timeline_service.block_key(block, index) == block_id), {})
+    source = {key: str(original.get(key) or "") for key in
+              ("task_id", "assignment", "start_iso", "end_iso", "time_slot", "duration_minutes")}
+    source["unplaced"] = bool(original.get("unplaced"))
+    require_unplaced = body.get("require_unplaced") is True
+    if require_unplaced and not source["unplaced"]:
+        return _fail("This session already has a time. Refresh your plan to see it.",
+                     409, error_code="session_already_placed", saved=False)
+    reviewed = {"block_id": block_id, "date": day.isoformat(), "timezone": zone_name,
+                "require_unplaced": require_unplaced, "details": details, "source": source}
     if preview:
         return jsonify({**result, "saved": False, "reviewed": reviewed})
     if not check.allowed:
@@ -754,4 +780,9 @@ def today_timeline_move():
         logger.warning("timeline move save failed: %s", type(exc).__name__)
         return _fail("Couldn't save that move. Your plan is unchanged.", 500)
     _after_change(uid)
-    return jsonify({**result, "saved": True, "timeline": _timeline_payload(uid, day, _client_now(day))})
+    placed = next((block for index, block in enumerate(timeline_service.day_blocks(data, day))
+                   if timeline_service.block_key(block, index) == block_id), None)
+    placed_fields = {key: placed[key] for key in ("block_id", "start_iso", "end_iso", "time_slot", "duration_minutes")
+                     if placed is not None and key in placed}
+    return jsonify({**result, "saved": True, "placed": placed_fields,
+                    "timeline": _timeline_payload(uid, day, _client_now(day))})

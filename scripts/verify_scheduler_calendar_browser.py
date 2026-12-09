@@ -24,6 +24,8 @@ import App  # noqa: E402 -- storage must be isolated before application import.
 
 App.app.config['TESTING'] = True
 App.limiter.enabled = False
+# This browser acceptance test never reads connected provider data.
+App._calendar_busy_by_date = lambda *args, **kwargs: {}
 OUT = Path(os.getenv('SCHEDULER_CALENDAR_BROWSER_OUTPUT',
                      str(ROOT / 'output/playwright/scheduler-calendar')))
 OUT.mkdir(parents=True, exist_ok=True)
@@ -79,7 +81,7 @@ def run_width(browser, width):
     page.clock.install(time=datetime(2026, 11, 1, 23, 30, tzinfo=timezone.utc))
     errors, exports, generated, requests, hostile_requests = [], [], [], [], []
     submission_writes, event_edits, editor_dates = [], [], []
-    state = {'outlook': True, 'export': 'partial', 'submitted': False, 'single': False}
+    state = {'outlook': True, 'export': 'partial', 'submitted': False, 'single': False, 'study_failure': False}
     page.on('pageerror', lambda error: errors.append(str(error)))
 
     def route(handler):
@@ -118,6 +120,11 @@ def run_width(browser, width):
                     for index in range(count)]
             return handler.fulfill(json={'status': 'ok', 'items': [busy], 'exams': [],
                                          'days': days, 'calendar_unavailable': False})
+        if parsed.path == '/api/today/timeline/move':
+            if state['study_failure'] and not req.post_data_json.get('preview'):
+                return handler.abort('failed')
+            response = client.post(parsed.path, json=req.post_data_json)
+            return handler.fulfill(status=response.status_code, json=response.get_json())
         if parsed.path == '/api/calendar/editor/accounts':
             return handler.fulfill(json={'accounts': [{'id': '7', 'provider': 'google', 'name': 'Example'}]})
         if parsed.path == '/api/calendar/editor/calendars':
@@ -439,6 +446,57 @@ def run_width(browser, width):
         assert len(event_edits) == 4 and event_edits[3]['end_date'] == '2026-12-15'
         checks.append('A synthetic repeat end date is reviewed before it is saved')
         checks.append('Undo submitted restores assignment to actionable work without changing LMS')
+        # Persist a synthetic untimed block, then exercise the actual preview and commit endpoint.
+        with App.app.app_context():
+            row = App.SavedSchedule.query.filter_by(user_id=uid, is_active=True).one()
+            persisted = json.loads(row.schedule_data)
+            persisted['schedule'][0]['blocks'].append({'block_id': 'untimed-test', 'task_id': 'untimed-task',
+                'assignment': 'Moved study session', 'duration_minutes': 45, 'unplaced': True})
+            row.schedule_data = json.dumps(persisted)
+            App.db.session.commit()
+        page.evaluate('''plan => { _lastScheduleData = plan; renderInteractive(); }''', persisted)
+        page.locator('#tab-interactive').click()
+        page.locator('.iv-block').filter(has_text='Moved study session').get_by_role('button', name='Choose time').click()
+        expect(page.locator('#placeStudyDialog')).to_be_visible()
+        page.locator('#placeStudyTime').fill('14:30')
+        page.locator('#placeStudyReview').click()
+        expect(page.locator('#placeStudyStatus')).to_contain_text('during Algebra practice')
+        expect(page.locator('#placeStudyConfirm')).to_be_hidden()
+        page.locator('#placeStudyTime').fill('16:00')
+        page.locator('#placeStudyReview').click()
+        expect(page.locator('#placeStudyConfirm')).to_be_visible()
+        page.locator('#placeStudyTime').fill('16:30')
+        expect(page.locator('#placeStudyConfirm')).to_be_hidden()
+        page.locator('#placeStudyReview').click()
+        expect(page.locator('#placeStudyConfirm')).to_be_visible()
+        capture('place-study-review')
+        page.locator('#placeStudyConfirm').click()
+        expect(page.locator('#placeStudyDialog')).to_be_hidden()
+        expect(page.locator('.iv-block').filter(has_text='Moved study session')).to_contain_text('4:30')
+        with App.app.app_context():
+            saved_plan = json.loads(App.SavedSchedule.query.filter_by(user_id=uid, is_active=True).one().schedule_data)
+            placed = next(b for b in saved_plan['schedule'][0]['blocks'] if b['block_id'] == 'untimed-test')
+            assert not placed.get('unplaced') and placed['start_iso'].endswith('16:30:00')
+        checks.append('An untimed session is placed only after conflict checking and review')
+        with App.app.app_context():
+            row = App.SavedSchedule.query.filter_by(user_id=uid, is_active=True).one()
+            persisted = json.loads(row.schedule_data)
+            persisted['schedule'][0]['blocks'].append({'block_id': 'network-test', 'task_id': 'network-task',
+                'assignment': 'Network test', 'duration_minutes': 30, 'unplaced': True})
+            row.schedule_data = json.dumps(persisted)
+            App.db.session.commit()
+        page.evaluate('''plan => { _lastScheduleData = plan; renderInteractive(); }''', persisted)
+        state['study_failure'] = True
+        page.locator('.iv-block').filter(has_text='Network test').get_by_role('button', name='Choose time').click()
+        page.locator('#placeStudyTime').fill('18:00')
+        page.locator('#placeStudyReview').click()
+        expect(page.locator('#placeStudyConfirm')).to_be_visible()
+        page.locator('#placeStudyConfirm').click()
+        expect(page.locator('#placeStudyStatus')).to_contain_text('Could not confirm the save')
+        expect(page.locator('#placeStudyConfirm')).to_be_hidden()
+        expect(page.locator('#placeStudyReview')).to_be_disabled()
+        page.locator('#placeStudyCancel').click()
+        checks.append('An interrupted placement reports an unconfirmed save')
         capture('submission-undo-restored')
         return {'width': width, 'passed': True, 'checks': checks,
                 'export_posts': len(exports),

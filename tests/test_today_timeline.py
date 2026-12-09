@@ -382,6 +382,101 @@ def test_preview_then_commit(client):
 
 
 
+
+def test_assigning_time_to_unplaced_work_requires_review_and_marks_it_placed(client, monkeypatch):
+    uid = make_user()
+    login(client, uid)
+    work = block("b1", "Essay", 16 * 60, 17 * 60)
+    work.update(unplaced=True, start_iso="2020-01-01T08:00:00", end_iso="2020-01-01T09:00:00")
+    save_plan(uid, [work])
+    monkeypatch.setattr(App, "_calendar_busy_by_date", lambda *args, **kwargs: {})
+    payload = {"block_id": "b1", "date": MONDAY.isoformat(), "start": "15:00"}
+    preview = client.post("/api/today/timeline/move", json={**payload, "preview": True}).get_json()
+    assert preview["allowed"] and preview["block"]["end"] == "16:00"
+    result = client.post("/api/today/timeline/move", json={**payload, "reviewed": preview["reviewed"]})
+    assert result.status_code == 200 and result.get_json()["saved"] is True
+    saved = saved_blocks(uid)[0]
+    assert not saved.get("unplaced") and saved["start_iso"].endswith("15:00:00")
+    assert result.get_json()["placed"]["end_iso"].endswith("16:00:00")
+    assert result.get_json()["timeline"]["items"][0]["id"] == "b1"
+
+
+
+
+def test_choose_time_refuses_a_session_that_is_already_placed(client, monkeypatch):
+    uid = make_user()
+    login(client, uid)
+    save_plan(uid, [block("b1", "Essay", 16 * 60, 17 * 60)])
+    monkeypatch.setattr(App, "_calendar_busy_by_date", lambda *args, **kwargs: {})
+    response = client.post("/api/today/timeline/move", json={"block_id": "b1", "date": MONDAY.isoformat(),
+        "start": "15:00", "preview": True, "require_unplaced": True})
+    assert response.status_code == 409 and response.get_json()["error_code"] == "session_already_placed"
+    assert saved_blocks(uid)[0]["start_iso"].endswith("16:00:00")
+
+
+def test_placing_a_session_rejects_another_change_after_review(client, monkeypatch):
+    uid = make_user()
+    login(client, uid)
+    work = block("b1", "Essay", 16 * 60, 17 * 60)
+    work["unplaced"] = True
+    save_plan(uid, [work])
+    monkeypatch.setattr(App, "_calendar_busy_by_date", lambda *args, **kwargs: {})
+    payload = {"block_id": "b1", "date": MONDAY.isoformat(), "start": "15:00"}
+    preview = client.post("/api/today/timeline/move", json={**payload, "preview": True}).get_json()
+    with App.app.app_context():
+        row = SavedSchedule.query.filter_by(user_id=uid, is_active=True).first()
+        plan = json.loads(row.schedule_data)
+        plan["schedule"][0]["blocks"][0]["start_iso"] = f"{MONDAY}T18:00:00"
+        row.schedule_data = json.dumps(plan)
+        db.session.commit()
+    response = client.post("/api/today/timeline/move", json={**payload, "reviewed": preview["reviewed"]})
+    assert response.status_code == 409 and response.get_json()["error_code"] == "move_review_changed"
+    assert saved_blocks(uid)[0]["start_iso"].endswith("18:00:00")
+
+
+
+def test_placing_a_session_rejects_a_nonexistent_local_day(client, monkeypatch):
+    uid = make_user()
+    login(client, uid)
+    skipped = date(2011, 12, 30)  # Pacific/Apia skipped this whole local date.
+    work = block("b1", "Essay", 16 * 60, 17 * 60, day=skipped)
+    work["unplaced"] = True
+    save_plan(uid, [work], day=skipped)
+    monkeypatch.setattr(App, "_calendar_busy_by_date", lambda *args, **kwargs: {})
+    result = client.post("/api/today/timeline/move", json={"block_id": "b1", "date": skipped.isoformat(),
+        "start": "10:00", "timezone": "Pacific/Apia", "preview": True})
+    assert result.status_code == 422 and result.get_json()["error_code"] == "invalid_local_time"
+    assert saved_blocks(uid)[0]["unplaced"] is True
+
+
+def test_placing_a_session_requires_the_reviewed_timezone(client, monkeypatch):
+    uid = make_user()
+    login(client, uid)
+    work = block("b1", "Essay", 16 * 60, 17 * 60)
+    work["unplaced"] = True
+    save_plan(uid, [work])
+    monkeypatch.setattr(App, "_calendar_busy_by_date", lambda *args, **kwargs: {})
+    payload = {"block_id": "b1", "date": MONDAY.isoformat(), "start": "15:00", "timezone": "UTC"}
+    preview = client.post("/api/today/timeline/move", json={**payload, "preview": True}).get_json()
+    response = client.post("/api/today/timeline/move", json={**payload, "timezone": "America/Los_Angeles",
+                                                               "reviewed": preview["reviewed"]})
+    assert response.status_code == 409 and response.get_json()["error_code"] == "move_review_changed"
+    assert saved_blocks(uid)[0]["unplaced"] is True
+
+
+def test_unplaced_work_with_missing_duration_is_not_silently_extended(client, monkeypatch):
+    uid = make_user()
+    login(client, uid)
+    work = block("b1", "Essay", 16 * 60, 17 * 60)
+    work.update(unplaced=True, duration_minutes=0)
+    save_plan(uid, [work])
+    monkeypatch.setattr(App, "_calendar_busy_by_date", lambda *args, **kwargs: {})
+    result = client.post("/api/today/timeline/move", json={"block_id": "b1", "date": MONDAY.isoformat(),
+                                                              "start": "15:00", "preview": True}).get_json()
+    assert result["allowed"] is False and "at least 5 minutes" in result["summary"]
+    assert saved_blocks(uid)[0]["unplaced"] is True
+
+
 def test_calendar_overlap_added_after_preview_requires_another_review(client, monkeypatch):
     uid = make_user()
     login(client, uid)

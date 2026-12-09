@@ -430,6 +430,14 @@
   }
   .cap-planner-extras p { margin: 0 0 3px; }
 
+  .place-study-dialog { width: min(92vw, 420px); border: 1px solid var(--border); border-radius: 16px;
+    padding: 22px; color: var(--text-primary); background: var(--bg-elevated); }
+  .place-study-dialog::backdrop { background: rgba(0, 0, 0, .5); }
+  .place-study-dialog h2 { margin: 0 0 8px; font-size: 1.15rem; }
+  .place-study-dialog p { margin: 8px 0 14px; }
+  .place-study-dialog label { display: grid; gap: 6px; font-weight: 600; }
+  .place-study-dialog .agenda-actions { margin-top: 16px; }
+  .iv-place { margin-top: 4px; font-size: .8rem; }
   .iv-block.unplaced .iv-time {
     color: var(--danger-text); font-weight: 600;
   }
@@ -1301,6 +1309,19 @@
 <script src="/static/js/scheduler-calendar.js?v={{ asset_v }}" defer></script>
 <script src="/static/js/scheduler-event-editor.js?v={{ asset_v }}" defer></script>
 <div class="iv-move-menu" id="ivMoveMenu" role="menu" aria-label="Move block"></div>
+<dialog class="place-study-dialog" id="placeStudyDialog" aria-labelledby="placeStudyTitle">
+  <h2 id="placeStudyTitle">Choose a study time</h2>
+  <p id="placeStudyContext"></p>
+  <form id="placeStudyForm">
+    <label for="placeStudyTime">Start time <input class="form-input" type="time" id="placeStudyTime" required></label>
+    <p id="placeStudyStatus" role="status" aria-live="polite"></p>
+    <div class="agenda-actions">
+      <button class="btn-secondary" type="submit" id="placeStudyReview">Review time</button>
+      <button class="btn-primary" type="button" id="placeStudyConfirm" hidden>Confirm time</button>
+      <button class="btn-secondary" type="button" id="placeStudyCancel">Cancel</button>
+    </div>
+  </form>
+</dialog>
 
 <div class="ck-overlay" id="ckOverlay" onclick="if(event.target===this)closeChecklist()"></div>
 <aside class="ck-drawer" id="ckDrawer" role="dialog" aria-modal="true" aria-label="Block checklist">
@@ -2700,18 +2721,22 @@ function renderInteractive() {
     if (el.classList.contains('is-break')) return;
     el.addEventListener('click', e => {
       // ignore clicks on the inner buttons, they have their own handlers
-      if (e.target.closest('.iv-check, .iv-move, .iv-grip')) return;
+      if (e.target.closest('.iv-check, .iv-move, .iv-grip, .iv-place')) return;
       // A drag ends with a click event on most browsers — don't open the
       // checklist for the block the student just dropped.
       if (Date.now() < _suppressClickUntil) return;
       openChecklist(el.dataset.blockId);
     });
     el.addEventListener('keydown', e => {
-      if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('.iv-check')) {
+      if (e.target === el && (e.key === 'Enter' || e.key === ' ')) {
         e.preventDefault();
         openChecklist(el.dataset.blockId);
       }
     });
+  });
+  host.querySelectorAll('.iv-place').forEach(btn => {
+    btn.addEventListener('click', e => { e.stopPropagation(); openPlaceStudy(btn); });
+    btn.addEventListener('keydown', e => e.stopPropagation());
   });
   host.querySelectorAll('.iv-check').forEach(btn => {
     btn.addEventListener('click', e => {
@@ -2749,6 +2774,136 @@ function findBlockLocation(blockId) {
   }
   return null;
 }
+
+
+let _placeStudy = null;
+const _placeDialog = document.getElementById('placeStudyDialog');
+const _placeForm = document.getElementById('placeStudyForm');
+const _placeTime = document.getElementById('placeStudyTime');
+const _placeStatus = document.getElementById('placeStudyStatus');
+const _placeReview = document.getElementById('placeStudyReview');
+const _placeConfirm = document.getElementById('placeStudyConfirm');
+const _placeCancel = document.getElementById('placeStudyCancel');
+
+function placeStudyCurrent() {
+  if (!_placeStudy || !_progressSyncEnabled || _activeSavedScheduleId !== _placeStudy.scheduleId) return null;
+  const loc = findBlockLocation(_placeStudy.blockId);
+  if (!loc) return null;
+  const day = _lastScheduleData.schedule[loc.dayIdx];
+  const block = day.blocks[loc.blockIdx];
+  return String(day.date || '').slice(0, 10) === _placeStudy.day &&
+    JSON.stringify(block) === _placeStudy.source ? {day, block} : null;
+}
+function placeStudyBusy(busy) {
+  _placeStudy.busy = busy;
+  _placeTime.disabled = _placeReview.disabled = _placeCancel.disabled = busy || !!_placeStudy.finished;
+  _placeConfirm.disabled = busy || !!_placeStudy.finished;
+  if (_placeStudy.finished) _placeCancel.disabled = false;
+}
+function openPlaceStudy(button) {
+  const loc = findBlockLocation(button.dataset.blockId);
+  if (!loc || !_progressSyncEnabled || !_activeSavedScheduleId) return;
+  const day = _lastScheduleData.schedule[loc.dayIdx];
+  const block = day.blocks[loc.blockIdx];
+  if (!block.unplaced) return;
+  _placeStudy = {blockId: button.dataset.blockId, day: String(day.date || '').slice(0, 10),
+    scheduleId: _activeSavedScheduleId, source: JSON.stringify(block), reviewed: null, busy: false,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || ''};
+  document.getElementById('placeStudyContext').textContent = (blockTitle(block) || 'Study session') +
+    ' · ' + schedFmtDate(day.date) + ' · ' + schedFmtMinutes(block.duration_minutes || 0);
+  _placeTime.value = '';
+  _placeStatus.textContent = 'Choose a start time. We will check for conflicts before saving.';
+  _placeConfirm.hidden = true;
+  placeStudyBusy(false);
+  _placeDialog.showModal();
+  _placeTime.focus();
+}
+async function placeStudyPost(body) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20000);
+  try {
+    const response = await fetch('/api/today/timeline/move', {method: 'POST',
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), signal: controller.signal});
+    return {ok: response.ok, status: response.status, data: await response.json().catch(() => ({}))};
+  } finally { clearTimeout(timeout); }
+}
+_placeTime.addEventListener('input', () => {
+  if (!_placeStudy) return;
+  _placeStudy.reviewed = null;
+  _placeConfirm.hidden = true;
+  _placeStatus.textContent = 'Review the new time before saving.';
+});
+_placeForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!_placeStudy || _placeStudy.busy || !_placeTime.reportValidity()) return;
+  if (!placeStudyCurrent()) { _placeStatus.textContent = 'Your plan changed. Refresh it before choosing a time.'; return; }
+  _placeStudy.reviewed = null;
+  _placeConfirm.hidden = true;
+  const start = _placeTime.value;
+  placeStudyBusy(true);
+  _placeStatus.textContent = 'Checking your plan and calendars…';
+  try {
+    const result = await placeStudyPost({block_id: _placeStudy.blockId, date: _placeStudy.day, start, timezone: _placeStudy.timezone, require_unplaced: true, preview: true});
+    if (!result.ok || result.data.status !== 'ok') throw new Error(result.data.message || 'Could not check that time.');
+    if (!placeStudyCurrent()) throw new Error('Your plan changed. Refresh it before choosing a time.');
+    const data = result.data;
+    const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+    _placeStatus.textContent = (data.summary || '') + (warnings.length ? ' Check the overlapping calendar time before confirming.' : '');
+    if (data.allowed && data.reviewed) {
+      _placeStudy.reviewed = data.reviewed;
+      _placeStudy.start = start;
+      _placeConfirm.hidden = false;
+    }
+  } catch (error) {
+    _placeStatus.textContent = error.name === 'AbortError' ? 'The check timed out. Try again.' : (error.message || 'Could not check that time.');
+  } finally { placeStudyBusy(false); }
+});
+_placeConfirm.addEventListener('click', async () => {
+  if (!_placeStudy || _placeStudy.busy || !_placeStudy.reviewed) return;
+  if (!placeStudyCurrent() || _placeTime.value !== _placeStudy.start) {
+    _placeStudy.reviewed = null; _placeConfirm.hidden = true;
+    _placeStatus.textContent = 'Your plan changed. Refresh and review the time again.'; return;
+  }
+  const chosen = _placeStudy;
+  placeStudyBusy(true);
+  _placeStatus.textContent = 'Saving the study time…';
+  try {
+    const result = await placeStudyPost({block_id: chosen.blockId, date: chosen.day,
+      start: chosen.start, timezone: chosen.timezone, require_unplaced: true, preview: false, reviewed: chosen.reviewed});
+    if (!result.ok || !result.data.saved) {
+      chosen.reviewed = null; _placeConfirm.hidden = true;
+      if (result.status >= 500 || result.ok) {
+        chosen.finished = true;
+        throw new Error('Could not confirm the save. Refresh your plan before trying again.');
+      }
+      throw new Error(result.data.message || 'Could not save that time. Review it again.');
+    }
+    const current = placeStudyCurrent(), placed = result.data.placed;
+    if (!current || !placed || !placed.start_iso || !placed.end_iso || !placed.time_slot) {
+      chosen.finished = true;
+      _placeStatus.textContent = 'Saved. Refresh your plan to see the updated session.'; return;
+    }
+    Object.assign(current.block, placed, {moved_by_student: true});
+    delete current.block.unplaced;
+    delete current.block.conflict;
+    current.day.blocks.sort((a, b) => String(a.start_iso || '~').localeCompare(String(b.start_iso || '~')));
+    renderInteractive();
+    renderSchedule(_lastScheduleData);
+    _placeDialog.close();
+    ivAnnounce('Study time saved.');
+    try { document.dispatchEvent(new CustomEvent('ip:plan-changed', {detail: {source: 'scheduler'}})); } catch (_) {}
+    const target = [...document.querySelectorAll('#ivDays .iv-block')].find(el => el.dataset.blockId === chosen.blockId);
+    if (target) target.focus({preventScroll: true});
+  } catch (error) {
+    chosen.reviewed = null; _placeConfirm.hidden = true;
+    if (error.name === 'AbortError' || error instanceof TypeError) chosen.finished = true;
+    _placeStatus.textContent = error.name === 'AbortError' || error instanceof TypeError ?
+      'Could not confirm the save. Refresh your plan before trying again.' : error.message;
+  } finally { if (_placeStudy === chosen) placeStudyBusy(false); }
+});
+_placeCancel.addEventListener('click', () => { if (_placeStudy && !_placeStudy.busy) _placeDialog.close(); });
+_placeDialog.addEventListener('cancel', event => { if (_placeStudy && _placeStudy.busy) event.preventDefault(); });
+_placeDialog.addEventListener('close', () => { _placeStudy = null; });
 
 function parseTime12(raw) {
   const m = String(raw || '').trim().match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)/i);
@@ -3145,7 +3300,7 @@ function ivWireDrag(host) {
     if (el.classList.contains('is-break')) return;
     el.addEventListener('pointerdown', ev => {
       if (ev.button != null && ev.button !== 0) return;
-      if (ev.target.closest('.iv-check, .iv-move')) return;
+      if (ev.target.closest('.iv-check, .iv-move, .iv-place')) return;
       const onGrip = !!ev.target.closest('.iv-grip');
       _drag = {
         srcEl: el, blockId: el.dataset.blockId,
@@ -3287,6 +3442,8 @@ function renderIvBlock(b) {
       </div>
       <div class="iv-block-right">
         <div class="iv-duration">${escapeText(schedFmtMinutes(b.duration_minutes || 0))}</div>
+        ${b.unplaced && !s.done && _progressSyncEnabled && _activeSavedScheduleId && {{ 'true' if current_user.is_authenticated else 'false' }} ?
+          `<button type="button" class="btn-secondary iv-place" data-block-id="${escapeText(b.block_id)}">Choose time</button>` : ''}
         <div class="iv-block-actions">
           <button type="button" class="iv-grip" data-block-id="${escapeText(b.block_id)}" tabindex="-1" aria-hidden="true" title="Drag to reschedule">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>
