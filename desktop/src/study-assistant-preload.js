@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('studyAssistant', {
   openApp: () => call('open-app'),
   hideBar: () => call('hide-bar'),
   plan: () => call('plan'),
+  agenda: () => call('agenda'),
   startStudy: () => call('start-study'),
   updateStudy: action => call('update-study', action),
   ask: (question, image) => call('ask', { question, image }),

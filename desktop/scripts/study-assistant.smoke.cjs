@@ -21,6 +21,7 @@ const pause = duration => new Promise(resolve => setTimeout(resolve, duration));
 const received = [];
 const studyWrites = [];
 const reminderReads = [];
+const agendaReads = [];
 const guard = [
   'import json, sys',
   'from flask import Flask',
@@ -35,6 +36,17 @@ let concurrentStart = false;
 let supportsAtomicStart = true;
 let planState = 'next';
 let finishResponse = 'confirmed';
+let agendaState = 'partial';
+const agendaItems = [
+  { kind: 'class', title: 'Synthetic chemistry', label: '9:00 AM – 10:00 AM',
+    id: 'synthetic-class-id', teacher: 'Synthetic unused teacher' },
+  { kind: 'busy', title: 'Synthetic unused event name', label: '10:00 AM – 10:30 AM' },
+  { kind: 'study', title: 'Synthetic moved <b>geometry</b>', label: '11:30 AM – 11:55 AM' },
+  { kind: 'study', title: 'Synthetic completed review', label: '12:00 PM – 12:25 PM', done: true },
+  { kind: 'break', title: 'Break', label: '12:25 PM – 12:30 PM' },
+  { kind: 'commitment', label: '2:00 PM – 4:00 PM' },
+  { kind: 'study', title: 'Synthetic seventh item', label: '5:00 PM – 5:25 PM' },
+];
 const server = http.createServer(async (req, res) => {
   if (req.url === '/static/desktop-reminders.html') {
     res.writeHead(200, { 'Content-Type': 'text/html' });
@@ -62,6 +74,14 @@ const server = http.createServer(async (req, res) => {
   if (req.url.startsWith('/api/notifications/desktop-feed')) {
     reminderReads.push(req.url);
     return send(200, { notifications: [{ id: 314, title: 'Synthetic study reminder', body: 'Time to study', url: '/active' }] });
+  }
+  if (req.url === '/api/scheduler/calendar') {
+    agendaReads.push(req.method);
+    if (agendaState === 'unavailable') return send(503, { message: 'Synthetic calendar unavailable.' });
+    if (agendaState === 'signed-out') return send(401, { error: 'sign_in_required' });
+    return send(200, { status: 'ok', date: '2026-12-06',
+      calendar_unavailable: agendaState === 'partial', items: agendaState === 'empty' ? [] : agendaItems,
+      exams: [{ title: 'Synthetic unused exam' }] });
   }
   if (req.url === '/api/active/current') {
     if (planState === 'signed-out') return send(401, { error: 'sign_in_required' });
@@ -226,6 +246,9 @@ async function main() {
   assert.ok(bar.getBounds().height <= 45, JSON.stringify(bar.getBounds()));
   assert.equal((await script(bar, 'window.studyAssistant.plan()')).error,
     'The study assistant is unavailable.', 'compact bar cannot access study APIs');
+  assert.equal((await script(bar, 'window.studyAssistant.agenda()')).error,
+    'The study assistant is unavailable.', 'compact bar cannot access agenda');
+  assert.deepEqual(agendaReads, []);
   await pause(500);
   console.log('MEMORY tray and compact bar: ' + workingSet());
   await captureForReview(bar, 'study-bar.png');
@@ -260,6 +283,8 @@ async function main() {
   await fixture.loadURL(origin + '/synthetic-source');
   assert.equal((await script(fixture, 'window.studyAssistant.plan()')).error,
     'The study assistant is unavailable.', 'IPC rejects another window with the same bridge');
+  assert.equal((await script(fixture, 'window.studyAssistant.agenda()')).error,
+    'The study assistant is unavailable.', 'IPC rejects agenda from another window');
 
   assistant.toggle();
   const panel = await until(() => BrowserWindow.getAllWindows()
@@ -268,9 +293,33 @@ async function main() {
   assert.equal(await shownControl(panel, 'start-study'), true);
   assert.equal(await script(panel, 'document.querySelector("#open-active").classList.contains("quiet")'), true);
   const normalBounds = panel.getBounds();
+  assert.deepEqual(agendaReads, [], 'opening the panel does not fetch the agenda');
+  await click(panel, '#show-agenda');
+  await until(() => shownControl(panel, 'agenda-items'), 'Today agenda populated');
+  assert.equal(await shownControl(panel, 'tutor-panel'), false);
+  assert.deepEqual(agendaReads, ['GET']);
+  assert.match(await readText(panel, '#agenda-date'), /Dec 6/);
+  const scheduled = await readText(panel, '#agenda-items');
+  assert.match(scheduled, /Synthetic moved <b>geometry<\/b>11:30 AM/);
+  assert.match(scheduled, /Synthetic completed review.*Completed/);
+  assert.match(scheduled, /Busy10:00 AM/);
+  assert.doesNotMatch(scheduled, /unused|seventh/);
+  assert.equal(await script(panel, 'document.querySelector("#agenda-items b") === null'), true);
+  assert.equal(await shownControl(panel, 'agenda-planner'), true);
+  assert.match(await readText(panel, '#agenda-status'), /could not refresh/);
+  const agenda = await script(panel, 'window.studyAssistant.agenda()');
+  assert.deepEqual(agenda.items[0], { title: 'Synthetic chemistry', when: '9:00 AM – 10:00 AM', done: false });
+  assert.equal(agenda.items.length, 6);
+  assert.doesNotMatch(JSON.stringify(agenda), /unused|synthetic-class-id/);
+  assert.ok(agenda.more && agenda.incomplete);
+  await captureForReview(panel, 'study-assistant-today.png');
   panel.setBounds({ ...normalBounds, width: 330, height: 420 });
   await pause(150);
   assert.equal(await script(panel, 'document.body.scrollWidth <= document.body.clientWidth'), true);
+  await click(panel, '#show-agenda');
+  assert.equal(await readText(panel, '#agenda-items'), '', 'closing Today clears the rows');
+  await until(() => panel.getBounds().height === normalBounds.height, 'return to compact height');
+  panel.setBounds({ ...normalBounds, width: 330, height: 420 });
   assert.equal(await script(panel, 'document.querySelector("#refresh-session").getBoundingClientRect().bottom <= ' +
     'document.querySelector("#start-study").getBoundingClientRect().top'), true);
   await click(panel, '#question');
@@ -279,6 +328,23 @@ async function main() {
   assert.equal(composerVisible, true, 'the composer remains reachable on a small screen');
   await captureForReview(panel, 'study-assistant-small.png');
   panel.setBounds(normalBounds);
+  agendaState = 'unavailable';
+  await click(panel, '#show-agenda');
+  await until(() => shownControl(panel, 'agenda-retry'), 'Today agenda retry');
+  assert.equal(await readText(panel, '#agenda-status'), 'Synthetic calendar unavailable.');
+  agendaState = 'empty';
+  await click(panel, '#agenda-retry');
+  await until(async () => (await readText(panel, '#agenda-status')) === 'Nothing scheduled for today.', 'Today agenda empty');
+  await click(panel, '#show-agenda');
+  agendaState = 'signed-out';
+  await click(panel, '#show-agenda');
+  await until(() => shownControl(panel, 'agenda-sign-in'), 'Today agenda sign-in');
+  assert.equal(await shownControl(panel, 'agenda-retry'), false);
+  await click(panel, '#show-agenda');
+  await until(async () => !(await shownControl(panel, 'today-agenda')), 'close Today');
+  assert.equal(await shownControl(panel, 'tutor-panel'), true);
+  assert.deepEqual(studyWrites, [], 'agenda interactions do not write study state');
+  console.log('PASS on-demand Today agenda, field filtering, bounded rows, partial, empty, retry and signed-out states');
   planState = 'unavailable';
   await click(panel, '#refresh-session');
   await until(() => shownControl(panel, 'retry-session'), 'explicit plan retry');

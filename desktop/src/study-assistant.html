@@ -19,9 +19,12 @@
         <h1>Study Assistant</h1>
       </div>
     </div>
-    <button id="close" type="button" class="quiet icon-button" aria-label="Close study assistant">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
-    </button>
+    <div class="titlebar-actions">
+      <button id="show-agenda" type="button" class="quiet" aria-expanded="false" aria-controls="today-agenda">Today</button>
+      <button id="close" type="button" class="quiet icon-button" aria-label="Close study assistant">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
   </header>
 
   <section class="session" aria-labelledby="session-label" aria-busy="true">
@@ -60,7 +63,18 @@
     <p id="study-status" role="status" hidden></p>
   </section>
 
-  <main>
+  <section class="agenda" id="today-agenda" aria-labelledby="agenda-date" hidden>
+    <h2 id="agenda-date">Today’s schedule</h2>
+    <p id="agenda-status" role="status" hidden></p>
+    <ul id="agenda-items" tabindex="0" aria-label="Scheduled items" hidden></ul>
+    <div class="agenda-actions">
+      <button id="agenda-retry" type="button" hidden>Try again</button>
+      <button id="agenda-sign-in" type="button" class="primary" hidden>Sign in</button>
+      <button id="agenda-planner" type="button" class="quiet" hidden>See more in Planner</button>
+    </div>
+  </section>
+
+  <main id="tutor-panel">
     <div class="tutor-heading">
       <h2>Ask Plani</h2>
       <button id="open-tutor" class="quiet text-button" type="button">Open full tutor

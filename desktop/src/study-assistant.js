@@ -14,6 +14,11 @@ const ACTIVE_API = '/api/active';
 const HEARTBEAT_MS = 20_000;
 const AUDIO_LIMIT = 2 * 1024 * 1024;
 const IMAGE_LIMIT = 2 * 1024 * 1024;
+const AGENDA_LIMIT = 6;
+const agendaTitles = new Map([
+  ['class', 'Class'], ['study', 'Study block'], ['break', 'Break'],
+  ['busy', 'Busy'], ['commitment', 'Weekly activity'],
+]);
 const clips = new Map([
   ['audio/webm', 'webm'], ['audio/ogg', 'ogg'], ['audio/mp4', 'mp4'],
 ]);
@@ -95,7 +100,8 @@ function makeStudyAssistant({
     state.lifecycle?.abort();
     const lifecycle = new AbortController();
     Object.assign(state, { mode, displayId, lifecycle, layout: 'compact', audioUntil: 0, answerPending: false,
-      voicePending: false, conversationId: null, startOffer: null, sources: [], selectedSource: null, screenUntil: 0 });
+      voicePending: false, conversationId: null, startOffer: null, agendaRequest: null,
+      sources: [], selectedSource: null, screenUntil: 0 });
     const { window } = state;
     window.hide();
     window.setBounds(bounds(mode, displayId, state.anchorX, state.layout));
@@ -340,6 +346,35 @@ function makeStudyAssistant({
       course: text(next.next.course, 256), minutes: next.next.planned_minutes,
       time: text(next.next.time_slot, 80), date: text(next.next.date, 10),
       canStart: Boolean(state.startOffer) };
+  });
+
+  async function readAgenda(state) {
+    const data = await api(state, '/api/scheduler/calendar');
+    if (data.error) return data;
+    if (data.status !== 'ok' || !/^\d{4}-\d{2}-\d{2}$/.test(data.date) || !Array.isArray(data.items)) {
+      return { error: 'IntelliPlan could not read today’s schedule.' };
+    }
+    const items = [];
+    for (const item of data.items) {
+      const fallback = agendaTitles.get(item?.kind);
+      const when = text(item?.label, 48).trim();
+      if (!fallback || !when) continue;
+      const named = item.kind === 'study' || item.kind === 'class';
+      items.push({ title: (named && text(item.title, 200).trim()) || fallback,
+        when, done: item.kind === 'study' && item.done === true });
+      if (items.length > AGENDA_LIMIT) break;
+    }
+    return { date: data.date, items: items.slice(0, AGENDA_LIMIT), more: items.length > AGENDA_LIMIT,
+      incomplete: data.calendar_unavailable === true };
+  }
+
+  localHandler('agenda', async (state) => {
+    const pending = state.agendaRequest ||= readAgenda(state);
+    try {
+      return await pending;
+    } finally {
+      if (state.agendaRequest === pending) state.agendaRequest = null;
+    }
   });
 
   localHandler('start-study', async (state) => {

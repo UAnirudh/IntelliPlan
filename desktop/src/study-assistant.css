@@ -80,6 +80,8 @@ h2 { font-size: 14px; font-weight: 660; }
 }
 .titlebar p { color: var(--muted); font-size: 10px; font-weight: 650; letter-spacing: .04em; }
 .titlebar button { -webkit-app-region: no-drag; background: var(--tint); }
+.titlebar-actions { display: flex; flex-shrink: 0; gap: 4px; }
+#show-agenda[aria-expanded="true"] { border-color: var(--accent); }
 .app-title { display: flex; align-items: center; gap: 10px; }
 .app-mark {
   display: grid;
@@ -119,6 +121,42 @@ h2 { font-size: 14px; font-weight: 660; }
 #study-controls { display: contents; }
 #study-status { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 #study-status[data-error="true"] { color: var(--alert); }
+.agenda {
+  display: grid;
+  gap: 5px;
+  margin: 0 16px 9px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+#agenda-status { color: var(--muted); font-size: 11px; }
+#agenda-items {
+  max-height: 20rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+#agenda-items:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#agenda-items li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px 8px;
+  padding: 5px 3px;
+  border-top: 1px solid var(--line);
+}
+#agenda-items strong { overflow-wrap: anywhere; font-weight: 630; }
+#agenda-items span { color: var(--muted); font-size: 11px; }
+.agenda-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.agenda-actions:not(:has(button:not([hidden]))) { display: none; }
+.agenda-actions button { min-height: 30px; }
+#agenda-planner { color: var(--accent); }
+@media (max-width: 365px) {
+  #agenda-items li { grid-template-columns: 1fr; }
+}
 .muted { color: var(--muted); }
 main { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 3px 16px 0; overflow: auto; }
 .tutor-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; }
@@ -150,6 +188,7 @@ textarea { min-height: 60px; resize: vertical; }
 #status { overflow-wrap: anywhere; }
 .feedback { min-height: 18px; }
 footer { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; padding: 9px 16px; color: var(--muted); font-size: 11px; }
+body:has(.agenda:not([hidden])) footer { margin-block-start: auto; }
 kbd { font: inherit; border: 1px solid var(--line); padding: 0 4px 1px; border-radius: 4px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-height: 500px) {
