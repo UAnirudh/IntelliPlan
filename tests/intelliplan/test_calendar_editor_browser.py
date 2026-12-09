@@ -720,7 +720,7 @@ def test_changing_agenda_date_keeps_editing_locked_through_post_save_refresh(
 
 
 @pytest.mark.parametrize("kind", ["move", "repeat"])
-@pytest.mark.parametrize("failure", ["provider", "network"])
+@pytest.mark.parametrize("failure", ["provider", "network", "missing_confirmation"])
 def test_unconfirmed_write_requires_a_successful_event_refresh(browser_page, kind, failure):
     page, calls = browser_page
     attempts = []
@@ -728,6 +728,8 @@ def test_unconfirmed_write_requires_a_successful_event_refresh(browser_page, kin
         attempts.append(route.request.post_data)
         if failure == "network":
             return route.abort()
+        if failure == "missing_confirmation":
+            return route.fulfill(json={})
         return route.fulfill(status=502, content_type="application/json", body=json.dumps({
             "error_code": "write_unconfirmed", "message": "The calendar did not confirm the change."}))
     path = "move" if kind == "move" else "series/interval"
@@ -763,6 +765,148 @@ def test_unconfirmed_write_requires_a_successful_event_refresh(browser_page, kin
     page.locator("[name=event]").select_option("0")
     assert page.locator("#eventEditorReview").is_enabled()
     assert len(attempts) == 1
+
+
+def test_failed_write_reloads_the_latest_agenda_day(browser_page):
+    page, _ = browser_page
+    agenda = page.locator("#agendaDate")
+    chooser = page.locator("[name=event]")
+    page.locator("summary").click()
+    chooser.select_option("0")
+    page.evaluate("""() => {
+        window.eventDates = [];
+        const original = window.fetch;
+        window.fetch = (url, options) => {
+            if (String(url).endsWith('/move')) {
+                return new Promise(resolve => { window.failWrite = resolve; });
+            }
+            if (String(url).endsWith('/events')) {
+                window.eventDates.push(JSON.parse(options.body).date);
+                if (window.eventDates.length === 1) {
+                    return new Promise(resolve => { window.lateEvents = resolve; });
+                }
+            }
+            return original(url, options);
+        };
+    }""")
+    page.locator("#eventLonger").click()
+    page.locator("#eventEditorReview").click()
+    page.locator("#eventEditorSave").click()
+    page.wait_for_function("typeof window.failWrite === 'function'")
+    agenda.fill("2026-12-03")
+    page.evaluate("""() => window.failWrite(new Response(JSON.stringify({
+        message: 'Synthetic write was unconfirmed.'
+    }), {status: 502}))""")
+    page.wait_for_function("typeof window.lateEvents === 'function'")
+    agenda.fill("2026-12-04")
+    assert chooser.is_disabled()
+    page.evaluate("""() => window.lateEvents(new Response(JSON.stringify({
+        events: [{id: 'stale-event', title: 'Stale event'}]
+    }), {status: 200}))""")
+    page.locator("#eventEditorStatus").get_by_text("Synthetic write was unconfirmed.").wait_for()
+    assert page.evaluate("window.eventDates") == ["2026-12-03", "2026-12-04"]
+    assert not chooser.get_by_role("option", name=re.compile("Stale event")).count()
+    assert chooser.input_value() == ""
+    chooser.select_option("0")
+    assert page.locator("#eventEditorReview").is_enabled()
+
+
+def test_failed_sources_do_not_block_other_connected_calendars(browser_page):
+    page, _ = browser_page
+    writes = []
+    original = ("google", "7")
+    other_google = ("google", "8")
+    outlook = ("outlook", "7")
+    unavailable = set()
+
+    page.route("**/api/calendar/editor/accounts", lambda route: route.fulfill(json={
+        "accounts": [{"id": "7", "name": "Personal", "provider": "google"},
+                     {"id": "8", "name": "Family", "provider": "google"},
+                     {"id": "7", "name": "School", "provider": "outlook"}]}))
+    page.route("**/api/calendar/editor/calendars?*", lambda route: route.fulfill(json={
+        "calendars": [{"id": "shared", "name": "Calendar"}]}))
+
+    def events(route):
+        query = route.request.post_data_json
+        key = query["provider"], query["account"]
+        if key in unavailable:
+            return route.fulfill(json={})
+        return route.fulfill(json={"events": [{
+            "id": "shared-event", "version": "fresh-" + query["date"], "title": "Synthetic event",
+            "start": {"dateTime": "2026-12-02T14:00:00-08:00"},
+            "end": {"dateTime": "2026-12-02T15:00:00-08:00"},
+            "series_id": "example-series",
+            "event_url": "https://calendar.google.com/calendar/event?eid=synthetic"
+        }]})
+
+    def move(route):
+        change = route.request.post_data_json
+        writes.append(change)
+        key = change["provider"], change["account"]
+        if key != outlook and not any(
+            (earlier["provider"], earlier["account"]) == key for earlier in writes[:-1]
+        ):
+            unavailable.add(key)
+            return route.fulfill(status=502, json={"message": "Synthetic write was unconfirmed."})
+        return route.fulfill(json={"saved": True})
+
+    page.route("**/api/calendar/editor/events", events)
+    page.route("**/api/calendar/editor/move", move)
+    page.evaluate("""() => {
+        document.getElementById('eventEditor').open = true;
+        document.dispatchEvent(new CustomEvent('scheduler:choose-calendar-event', {
+            detail: { day: '2026-12-02', startMinute: 840, endMinute: 900, label: 'Afternoon' }
+        }));
+    }""")
+    chooser = page.locator("[name=event]")
+    status = page.locator("#eventEditorStatus")
+    review = page.locator("#eventEditorReview")
+    save = page.locator("#eventEditorSave")
+
+    def select_source(source):
+        option = chooser.get_by_role("option", name=re.compile(re.escape(source)))
+        chooser.select_option(label=option.inner_text())
+
+    for source in ("Personal · Google Calendar", "Family · Google Calendar"):
+        select_source(source)
+        assert page.locator("#eventSeriesHandoff").is_visible()
+        page.locator("#eventLonger").click()
+        review.click()
+        save.click()
+        status.get_by_text("Synthetic write was unconfirmed. Refresh events before trying again.").wait_for()
+        assert review.is_disabled()
+        assert page.locator("#eventRepeatLoad").is_hidden()
+        assert page.locator("#eventSeriesHandoff").is_hidden()
+
+    select_source("Personal · Google Calendar")
+    assert review.is_disabled()
+    select_source("School · Outlook")
+    page.locator("#eventLonger").click()
+    review.click()
+    save.click()
+    status.get_by_text("Event updated.", exact=True).wait_for()
+    assert "incomplete" in page.locator("#eventEditorSearchWarning").inner_text()
+    assert chooser.get_by_role("option", name=re.compile("School · Outlook")).count() == 1
+    assert [(change["provider"], change["account"]) for change in writes] == [original, other_google, outlook]
+
+    # Browsing and switching dates keeps the failed source isolated. A successful
+    # HTTP response without an event list cannot refresh it.
+    page.locator("#agendaDate").fill("2026-12-03")
+    page.locator("[name=account]").select_option("0")
+    status.get_by_text("The calendar did not return an event list.", exact=True).wait_for()
+    assert chooser.is_disabled()
+    unavailable.remove(original)
+    page.locator("#eventEditorRefresh").click()
+    chooser.select_option("0")
+    assert review.is_enabled()
+    assert page.locator("#eventRepeatLoad").is_enabled()
+    page.locator("#eventLonger").click()
+    review.click()
+    save.click()
+    status.get_by_text("Event updated.", exact=True).wait_for()
+    assert writes[-1]["version"] == "fresh-2026-12-03"
+    assert (writes[-1]["provider"], writes[-1]["account"], writes[-1]["calendar"], writes[-1]["event"]) == (
+        *original, "shared", "shared-event")
 
 
 def test_unresolved_provider_time_cannot_be_reviewed_or_saved(browser_page):
