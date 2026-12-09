@@ -1,7 +1,7 @@
 """Selected-event operations for a connected Outlook account."""
 
 from copy import deepcopy
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import re
 from urllib.parse import quote
 
@@ -326,6 +326,58 @@ def series_time_preview(info):
             'duration_minutes': int((last - first).total_seconds() // 60), 'zone': name}
 
 
+def _series_master_dates(info):
+    master = info.get("_master")
+    if info.get("is_new") or not isinstance(master, dict) or master.get("isAllDay") is not True:
+        return None
+    try:
+        start, end, zone_name = _all_day_dates(master)
+        source_zone = graph._graph_zone(zone_name)
+        recurrence_zone = info.get("recurrence_zone")
+        if (start != info.get("anchor_date") or not recurrence_zone
+                or graph._graph_zone(recurrence_zone) != source_zone):
+            return None
+        # Re-encoding the boundaries as source-zone midnights must preserve their instants.
+        for key, day in (("start", start), ("end", end)):
+            local = datetime.fromisoformat(day + "T00:00:00")
+            instant = unique_local_instant(local, source_zone)
+            if _listing_instant(master[key]) != instant.isoformat().replace("+00:00", "Z"):
+                return None
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+        days = (last - first).days
+        if 1 <= days <= 366:
+            return first, days, zone_name
+    except (KeyError, TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
+def series_day_preview(info):
+    dates = _series_master_dates(info)
+    return {"duration_days": dates[1]} if dates else None
+
+
+def update_series_days(token, calendar_id, event_id, version, series_version, days):
+    if type(days) is not int or not 1 <= days <= 366:
+        raise ValueError("Choose a duration between 1 and 366 days.")
+    info = series_details(token, calendar_id, event_id, version)
+    if info["version"] != series_version:
+        raise EventChanged("This series changed. Refresh and review it again.")
+    dates = _series_master_dates(info)
+    if not dates:
+        raise UnsupportedEvent("This all-day series needs to be edited in its calendar.")
+    start, _days, zone_name = dates
+    try:
+        end = start + timedelta(days=days)
+        end_midnight = datetime.combine(end, datetime.min.time())
+        unique_local_instant(end_midnight, graph._graph_zone(zone_name))
+    except (ValueError, OverflowError):
+        raise UnsupportedEvent("Choose a duration with a valid end date in the series time zone.") from None
+    body = {"start": {"dateTime": start.isoformat() + "T00:00:00", "timeZone": zone_name},
+            "end": {"dateTime": end_midnight.isoformat(), "timeZone": zone_name}}
+    return _patch_series(token, calendar_id, info["series_id"], series_version, body)
+
+
 def update_series_time(token, calendar_id, event_id, version, series_version, wall_time, minutes):
     from intelliplan.services.event_edit_times import new_series_times
     info = series_details(token, calendar_id, event_id, version)
@@ -339,17 +391,21 @@ def update_series_time(token, calendar_id, event_id, version, series_version, wa
         first, last = new_series_times(start, zone, wall_time, minutes)
     except ValueError:
         raise UnsupportedEvent('Choose a series time outside the clock change.') from None
-    path = _calendar_path(calendar_id) + '/events/' + quote(info['series_id'], safe='')
-    response = requests.patch(graph._graph_url(path),
-                              json={'start': _local_boundary(first, name), 'end': _local_boundary(last, name)},
-                              headers={**graph._headers(token), 'If-Match': series_version},
+    body = {"start": _local_boundary(first, name), "end": _local_boundary(last, name)}
+    return _patch_series(token, calendar_id, info["series_id"], series_version, body)
+
+
+def _patch_series(token, calendar_id, series_id, version, body):
+    path = _calendar_path(calendar_id) + "/events/" + quote(series_id, safe="")
+    response = requests.patch(graph._graph_url(path), json=body,
+                              headers={**graph._headers(token), "If-Match": version},
                               timeout=15, allow_redirects=False)
     if 300 <= response.status_code < 400:
-        raise CalendarIncomplete('Calendar returned an unexpected redirect.')
+        raise CalendarIncomplete("Calendar returned an unexpected redirect.")
     response.raise_for_status()
     result = response.json()
-    if not isinstance(result, dict) or result.get('id') != info['series_id']:
-        raise CalendarIncomplete('Calendar did not confirm the update.')
+    if not isinstance(result, dict) or result.get("id") != series_id:
+        raise CalendarIncomplete("Calendar did not confirm the update.")
     return result
 
 
@@ -403,14 +459,4 @@ def update_interval(token, calendar_id, event_id, version, series_version, inter
         recurrence["pattern"] = pattern
     if weekdays is not None:
         recurrence["pattern"]["daysOfWeek"] = weekdays
-    path = _calendar_path(calendar_id) + "/events/" + quote(info["series_id"], safe="")
-    response = requests.patch(graph._graph_url(path), json={"recurrence": recurrence},
-                              headers={**graph._headers(token), "If-Match": series_version},
-                              timeout=15, allow_redirects=False)
-    if 300 <= response.status_code < 400:
-        raise CalendarIncomplete("Calendar returned an unexpected redirect.")
-    response.raise_for_status()
-    result = response.json()
-    if not isinstance(result, dict) or result.get("id") != info["series_id"]:
-        raise CalendarIncomplete("Calendar did not confirm the update.")
-    return result
+    return _patch_series(token, calendar_id, info["series_id"], series_version, {"recurrence": recurrence})

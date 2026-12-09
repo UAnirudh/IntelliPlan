@@ -387,6 +387,9 @@ def series_preview():
         time_edit = adapter.series_time_preview(info)
         if time_edit:
             result['time_edit'] = time_edit
+        day_edit = adapter.series_day_preview(info)
+        if day_edit:
+            result['day_edit'] = day_edit
         return jsonify(status="ok", series=result)
     except Exception as exc:
         return _provider_error(exc)
@@ -460,6 +463,28 @@ def series_time():
         write_possible = True
         adapter.update_series_time(client, body['calendar'], body['event'], body['version'],
                                    body['series_version'], body['wall_time'], body['duration_minutes'])
+        refreshed = _persist_refresh(row, creds, token) if provider == 'google' else True
+        return jsonify(status='ok', saved=True, reconnect_required=not refreshed)
+    except Exception as exc:
+        return _provider_error(exc, write_possible=write_possible)
+
+
+@bp.post('/series/days')
+def series_days():
+    if error := _authorized():
+        return error
+    body = request.get_json(silent=True)
+    if (not isinstance(body, dict) or body.get('confirm') is not True
+            or not isinstance(body.get('series_version'), str) or not 0 < len(body['series_version']) <= 1024
+            or type(body.get('duration_days')) is not int or not 1 <= body['duration_days'] <= 366):
+        return _error('Review and confirm a series length from 1 to 366 days.', 400)
+    write_possible = False
+    try:
+        provider, client, row, creds, token = _series_context(body)
+        adapter = google_event_editor if provider == 'google' else outlook_event_editor
+        write_possible = True
+        adapter.update_series_days(client, body['calendar'], body['event'], body['version'],
+                                   body['series_version'], body['duration_days'])
         refreshed = _persist_refresh(row, creds, token) if provider == 'google' else True
         return jsonify(status='ok', saved=True, reconnect_required=not refreshed)
     except Exception as exc:

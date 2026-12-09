@@ -5,6 +5,84 @@ import pytest
 from intelliplan.services import outlook_event_editor as editor
 
 
+@pytest.fixture
+def outlook_all_day_series(monkeypatch):
+    occurrence = {"id": "occurrence", "@odata.etag": 'W/"v1"', "type": "occurrence",
+                  "seriesMasterId": "series", "isAllDay": True,
+                  "start": {"dateTime": "2026-03-15T07:00:00", "timeZone": "UTC"}}
+    master = {"id": "series", "@odata.etag": 'W/"s1"', "type": "seriesMaster", "isAllDay": True,
+              "start": {"dateTime": "2026-03-08T08:00:00.0000000", "timeZone": "UTC"},
+              "end": {"dateTime": "2026-03-09T07:00:00.0000000", "timeZone": "UTC"},
+              "originalStartTimeZone": "Pacific Standard Time", "originalEndTimeZone": "Pacific Standard Time",
+              "recurrence": {"pattern": {"type": "weekly", "interval": 1, "daysOfWeek": ["sunday"]},
+                             "range": {"type": "numbered", "startDate": "2026-03-08",
+                                       "recurrenceTimeZone": "Pacific Standard Time", "numberOfOccurrences": 5}}}
+    monkeypatch.setattr(editor.graph, "graph_get",
+                        lambda token, path: master if path.endswith("/series") else occurrence)
+    return occurrence, master
+
+
+@pytest.mark.parametrize("days,expected_end", [(2, "2026-03-10"), (366, "2027-03-09")])
+def test_all_day_series_duration_uses_master_calendar_dates(monkeypatch, outlook_all_day_series, days, expected_end):
+    calls = []
+
+    def patch(url, **kwargs):
+        calls.append((url, kwargs))
+        return SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {"id": "series"})
+
+    monkeypatch.setattr(editor.requests, "patch", patch)
+    token = {"access_token": "synthetic"}
+    info = editor.series_details(token, "cal", "occurrence", 'W/"v1"')
+    assert editor.series_day_preview(info) == {"duration_days": 1}
+    assert editor.update_series_days(token, "cal", "occurrence", 'W/"v1"', 'W/"s1"', days) == {"id": "series"}
+    (url, request), = calls
+    assert url.endswith("/me/calendars/cal/events/series")
+    assert request["headers"]["If-Match"] == 'W/"s1"'
+    assert request["allow_redirects"] is False
+    assert request["json"] == {
+        "start": {"dateTime": "2026-03-08T00:00:00", "timeZone": "Pacific Standard Time"},
+        "end": {"dateTime": expected_end + "T00:00:00", "timeZone": "Pacific Standard Time"},
+    }
+
+
+@pytest.mark.parametrize("stale_event,stale_series", [(True, False), (False, True)])
+def test_all_day_series_duration_requires_both_current_versions(
+        monkeypatch, outlook_all_day_series, stale_event, stale_series):
+    monkeypatch.setattr(editor.requests, "patch", lambda *args, **kwargs: pytest.fail("unexpected write"))
+    with pytest.raises(editor.EventChanged):
+        editor.update_series_days({"access_token": "synthetic"}, "cal", "occurrence",
+                                  'W/"old"' if stale_event else 'W/"v1"', 'W/"old"' if stale_series else 'W/"s1"', 2)
+
+
+@pytest.mark.parametrize("days", [False, 0, 367, "2"])
+def test_all_day_series_duration_rejects_invalid_input_before_reading(monkeypatch, days):
+    monkeypatch.setattr(editor.graph, "graph_get", lambda *args: pytest.fail("unexpected read"))
+    with pytest.raises(ValueError, match="between 1 and 366 days"):
+        editor.update_series_days({"access_token": "synthetic"}, "cal", "occurrence", 'W/"v1"', 'W/"s1"', days)
+
+
+@pytest.mark.parametrize("master_changes,range_changes", [
+    ({"isAllDay": False}, {}),
+    ({"originalEndTimeZone": "UTC"}, {}),
+    ({"end": {"dateTime": "2026-03-09T07:30:00", "timeZone": "UTC"}}, {}),
+    ({"end": {"dateTime": "2026-03-09T07:00:00.0000001", "timeZone": "UTC"}}, {}),
+    ({"end": {"dateTime": "2027-03-10T08:00:00", "timeZone": "UTC"}}, {}),
+    ({}, {"startDate": "2026-03-09"}),
+    ({}, {"recurrenceTimeZone": "UTC"}),
+])
+def test_all_day_series_duration_refuses_unsupported_master(
+        monkeypatch, outlook_all_day_series, master_changes, range_changes):
+    _, master = outlook_all_day_series
+    master.update(master_changes)
+    master["recurrence"]["range"].update(range_changes)
+    monkeypatch.setattr(editor.requests, "patch", lambda *args, **kwargs: pytest.fail("unexpected write"))
+    token = {"access_token": "synthetic"}
+    info = editor.series_details(token, "cal", "occurrence", 'W/"v1"')
+    assert editor.series_day_preview(info) is None
+    with pytest.raises(editor.UnsupportedEvent):
+        editor.update_series_days(token, "cal", "occurrence", 'W/"v1"', 'W/"s1"', 2)
+
+
 def test_calendar_pages_are_limited_to_writable_entries(monkeypatch):
     calls = []
     def get(token, path, params=None):

@@ -308,6 +308,60 @@ def update_series_time(service, calendar_id, event_id, version, series_version, 
     return result
 
 
+def _series_master_dates(info):
+    """Return validated all-day master dates, or None."""
+    from intelliplan.services.event_edit_times import validate_dates
+
+    master = info.get('_master')
+    if info.get('is_new') or not isinstance(master, dict):
+        return None
+    start, end = master.get('start'), master.get('end')
+    if not isinstance(start, dict) or not isinstance(end, dict) or 'dateTime' in start or 'dateTime' in end:
+        return None
+    try:
+        first, last = validate_dates(start.get('date'), end.get('date'))
+    except ValueError:
+        return None
+    if (last - first).days > 366:
+        return None
+    return first, last
+
+
+def series_day_preview(info):
+    dates = _series_master_dates(info)
+    if dates is not None:
+        first, last = dates
+        return {'duration_days': (last - first).days}
+    return None
+
+
+def update_series_days(service, calendar_id, event_id, version, series_version, days):
+    """Resize an all-day series while keeping its first day and recurrence."""
+    from datetime import timedelta
+
+    if type(days) is not int or not 1 <= days <= 366:
+        raise ValueError('Choose a duration between 1 and 366 days.')
+    info = series_details(service, calendar_id, event_id, version)
+    if info['version'] != series_version:
+        raise EventChanged('This series changed. Refresh and review it again.')
+    dates = _series_master_dates(info)
+    if dates is None:
+        raise UnsupportedEvent('This series duration needs to be edited in its calendar.')
+    first, _ = dates
+    try:
+        last = first + timedelta(days=days)
+    except OverflowError:
+        raise ValueError('Choose a duration that ends on a valid date.') from None
+    request = service.events().patch(
+        calendarId=calendar_id, eventId=info['series_id'], sendUpdates='all',
+        body={'end': {'date': last.isoformat()}})
+    request.headers['If-Match'] = series_version
+    result = request.execute()
+    if not isinstance(result, dict) or result.get('id') != info['series_id']:
+        raise CalendarIncomplete('Calendar did not confirm the update.')
+    return result
+
+
 def update_interval(service, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None, end_date=None, remove_end=False, weekdays=None, occurrence_count=None):
     """Update a supported recurrence without discarding complex rule details."""
     if type(interval) is not int or not 1 <= interval <= 365:

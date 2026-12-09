@@ -131,6 +131,8 @@
 .agenda-activity { max-width: 660px; }
 .agenda-activity form { display: grid; gap: 12px; padding-block: 12px; }
 .agenda-activity label { display: grid; gap: 4px; font-size: .88rem; }
+#eventSeriesDayFields:not([hidden]) { display: grid; gap: 10px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+#eventSeriesDayFields h3 { margin: 0; }
 .agenda-activity-time label { min-width: 0; flex: 1 1 128px; }
 .agenda-repeat-days { border: 0; padding: 0; margin: 0; min-width: 0; }
 .agenda-repeat-days legend { font-size: .88rem; margin-bottom: 6px; }

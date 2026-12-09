@@ -33,6 +33,11 @@
   const seriesTimeReview = document.getElementById('eventSeriesTimeReview');
   const seriesTimeSave = document.getElementById('eventSeriesTimeSave');
   const seriesTimePreview = document.getElementById('eventSeriesTimePreview');
+  const seriesDayFields = document.getElementById('eventSeriesDayFields');
+  const seriesDays = document.getElementById('eventSeriesDays');
+  const seriesDaysReview = document.getElementById('eventSeriesDaysReview');
+  const seriesDaysSave = document.getElementById('eventSeriesDaysSave');
+  const seriesDaysPreview = document.getElementById('eventSeriesDaysPreview');
   const timedFields = document.getElementById('eventEditorTimedFields');
   const allDayFields = document.getElementById('eventEditorAllDayFields');
   const earlier = document.getElementById('eventEarlier');
@@ -43,7 +48,7 @@
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   let accounts = [], events = [], generation = 0, reviewed = null, busy = false;
   let seriesGeneration = 0, series = null, repeatDraft = null;
-  let seriesTimeDraft = null;
+  let seriesTimeDraft = null, seriesDaysDraft = null;
   let requiresRefresh = false, lastLoadedDate = null;
   let previousTimedStart = '', previousFirstDay = '';
 
@@ -61,6 +66,7 @@
     seriesGeneration++;
     series = repeatDraft = null;
     seriesTimeDraft = null;
+    seriesDaysDraft = null;
     repeatLoad.hidden = true;
     repeatFields.hidden = true;
     repeatSave.hidden = true;
@@ -68,6 +74,8 @@
     seriesTimeFields.hidden = true;
     seriesTimeUnavailable.hidden = true;
     seriesTimeSave.hidden = seriesTimePreview.hidden = true;
+    seriesDayFields.hidden = true;
+    seriesDaysSave.hidden = seriesDaysPreview.hidden = true;
   }
   function account() { return accounts[Number(fields.account.value)]; }
   function selected() { return events[Number(fields.event.value)]; }
@@ -100,6 +108,7 @@
     repeatEndDate.disabled = value || requiresRefresh || repeatEndMode.value !== 'on';
     repeatEndCount.disabled = value || requiresRefresh || repeatEndMode.value !== 'count';
     seriesStart.disabled = seriesDuration.disabled = seriesTimeReview.disabled = seriesTimeSave.disabled = value || requiresRefresh;
+    seriesDays.disabled = seriesDaysReview.disabled = seriesDaysSave.disabled = value || requiresRefresh;
     weekdayInputs.forEach(input => { input.disabled = value || requiresRefresh; });
   }
   async function read(path, options) {
@@ -538,7 +547,11 @@
       seriesTimeDraft = null;
       seriesTimeSave.hidden = seriesTimePreview.hidden = true;
       seriesTimeFields.hidden = !series.time_edit;
-      seriesTimeUnavailable.hidden = !!series.time_edit || !!series.is_new;
+      seriesDayFields.hidden = !series.day_edit;
+      seriesDaysDraft = null;
+      seriesDaysSave.hidden = seriesDaysPreview.hidden = true;
+      seriesTimeUnavailable.hidden = !!series.time_edit || !!series.day_edit || !!series.is_new;
+      if (series.day_edit) seriesDays.value = String(series.day_edit.duration_days);
       if (series.time_edit) {
         seriesStart.value = series.time_edit.wall_time;
         seriesDuration.value = String(series.time_edit.duration_minutes);
@@ -570,6 +583,8 @@
   repeatEndCount.addEventListener('input', () => { repeatDraft = null; repeatSave.hidden = repeatPreview.hidden = true; });
   repeatReview.addEventListener('click', () => {
     if (!series || busy) return;
+    seriesDaysDraft = null;
+    seriesDaysSave.hidden = seriesDaysPreview.hidden = true;
     seriesTimeDraft = null;
     seriesTimeSave.hidden = seriesTimePreview.hidden = true;
     const interval = Number(repeatInterval.value);
@@ -648,6 +663,8 @@
   }));
   seriesTimeReview.addEventListener('click', () => {
     if (!series || !series.time_edit || busy || requiresRefresh) return;
+    seriesDaysDraft = null;
+    seriesDaysSave.hidden = seriesDaysPreview.hidden = true;
     const minutes = Number(seriesDuration.value);
     if (!seriesStart.value || !seriesStart.validity.valid || !Number.isInteger(minutes) || minutes < 1 || minutes > 10080) {
       status.textContent = 'Choose a valid start time and a length from 1 to 10080 minutes.';
@@ -674,6 +691,47 @@
       const refreshed = await loadEvents();
       status.textContent = data.reconnect_required ? 'Series updated. Reconnect your calendar before the next change.' :
         refreshed ? 'Series time updated.' : 'Series updated, but the event list could not refresh.';
+      document.dispatchEvent(new CustomEvent('scheduler:calendar'));
+    } catch (error) {
+      requiresRefresh = true;
+      resetReview();
+      resetSeries();
+      status.textContent = error.message + ' Refresh events before trying again.';
+    } finally { setBusy(false); }
+  });
+  seriesDays.addEventListener('input', () => {
+    seriesDaysDraft = null;
+    seriesDaysSave.hidden = seriesDaysPreview.hidden = true;
+  });
+  seriesDaysReview.addEventListener('click', () => {
+    if (!series || !series.day_edit || busy || requiresRefresh) return;
+    const days = Number(seriesDays.value);
+    if (!Number.isInteger(days) || days < 1 || days > 366) {
+      status.textContent = 'Choose a length from 1 to 366 days.';
+      return;
+    }
+    repeatDraft = seriesTimeDraft = null;
+    repeatSave.hidden = repeatPreview.hidden = true;
+    seriesTimeSave.hidden = seriesTimePreview.hidden = true;
+    seriesDaysDraft = { ...selection(), series_version: series.version, duration_days: days, confirm: true };
+    seriesDaysPreview.textContent = 'Make each occurrence in the whole all-day series ' + days +
+      (days === 1 ? ' day' : ' days') + ' long, starting with the series on ' + series.anchor_date +
+      (series.recurrence_zone ? ' in ' + series.recurrence_zone : '') +
+      '. Extra days may overlap other events. Exceptions may stay different or change; attendees may be notified.';
+    seriesDaysPreview.hidden = seriesDaysSave.hidden = false;
+    status.textContent = 'Review the series length, then confirm.';
+    seriesDaysSave.focus();
+  });
+  seriesDaysSave.addEventListener('click', async () => {
+    if (!seriesDaysDraft || busy) return;
+    const change = seriesDaysDraft;
+    setBusy(true);
+    status.textContent = 'Saving the series length…';
+    try {
+      const data = await read('series/days', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) });
+      const refreshed = await loadEvents();
+      status.textContent = data.reconnect_required ? 'Series updated. Reconnect your calendar before the next change.' :
+        refreshed ? 'Series length updated.' : 'Series updated, but the event list could not refresh.';
       document.dispatchEvent(new CustomEvent('scheduler:calendar'));
     } catch (error) {
       requiresRefresh = true;

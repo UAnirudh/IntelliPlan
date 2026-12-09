@@ -28,7 +28,10 @@ HTML = """<!doctype html><html><body>
 <p id="eventRepeatPreview" hidden></p><p id="eventSeriesTimeUnavailable" hidden>Change the series time in its calendar.</p><div id="eventSeriesTimeFields" hidden>
 <p id="eventSeriesTimeZone"></p><input id="eventSeriesStart" type="time" step="60"><input id="eventSeriesDuration" type="number" min="1" max="10080">
 <button id="eventSeriesTimeReview" type="button">Review series time</button><button id="eventSeriesTimeSave" type="button" hidden>Confirm</button><p id="eventSeriesTimePreview" hidden></p>
-</div></div><p id="eventEditorStatus" role="status"></p>
+</div><div id="eventSeriesDayFields" hidden><input id="eventSeriesDays" type="number" min="1" max="366">
+<button id="eventSeriesDaysReview" type="button">Review series length</button>
+<button id="eventSeriesDaysSave" type="button" hidden>Confirm series length</button>
+<p id="eventSeriesDaysPreview" hidden></p></div></div><p id="eventEditorStatus" role="status"></p>
 </form></details></body></html>"""
 
 
@@ -64,6 +67,9 @@ def browser_page():
                 calls.append(json.loads(handler.request.post_data))
                 body = {"saved": True, "status": "ok"}
             elif path.endswith("/series/time"):
+                calls.append(json.loads(handler.request.post_data))
+                body = {"saved": True, "status": "ok"}
+            elif path.endswith("/series/days"):
                 calls.append(json.loads(handler.request.post_data))
                 body = {"saved": True, "status": "ok"}
             else:
@@ -558,6 +564,62 @@ def test_unconfirmed_series_time_requires_refresh(browser_page):
     page.locator('#eventSeriesTimeSave').click()
     page.locator('#eventEditorStatus').get_by_text('Refresh events before trying again.').wait_for()
     assert page.locator('#eventSeriesTimeSave').is_hidden()
+    assert page.locator('#eventEditorReview').is_disabled()
+    assert not calls
+
+
+@pytest.mark.parametrize('provider', ['google', 'outlook'])
+def test_all_day_series_length_requires_review_and_keeps_selected_identity(browser_page, provider):
+    page, calls = browser_page
+    page.route('**/api/calendar/editor/accounts', lambda route: route.fulfill(json={
+        'accounts': [{'id': '7', 'name': 'Example', 'provider': provider}]}))
+    page.route('**/api/calendar/editor/events', lambda route: route.fulfill(json={
+        'events': [{'id': 'occurrence', 'version': 'v1', 'title': 'Conference', 'all_day': True,
+                    'start': {'date': '2026-12-02'}, 'end': {'date': '2026-12-04'},
+                    'series_id': 'series', 'event_type': 'occurrence'}]}))
+    page.route('**/api/calendar/editor/series/preview', lambda route: route.fulfill(json={
+        'series': {'version': 's1', 'frequency': 'weekly', 'interval': 1,
+                   'has_attendees': True, 'frequencies': ['weekly'], 'anchor_date': '2026-12-02',
+                   'day_edit': {'duration_days': 2}}}))
+    page.locator('summary').click()
+    page.locator('[name=event]').select_option('0')
+    page.locator('#eventRepeatLoad').click()
+    page.locator('#eventSeriesDayFields').wait_for(state='visible')
+    assert page.locator('#eventSeriesDays').input_value() == '2'
+    page.locator('#eventSeriesDays').fill('3')
+    page.locator('#eventSeriesDaysReview').click()
+    assert 'whole all-day series 3 days' in page.locator('#eventSeriesDaysPreview').inner_text()
+    assert not calls
+    page.locator('#eventSeriesDays').fill('4')
+    assert page.locator('#eventSeriesDaysSave').is_hidden()
+    page.locator('#eventSeriesDaysReview').click()
+    page.locator('#eventSeriesDaysSave').click()
+    page.locator('#eventEditorStatus').get_by_text('Series length updated.').wait_for()
+    assert len(calls) == 1
+    assert calls[0]['provider'] == provider and calls[0]['event'] == 'occurrence'
+    assert calls[0]['version'] == 'v1' and calls[0]['series_version'] == 's1'
+    assert calls[0]['duration_days'] == 4 and calls[0]['confirm'] is True
+
+
+def test_unconfirmed_all_day_series_write_requires_refresh(browser_page):
+    page, calls = browser_page
+    page.route('**/api/calendar/editor/events', lambda route: route.fulfill(json={
+        'events': [{'id': 'occurrence', 'version': 'v1', 'title': 'Conference', 'all_day': True,
+                    'start': {'date': '2026-12-02'}, 'end': {'date': '2026-12-04'},
+                    'series_id': 'series', 'event_type': 'default'}]}))
+    page.route('**/api/calendar/editor/series/preview', lambda route: route.fulfill(json={
+        'series': {'version': 's1', 'frequency': 'weekly', 'interval': 1,
+                   'has_attendees': False, 'frequencies': ['weekly'], 'anchor_date': '2026-12-02',
+                   'day_edit': {'duration_days': 2}}}))
+    page.route('**/api/calendar/editor/series/days', lambda route: route.fulfill(
+        status=502, json={'message': 'Calendar did not confirm the change.'}))
+    page.locator('summary').click()
+    page.locator('[name=event]').select_option('0')
+    page.locator('#eventRepeatLoad').click()
+    page.locator('#eventSeriesDaysReview').click()
+    page.locator('#eventSeriesDaysSave').click()
+    page.locator('#eventEditorStatus').get_by_text('Refresh events before trying again.').wait_for()
+    assert page.locator('#eventSeriesDaysSave').is_hidden()
     assert page.locator('#eventEditorReview').is_disabled()
     assert not calls
 

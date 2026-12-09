@@ -182,6 +182,99 @@ def test_series_time_preview_rejects_unsupported_or_ambiguous_master():
                                                   'end': {'date': '2026-12-03'}}, 'is_new': False}) is None
 
 
+@pytest.fixture
+def all_day_series():
+    class SeriesEvents(Events):
+        def __init__(self):
+            super().__init__()
+            self.current.update(recurringEventId='series', start={'date': '2028-03-06'}, end={'date': '2028-03-08'})
+            self.master = {
+                'id': 'series', 'etag': '"s1"',
+                'start': {'date': '2028-02-28'}, 'end': {'date': '2028-03-01'},
+                'recurrence': ['RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=12', 'EXDATE;VALUE=DATE:20280313'],
+            }
+            self.patch_request = Request({'id': 'series'})
+
+        def get(self, **kwargs):
+            assert kwargs['calendarId'] == 'cal'
+            assert kwargs['eventId'] in {'occurrence', 'series'}
+            return Request(self.master if kwargs['eventId'] == 'series' else self.current)
+
+    events = SeriesEvents()
+    return events, SimpleNamespace(events=lambda: events)
+
+
+@pytest.mark.parametrize(('days', 'end'), [(1, '2028-02-29'), (366, '2029-02-28')])
+def test_series_days_updates_only_the_master_end(all_day_series, days, end):
+    events, service = all_day_series
+    info = editor.series_details(service, 'cal', 'occurrence', '"v1"')
+    assert editor.series_day_preview(info) == {'duration_days': 2}
+    assert editor.update_series_days(service, 'cal', 'occurrence', '"v1"', '"s1"', days) == {'id': 'series'}
+    assert events.patch_request.headers['If-Match'] == '"s1"'
+    assert events.calls == [{
+        'calendarId': 'cal', 'eventId': 'series', 'sendUpdates': 'all',
+        'body': {'end': {'date': end}},
+    }]
+
+
+@pytest.mark.parametrize(('version', 'series_version'), [('"stale"', '"s1"'), ('"v1"', '"stale"')])
+def test_series_days_rejects_stale_versions(all_day_series, version, series_version):
+    events, service = all_day_series
+    with pytest.raises(editor.EventChanged):
+        editor.update_series_days(service, 'cal', 'occurrence', version, series_version, 3)
+    assert not events.calls
+
+
+@pytest.mark.parametrize('days', [True, 0, 367, 2.0, '2'])
+def test_series_days_rejects_invalid_duration(all_day_series, days):
+    events, service = all_day_series
+    with pytest.raises(ValueError, match='between 1 and 366 days'):
+        editor.update_series_days(service, 'cal', 'occurrence', '"v1"', '"s1"', days)
+    assert not events.calls
+
+
+@pytest.mark.parametrize(('start', 'end'), [
+    ({'dateTime': '2028-02-28T10:00:00Z'}, {'dateTime': '2028-02-28T11:00:00Z'}),
+    ({'date': '2028-02-28', 'dateTime': '2028-02-28T10:00:00Z'}, {'date': '2028-03-01'}),
+    ({'date': '2028-02-28'}, {'date': '2028-02-28'}),
+    ({'date': '2028-02-28'}, {'date': '2028-02-30'}),
+    ({'date': '2028-02-28'}, {'date': '2029-03-01'}),
+])
+def test_series_days_rejects_unsupported_master_dates(all_day_series, start, end):
+    events, service = all_day_series
+    events.master.update(start=start, end=end)
+    info = editor.series_details(service, 'cal', 'occurrence', '"v1"')
+    assert editor.series_day_preview(info) is None
+    with pytest.raises(editor.UnsupportedEvent):
+        editor.update_series_days(service, 'cal', 'occurrence', '"v1"', '"s1"', 3)
+    assert not events.calls
+
+
+def test_series_days_rejects_a_nonrecurring_event(all_day_series):
+    events, service = all_day_series
+    del events.current['recurringEventId']
+    info = editor.series_details(service, 'cal', 'occurrence', '"v1"')
+    assert editor.series_day_preview(info) is None
+    with pytest.raises(editor.UnsupportedEvent):
+        editor.update_series_days(service, 'cal', 'occurrence', '"v1"', '"v1"', 3)
+    assert not events.calls
+
+
+def test_series_days_rejects_an_unrepresentable_end(all_day_series):
+    events, service = all_day_series
+    events.master.update(start={'date': '9999-12-30'}, end={'date': '9999-12-31'})
+    with pytest.raises(ValueError, match='ends on a valid date'):
+        editor.update_series_days(service, 'cal', 'occurrence', '"v1"', '"s1"', 2)
+    assert not events.calls
+
+
+def test_series_days_requires_confirmation_from_the_master(all_day_series):
+    events, service = all_day_series
+    events.patch_request.result = {'id': 'occurrence'}
+    with pytest.raises(editor.CalendarIncomplete):
+        editor.update_series_days(service, 'cal', 'occurrence', '"v1"', '"s1"', 3)
+
+
 def test_series_edit_refuses_stale_or_invalid_interval():
     class SeriesEvents(Events):
         def get(self, **kwargs):

@@ -81,7 +81,7 @@ def run_width(browser, width):
     page.clock.install(time=datetime(2026, 11, 1, 23, 30, tzinfo=timezone.utc))
     errors, exports, generated, requests, hostile_requests = [], [], [], [], []
     submission_writes, event_edits, editor_dates = [], [], []
-    state = {'outlook': True, 'export': 'partial', 'submitted': False, 'single': False, 'study_failure': False}
+    state = {'outlook': True, 'export': 'partial', 'submitted': False, 'single': False, 'all_day': False, 'study_failure': False}
     page.on('pageerror', lambda error: errors.append(str(error)))
 
     def route(handler):
@@ -131,6 +131,10 @@ def run_width(browser, width):
             return handler.fulfill(json={'calendars': [{'id': 'primary', 'name': 'Personal'}]})
         if parsed.path == '/api/calendar/editor/events':
             editor_dates.append(req.post_data_json['date'])
+            if state['all_day']:
+                return handler.fulfill(json={'events': [{'id': 'example', 'version': '"v1"', 'title': 'Conference',
+                    'start': {'date': '2026-11-02'}, 'end': {'date': '2026-11-04'}, 'all_day': True,
+                    'event_type': 'default', 'series_id': 'series', 'has_attendees': True}]})
             return handler.fulfill(json={'events': [{'id': 'example', 'version': '"v1"', 'title': 'Practice',
                 'start': {'dateTime': '2026-11-02T10:00:00+09:00'}, 'end': {'dateTime': '2026-11-02T11:00:00+09:00'},
                 'event_type': 'default', 'series_id': None if state['single'] else 'series', 'has_attendees': True}]})
@@ -138,6 +142,10 @@ def run_width(browser, width):
             event_edits.append(json.loads(req.post_data))
             return handler.fulfill(json={'status': 'ok', 'saved': True})
         if parsed.path == '/api/calendar/editor/series/preview':
+            if state['all_day']:
+                return handler.fulfill(json={'series': {'version': '"s1"', 'frequency': 'weekly', 'interval': 1,
+                    'has_attendees': True, 'frequencies': ['weekly'], 'anchor_date': '2026-11-02',
+                    'day_edit': {'duration_days': 2}}})
             if state['single']:
                 return handler.fulfill(json={'series': {'version': '"v1"', 'frequency': 'none', 'interval': 1,
                     'has_attendees': True, 'frequencies': ['daily', 'weekly', 'monthly', 'yearly'],
@@ -145,6 +153,9 @@ def run_width(browser, width):
             return handler.fulfill(json={'series': {'version': '"s1"', 'frequency': 'weekly', 'interval': 1, 'has_attendees': True,
                                                    'frequencies': ['daily', 'weekly', 'monthly', 'yearly'], 'anchor_date': '2026-11-02'}})
         if parsed.path == '/api/calendar/editor/series/interval':
+            event_edits.append(json.loads(req.post_data))
+            return handler.fulfill(json={'status': 'ok', 'saved': True})
+        if parsed.path == '/api/calendar/editor/series/days':
             event_edits.append(json.loads(req.post_data))
             return handler.fulfill(json={'status': 'ok', 'saved': True})
         if parsed.path == '/calendar/export':
@@ -445,6 +456,21 @@ def run_width(browser, width):
         expect(page.locator('#eventEditorStatus')).to_have_text('Repeating series created.')
         assert len(event_edits) == 4 and event_edits[3]['end_date'] == '2026-12-15'
         checks.append('A synthetic repeat end date is reviewed before it is saved')
+        state['all_day'] = True
+        with page.expect_response(lambda res: urlsplit(res.url).path == '/api/calendar/editor/events'):
+            page.locator('#agendaDate').dispatch_event('change')
+        page.locator('#eventEditorForm [name=event]').select_option('0')
+        page.locator('#eventRepeatLoad').click()
+        expect(page.locator('#eventSeriesDayFields')).to_be_visible()
+        page.locator('#eventSeriesDays').fill('3')
+        page.locator('#eventSeriesDaysReview').click()
+        expect(page.locator('#eventSeriesDaysPreview')).to_contain_text('whole all-day series 3 days')
+        assert len(event_edits) == 4
+        capture('event-editor-series-days-review')
+        page.locator('#eventSeriesDaysSave').click()
+        expect(page.locator('#eventEditorStatus')).to_have_text('Series length updated.')
+        assert len(event_edits) == 5 and event_edits[4]['duration_days'] == 3
+        checks.append('All-day series length is reviewed before a synthetic provider write')
         checks.append('Undo submitted restores assignment to actionable work without changing LMS')
         # Persist a synthetic untimed block, then exercise the actual preview and commit endpoint.
         with App.app.app_context():
