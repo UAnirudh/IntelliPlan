@@ -245,10 +245,22 @@ def series_details(token, calendar_id, event_id, version, zone=None):
                 "frequencies": ["daily", "weekly", "monthly", "yearly"], "is_new": True,
                 "recurrence_zone": source_zone,
                 "weekly_days": [("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")[date.fromisoformat(anchor).weekday()]]}
-    series = graph.graph_get(token, base + quote(series_id, safe=""))
+    series = graph.graph_get(token, base + quote(series_id, safe=""), {
+        "$select": "id,type,isCancelled,recurrence,attendees,isAllDay,start,end,originalStartTimeZone,"
+                   "originalEndTimeZone,cancelledOccurrences,exceptionOccurrences",
+        "$expand": "exceptionOccurrences",
+    })
     if (not isinstance(series, dict) or series.get("id") != series_id or series.get("type") != "seriesMaster"
             or not isinstance(series.get("@odata.etag"), str) or not series["@odata.etag"] or series.get("isCancelled")):
         raise EventChanged("This series is no longer available for editing.")
+    # A master update can reset individual edits and restore cancelled occurrences.
+    collections = ("cancelledOccurrences", "exceptionOccurrences")
+    if ("@odata.nextLink" in series or any(
+            not isinstance(series.get(name), list) or f"{name}@odata.nextLink" in series
+            for name in collections)):
+        raise UnsupportedEvent("Outlook could not confirm this series has no changed or cancelled occurrences. Edit the series in Outlook.")
+    if event.get("type") == "exception" or any(series[name] for name in collections):
+        raise UnsupportedEvent("This series has changed or cancelled occurrences. Edit the series in Outlook.")
     recurrence = series.get("recurrence")
     if not isinstance(recurrence, dict) or not isinstance(recurrence.get("pattern"), dict) or not isinstance(recurrence.get("range"), dict):
         raise UnsupportedEvent("This recurrence needs to be edited in its calendar.")

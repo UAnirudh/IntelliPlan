@@ -436,23 +436,34 @@ def test_repeat_end_before_first_day_never_writes():
     assert not events.calls
 
 
-def test_update_interval_with_weekdays_and_exdate():
+@pytest.mark.parametrize("weekdays", [
+    pytest.param(["wednesday", "friday"], id="includes-series-start"),
+    pytest.param(["monday", "friday"], id="omits-series-start"),
+])
+def test_update_interval_with_weekdays_and_exdate(weekdays):
     class SeriesEvents(Events):
         def __init__(self):
             super().__init__()
-            self.current["recurringEventId"] = "series"
+            self.current.update(recurringEventId="series",
+                                start={"date": "2026-12-07"}, end={"date": "2026-12-08"})
             self.patch_request = Request({"id": "series"})
 
         def get(self, **kwargs):
             if kwargs["eventId"] == "series":
                 return Request({"id": "series", "etag": '"series-v1"',
-                                "start": {"date": "2026-12-02"}, "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=12", "EXDATE:20261214T220000Z"]})
+                                "start": {"date": "2026-12-02"}, "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=12", "EXDATE;VALUE=DATE:20261216"]})
             return Request(self.current)
 
     events = SeriesEvents()
     service = SimpleNamespace(events=lambda: events)
-    editor.update_interval(service, "cal", "occurrence", '"v1"', '"series-v1"', 1, weekdays=["monday", "friday"])
-    assert events.calls[0]["body"] == {"recurrence": ["RRULE:FREQ=WEEKLY;COUNT=12;BYDAY=MO,FR;INTERVAL=1", "EXDATE:20261214T220000Z"]}
+    args = (service, "cal", "occurrence", '"v1"', '"series-v1"', 1)
+    if "wednesday" not in weekdays:
+        with pytest.raises(editor.UnsupportedEvent, match="Include Wednesday"):
+            editor.update_interval(*args, weekdays=weekdays)
+        assert not events.calls
+    else:
+        editor.update_interval(*args, weekdays=weekdays)
+        assert events.calls[0]["body"] == {"recurrence": ["RRULE:FREQ=WEEKLY;COUNT=12;BYDAY=WE,FR;INTERVAL=1", "EXDATE;VALUE=DATE:20261216"]}
 
 
 def test_update_interval_refuses_mismatched_weekdays():
@@ -474,10 +485,26 @@ def test_one_time_all_day_event_to_weekly_series_with_weekdays():
     editor.update_interval(
         SimpleNamespace(events=lambda: events),
         "cal", "occurrence", '"v1"', '"v1"', 1,
-        frequency="weekly", weekdays=["monday", "friday"], zone="America/Los_Angeles"
+        frequency="weekly", weekdays=["monday", "wednesday", "friday"], zone="America/Los_Angeles"
     )
     body = events.calls[0]["body"]
-    assert body["recurrence"] == ["RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,FR"]
+    assert body["recurrence"] == ["RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,WE,FR"]
+
+
+@pytest.mark.parametrize(("start", "end"), [
+    pytest.param({"date": "2026-12-02"}, {"date": "2026-12-03"}, id="all-day"),
+    pytest.param({"dateTime": "2026-12-02T18:00:00-08:00"}, {"dateTime": "2026-12-02T19:00:00-08:00"}, id="timed"),
+])
+def test_one_time_event_rejects_weekdays_that_omit_local_start(start, end):
+    events = Events()
+    events.current.update(start=start, end=end)
+    with pytest.raises(editor.UnsupportedEvent, match="Include Wednesday"):
+        editor.update_interval(
+            SimpleNamespace(events=lambda: events),
+            "cal", "occurrence", '"v1"', '"v1"', 1,
+            frequency="weekly", weekdays=["monday", "thursday", "friday"], zone="America/Los_Angeles",
+        )
+    assert not events.calls
 
 
 def test_update_interval_with_occurrence_count():

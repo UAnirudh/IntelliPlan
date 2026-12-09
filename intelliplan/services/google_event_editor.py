@@ -377,10 +377,14 @@ def update_interval(service, calendar_id, event_id, version, series_version, int
     if frequency not in info["frequencies"]:
         raise UnsupportedEvent("This recurrence needs to be edited in its calendar.")
     if weekdays is not None:
+        from datetime import date
         from intelliplan.services.event_edit_times import WEEKDAYS, validate_weekdays
         weekdays = validate_weekdays(weekdays)
         if frequency != "weekly" or info.get("weekly_days") is None:
             raise UnsupportedEvent("These repeat days need to be edited in the calendar.")
+        start_weekday = WEEKDAYS[date.fromisoformat(info["anchor_date"]).weekday()]
+        if start_weekday not in weekdays:
+            raise UnsupportedEvent(f"Include {start_weekday.capitalize()}, the series' first day, in the repeat days.")
         byday = ",".join(dict(zip(WEEKDAYS, ("MO", "TU", "WE", "TH", "FR", "SA", "SU")))[day] for day in weekdays)
     until = None
     if (end_date is not None or remove_end or occurrence_count is not None) and any(

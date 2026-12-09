@@ -786,6 +786,44 @@ def test_series_preview_empty_weekdays_shows_error(browser_page):
     assert page.locator("#eventRepeatSave").is_hidden()
 
 
+@pytest.mark.parametrize('provider,allowed', [('google', False), ('outlook', True)])
+def test_new_weekly_pattern_excluding_anchor_is_handled_per_provider(browser_page, provider, allowed):
+    page, calls = browser_page
+    page.route('**/api/calendar/editor/accounts', lambda route: route.fulfill(json={
+        'accounts': [{'id': '7', 'name': 'Example', 'provider': provider}]}))
+    page.route('**/api/calendar/editor/series/preview', lambda route: route.fulfill(json={
+        'series': {'version': 's1', 'frequency': 'none', 'interval': 1, 'is_new': True,
+                   'has_attendees': False, 'frequencies': ['daily', 'weekly'],
+                   'anchor_date': '2026-12-02', 'weekly_days': ['wednesday']}}))
+    page.locator('summary').click()
+    page.locator('[name=event]').select_option('0')
+    page.locator('#eventRepeatLoad').click()
+    page.locator('#eventRepeatFrequency').select_option('weekly')
+    page.locator('#eventRepeatWeekdays input[value=wednesday]').uncheck()
+    page.locator('#eventRepeatWeekdays input[value=friday]').check()
+    page.locator('#eventRepeatReview').click()
+    if allowed:
+        assert page.locator('#eventRepeatSave').is_visible()
+    else:
+        assert page.locator('#eventRepeatSave').is_hidden()
+        assert 'series start weekday (wednesday)' in page.locator('#eventEditorStatus').inner_text()
+    assert not calls
+
+
+def test_outlook_exception_guard_is_explained_without_exposing_a_write(browser_page):
+    page, calls = browser_page
+    page.route('**/api/calendar/editor/accounts', lambda route: route.fulfill(json={
+        'accounts': [{'id': '7', 'name': 'Example', 'provider': 'outlook'}]}))
+    page.route('**/api/calendar/editor/series/preview', lambda route: route.fulfill(status=422, json={
+        'message': 'This series has changed or cancelled occurrences. Edit the series in Outlook.'}))
+    page.locator('summary').click()
+    page.locator('[name=event]').select_option('0')
+    page.locator('#eventRepeatLoad').click()
+    page.locator('#eventEditorStatus').get_by_text('Edit the series in Outlook.').wait_for()
+    assert page.locator('#eventRepeatFields').is_hidden()
+    assert not calls
+
+
 def test_repeat_count_review(browser_page):
     page, calls = browser_page
     page.locator("summary").click()

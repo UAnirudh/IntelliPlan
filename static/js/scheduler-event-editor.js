@@ -542,6 +542,12 @@
         (series.recurrence_zone ? ' in ' + series.recurrence_zone : '') + '. Attendees may be notified.' : options.length > 1 ?
         'Changes apply to the whole series. Changing the unit uses the series start date. Occurrence dates may change. Attendees may be notified.' :
         'Changes apply to the whole series. Occurrence dates may change. Change complex patterns in your calendar. Attendees may be notified.';
+      if (account().provider === 'google' && Array.isArray(series.weekly_days)) {
+        repeatHelp.textContent += ' A Google weekly pattern must include the weekday of the series start.';
+      }
+      if (account().provider === 'outlook' && !series.is_new) {
+        repeatHelp.textContent += ' Series with changed or canceled occurrences need to be edited in Outlook.';
+      }
       repeatCurrent.textContent = series.is_new ? 'This event does not currently repeat.' :
         'Currently repeats every ' + series.interval + ' ' + unit(series.frequency, series.interval) + '. ' + describeEnd(series.end_rule);
       seriesTimeDraft = null;
@@ -598,6 +604,22 @@
     if (frequency === 'weekly' && !repeatWeekdays.hidden) {
       const days = weekdayInputs.filter(input => input.checked).map(input => input.value);
       if (!days.length) { repeatDraft = null; status.textContent = 'Choose at least one weekday.'; return; }
+      if (account().provider === 'google') {
+        try {
+          const anchor = shiftDate(series.anchor_date, 0);
+          const weekday = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+            [new Date(anchor + 'T00:00:00Z').getUTCDay()];
+          if (!days.includes(weekday)) {
+            repeatDraft = null;
+            status.textContent = 'Include the series start weekday (' + weekday + ') or change the start in Google Calendar.';
+            return;
+          }
+        } catch (_) {
+          repeatDraft = null;
+          status.textContent = 'The series start date needs to be reviewed in Google Calendar.';
+          return;
+        }
+      }
       repeatDraft.weekdays = days;
       daysDescription = ' on ' + days.map(day => day.charAt(0).toUpperCase() + day.slice(1)).join(', ');
     }

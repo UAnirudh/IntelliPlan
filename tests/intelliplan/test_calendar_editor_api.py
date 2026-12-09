@@ -184,6 +184,7 @@ def test_outlook_all_day_series_preview_and_write(fixture):
     monkeypatch.setattr(api, '_same_outlook_grant', lambda row: True)
     monkeypatch.setattr(api.outlook_event_editor, 'list_calendars', lambda token: [{'id': 'cal', 'name': 'Calendar'}])
     master = {'id': 'series', '@odata.etag': 's1', 'type': 'seriesMaster', 'isAllDay': True,
+              'cancelledOccurrences': [], 'exceptionOccurrences': [],
               'start': {'dateTime': '2026-03-08T08:00:00', 'timeZone': 'UTC'},
               'end': {'dateTime': '2026-03-10T07:00:00', 'timeZone': 'UTC'},
               'originalStartTimeZone': 'Pacific Standard Time', 'originalEndTimeZone': 'Pacific Standard Time',
@@ -200,6 +201,10 @@ def test_outlook_all_day_series_preview_and_write(fixture):
     preview = client.post('/api/calendar/editor/series/preview', json=selected)
     assert preview.status_code == 200 and preview.get_json()['series']['day_edit']['duration_days'] == 2
     change = {**selected, 'series_version': 's1', 'duration_days': 3, 'confirm': True}
+    master['cancelledOccurrences'] = ['cancelled-instance']
+    assert client.post('/api/calendar/editor/series/days', json=change).status_code == 422
+    assert not writes
+    master['cancelledOccurrences'] = []
     master['@odata.etag'] = 's2'
     assert client.post('/api/calendar/editor/series/days', json=change).status_code == 409
     assert not writes
@@ -251,6 +256,7 @@ def test_outlook_series_time_preview_and_write_through_provider(fixture):
     monkeypatch.setattr(api, '_same_outlook_grant', lambda row: True)
     monkeypatch.setattr(api.outlook_event_editor, 'list_calendars', lambda token: [{'id': 'cal', 'name': 'Calendar'}])
     master = {'id': 'series', '@odata.etag': 's1', 'type': 'seriesMaster', 'isAllDay': False,
+              'cancelledOccurrences': [], 'exceptionOccurrences': [],
               'start': {'dateTime': '2026-12-02T22:00:00', 'timeZone': 'UTC'},
               'end': {'dateTime': '2026-12-02T23:00:00', 'timeZone': 'UTC'},
               'originalStartTimeZone': 'Pacific Standard Time', 'originalEndTimeZone': 'Pacific Standard Time',

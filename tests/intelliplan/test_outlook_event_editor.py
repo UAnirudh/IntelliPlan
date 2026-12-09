@@ -11,14 +11,22 @@ def outlook_all_day_series(monkeypatch):
                   "seriesMasterId": "series", "isAllDay": True,
                   "start": {"dateTime": "2026-03-15T07:00:00", "timeZone": "UTC"}}
     master = {"id": "series", "@odata.etag": 'W/"s1"', "type": "seriesMaster", "isAllDay": True,
+              "cancelledOccurrences": [], "exceptionOccurrences": [],
               "start": {"dateTime": "2026-03-08T08:00:00.0000000", "timeZone": "UTC"},
               "end": {"dateTime": "2026-03-09T07:00:00.0000000", "timeZone": "UTC"},
               "originalStartTimeZone": "Pacific Standard Time", "originalEndTimeZone": "Pacific Standard Time",
               "recurrence": {"pattern": {"type": "weekly", "interval": 1, "daysOfWeek": ["sunday"]},
                              "range": {"type": "numbered", "startDate": "2026-03-08",
                                        "recurrenceTimeZone": "Pacific Standard Time", "numberOfOccurrences": 5}}}
-    monkeypatch.setattr(editor.graph, "graph_get",
-                        lambda token, path: master if path.endswith("/series") else occurrence)
+
+    def get(token, path, params=None):
+        if path.endswith("/series"):
+            assert {"cancelledOccurrences", "exceptionOccurrences"} <= set(params["$select"].split(","))
+            assert params["$expand"] == "exceptionOccurrences"
+            return master
+        return occurrence
+
+    monkeypatch.setattr(editor.graph, "graph_get", get)
     return occurrence, master
 
 
@@ -83,6 +91,55 @@ def test_all_day_series_duration_refuses_unsupported_master(
         editor.update_series_days(token, "cal", "occurrence", 'W/"v1"', 'W/"s1"', 2)
 
 
+@pytest.mark.parametrize("changes, missing, message", [
+    ({"exceptionOccurrences": [{"id": "moved", "occurrenceId": "OID.series.2026-03-15"}]},
+     None, "has changed or cancelled occurrences"),
+    ({"cancelledOccurrences": ["OID.series.2026-03-22"]}, None, "has changed or cancelled occurrences"),
+    ({}, "exceptionOccurrences", "could not confirm"),
+    ({}, "cancelledOccurrences", "could not confirm"),
+    ({"cancelledOccurrences": None}, None, "could not confirm"),
+    ({"exceptionOccurrences": {}}, None, "could not confirm"),
+    ({"exceptionOccurrences@odata.nextLink": "https://graph.microsoft.com/v1.0/next"}, None, "could not confirm"),
+    ({"cancelledOccurrences@odata.nextLink": "https://graph.microsoft.com/v1.0/next"}, None, "could not confirm"),
+    ({"@odata.nextLink": "https://graph.microsoft.com/v1.0/next"}, None, "could not confirm"),
+])
+def test_outlook_series_preview_rejects_unsafe_occurrence_metadata(outlook_all_day_series, changes, missing, message):
+    _, master = outlook_all_day_series
+    master.update(changes)
+    if missing:
+        del master[missing]
+
+    with pytest.raises(editor.UnsupportedEvent, match=message):
+        editor.series_details({"access_token": "synthetic"}, "cal", "occurrence", 'W/"v1"')
+
+
+@pytest.mark.parametrize("operation,arguments", [
+    (editor.update_interval, (2,)),
+    (editor.update_series_time, ("10:30", 45)),
+    (editor.update_series_days, (2,)),
+])
+def test_outlook_series_write_rechecks_occurrence_metadata(monkeypatch, outlook_all_day_series, operation, arguments):
+    occurrence, master = outlook_all_day_series
+    if operation is editor.update_series_time:
+        master.update(isAllDay=False, start={"dateTime": "2026-03-08T16:00:00", "timeZone": "UTC"},
+                      end={"dateTime": "2026-03-08T17:00:00", "timeZone": "UTC"})
+        occurrence["isAllDay"] = False
+    token = {"access_token": "synthetic"}
+    preview = editor.series_details(token, "cal", "occurrence", 'W/"v1"')
+    master["cancelledOccurrences"] = ["OID.series.2026-03-22"]
+    monkeypatch.setattr(editor.requests, "patch", lambda *args, **kwargs: pytest.fail("unexpected write"))
+
+    with pytest.raises(editor.UnsupportedEvent, match="has changed or cancelled occurrences"):
+        operation(token, "cal", "occurrence", 'W/"v1"', preview["version"], *arguments)
+
+
+def test_outlook_series_preview_rejects_selected_exception_even_if_master_lists_are_empty(outlook_all_day_series):
+    occurrence, _ = outlook_all_day_series
+    occurrence["type"] = "exception"
+    with pytest.raises(editor.UnsupportedEvent, match="has changed or cancelled occurrences"):
+        editor.series_details({"access_token": "synthetic"}, "cal", "occurrence", 'W/"v1"')
+
+
 def test_calendar_pages_are_limited_to_writable_entries(monkeypatch):
     calls = []
     def get(token, path, params=None):
@@ -125,9 +182,10 @@ def test_listing_keeps_unsafe_timed_events_visible_but_uneditable(monkeypatch, b
     assert event["title"] == "Example" and event["start"] == {} and event["end"] == {}
 
 
-def test_edit_targets_occurrence_and_sends_conditional_version(monkeypatch):
+@pytest.mark.parametrize("event_type", ["occurrence", "exception"])
+def test_edit_targets_occurrence_and_sends_conditional_version(monkeypatch, event_type):
     token = {"access_token": "synthetic"}
-    monkeypatch.setattr(editor.graph, "graph_get", lambda *args: {"id": "occurrence", "@odata.etag": 'W/"v1"', "type": "occurrence",
+    monkeypatch.setattr(editor.graph, "graph_get", lambda *args: {"id": "occurrence", "@odata.etag": 'W/"v1"', "type": event_type,
                                                                   "originalStartTimeZone": "Pacific Standard Time", "originalEndTimeZone": "Pacific Standard Time"})
     calls = []
     def patch(url, **kwargs):
@@ -159,7 +217,8 @@ def test_series_interval_preserves_pattern_and_end_range(monkeypatch):
                   "range": {"type": "numbered", "startDate": "2026-12-01", "numberOfOccurrences": 12}}
     def get(token, path, params=None):
         if path.endswith("/series"):
-            return {"id": "series", "@odata.etag": 'W/"s1"', "type": "seriesMaster", "recurrence": recurrence}
+            return {"id": "series", "@odata.etag": 'W/"s1"', "type": "seriesMaster", "recurrence": recurrence,
+                    "cancelledOccurrences": [], "exceptionOccurrences": []}
         return {"id": "occurrence", "@odata.etag": 'W/"v1"', "seriesMasterId": "series"}
     monkeypatch.setattr(editor.graph, "graph_get", get)
     calls = []
@@ -180,6 +239,7 @@ def test_series_edit_does_not_write_after_master_changes(monkeypatch):
     def get(token, path, params=None):
         if path.endswith("/series"):
             return {"id": "series", "@odata.etag": 'W/"new"', "type": "seriesMaster",
+                    "cancelledOccurrences": [], "exceptionOccurrences": [],
                     "recurrence": {"pattern": {"type": "daily", "interval": 1}, "range": {"type": "noEnd"}}}
         return {"id": "occurrence", "@odata.etag": 'W/"v1"', "seriesMasterId": "series"}
     monkeypatch.setattr(editor.graph, "graph_get", get)
@@ -190,6 +250,7 @@ def test_series_edit_does_not_write_after_master_changes(monkeypatch):
 
 def test_series_time_uses_master_zone_and_conditional_version(monkeypatch):
     master = {'id': 'series', '@odata.etag': 'W/"s1"', 'type': 'seriesMaster', 'isAllDay': False,
+              'cancelledOccurrences': [], 'exceptionOccurrences': [],
               'start': {'dateTime': '2026-12-02T22:00:00', 'timeZone': 'UTC'},
               'end': {'dateTime': '2026-12-02T23:00:00', 'timeZone': 'UTC'},
               'originalStartTimeZone': 'Pacific Standard Time', 'originalEndTimeZone': 'Pacific Standard Time',
@@ -267,7 +328,8 @@ def test_simple_frequency_change_uses_series_start_and_preserves_range(monkeypat
                   "range": {"type": "endDate", "startDate": "2026-12-02", "endDate": "2027-02-01"}}
     def get(token, path, params=None):
         if path.endswith("/series"):
-            return {"id": "series", "@odata.etag": "s1", "type": "seriesMaster", "recurrence": recurrence}
+            return {"id": "series", "@odata.etag": "s1", "type": "seriesMaster", "recurrence": recurrence,
+                    "cancelledOccurrences": [], "exceptionOccurrences": []}
         return {"id": "e", "@odata.etag": "v1", "seriesMasterId": "series"}
     monkeypatch.setattr(editor.graph, "graph_get", get)
     writes = []
@@ -286,6 +348,7 @@ def test_complex_weekly_pattern_cannot_be_replaced_implicitly(monkeypatch):
     def get(token, path, params=None):
         if path.endswith("/series"):
             return {"id": "series", "@odata.etag": "s1", "type": "seriesMaster",
+                    "cancelledOccurrences": [], "exceptionOccurrences": [],
                     "recurrence": {"pattern": {"type": "weekly", "interval": 1, "daysOfWeek": ["monday", "wednesday"]},
                                    "range": {"type": "noEnd", "startDate": "2026-12-02"}}}
         return {"id": "e", "@odata.etag": "v1", "seriesMasterId": "series"}
@@ -372,7 +435,8 @@ def test_repeat_end_date_preserves_start_and_zone_but_replaces_count(monkeypatch
                             "recurrenceTimeZone": "Pacific Standard Time"}}
     def get(token, path, params=None):
         if path.endswith("/series"):
-            return {"id": "series", "@odata.etag": "s1", "type": "seriesMaster", "recurrence": recurrence}
+            return {"id": "series", "@odata.etag": "s1", "type": "seriesMaster", "recurrence": recurrence,
+                    "cancelledOccurrences": [], "exceptionOccurrences": []}
         return {"id": "e", "@odata.etag": "v1", "seriesMasterId": "series"}
     monkeypatch.setattr(editor.graph, "graph_get", get)
     writes = []
@@ -390,7 +454,8 @@ def test_remove_end_preserves_outlook_pattern_and_zone(monkeypatch, range_type, 
     recurrence = {"pattern": {"type": "weekly", "interval": 1, "daysOfWeek": ["monday", "wednesday"]},
                   "range": {"type": range_type, "startDate": "2026-03-01", "recurrenceTimeZone": "Pacific Standard Time", **limit}}
     def get(token, path, params=None):
-        return ({"id": "series", "@odata.etag": "s1", "type": "seriesMaster", "recurrence": recurrence}
+        return ({"id": "series", "@odata.etag": "s1", "type": "seriesMaster", "recurrence": recurrence,
+                 "cancelledOccurrences": [], "exceptionOccurrences": []}
                 if path.endswith("/series") else {"id": "e", "@odata.etag": "v1", "seriesMasterId": "series"})
     monkeypatch.setattr(editor.graph, "graph_get", get)
     writes = []
@@ -408,7 +473,8 @@ def test_series_interval_updates_days_of_week_correctly(monkeypatch):
                   "range": {"type": "numbered", "startDate": "2026-12-01", "numberOfOccurrences": 12}}
     def get(token, path, params=None):
         if path.endswith("/series"):
-            return {"id": "series", "@odata.etag": 'W/"s1"', "type": "seriesMaster", "recurrence": recurrence}
+            return {"id": "series", "@odata.etag": 'W/"s1"', "type": "seriesMaster", "recurrence": recurrence,
+                    "cancelledOccurrences": [], "exceptionOccurrences": []}
         return {"id": "occurrence", "@odata.etag": 'W/"v1"', "seriesMasterId": "series"}
     monkeypatch.setattr(editor.graph, "graph_get", get)
     calls = []
@@ -451,7 +517,8 @@ def test_update_interval_converts_date_range_to_numbered_occurrences(monkeypatch
     }
     def get(token, path, params=None):
         if path.endswith("/series"):
-            return {"id": "series", "@odata.etag": "s1", "type": "seriesMaster", "recurrence": recurrence}
+            return {"id": "series", "@odata.etag": "s1", "type": "seriesMaster", "recurrence": recurrence,
+                    "cancelledOccurrences": [], "exceptionOccurrences": []}
         return {"id": "e", "@odata.etag": "v1", "seriesMasterId": "series"}
 
     monkeypatch.setattr(editor.graph, "graph_get", get)
