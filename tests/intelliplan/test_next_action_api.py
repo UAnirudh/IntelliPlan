@@ -296,14 +296,29 @@ def test_applying_a_move_actually_relocates_the_block(harness):
 def test_a_moved_block_loses_its_old_clock_placement(harness):
     """7 PM Tuesday is not 7 PM Wednesday. Carrying the times over would
     produce a block that looks placed and is not."""
-    client, _, _ = harness
+    client, state, _ = harness
+    state["schedule"]["schedule"][0]["blocks"][0]["placed_label"] = "Tonight at 7 PM"
     data = client.post("/api/schedule/override/apply",
                        json={"action": "move", "task_id": "t1",
                              "day": TODAY.isoformat()}).get_json()["data"]
     moved = next(d for d in data["schedule"]
                  if d["date"] == TOMORROW.isoformat())["blocks"][0]
     assert "start_iso" not in moved
+    assert "end_iso" not in moved
     assert "time_slot" not in moved
+    assert "placed_label" not in moved
+    assert moved["unplaced"] is True
+
+
+
+def test_move_discloses_that_the_session_needs_a_calendar_time(harness):
+    client, _, _ = harness
+    payload = {"action": "move", "task_id": "t1", "day": TODAY.isoformat()}
+    for url in ("/api/schedule/override", "/api/schedule/override/apply"):
+        body = client.post(url, json=payload).get_json()
+        assert body["changed"] is True
+        assert "needs a new time" in body["summary"]
+        assert "needs a time" in body["rebalance_offer"]
 
 
 def test_day_totals_are_recomputed_after_an_override(harness):

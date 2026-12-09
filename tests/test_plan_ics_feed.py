@@ -517,6 +517,44 @@ def test_timeline_move_reaches_subscribed_feed_with_same_uid(client, user_id, mo
 
 
 
+
+def test_moved_untimed_session_does_not_break_other_subscribed_events(client, user_id, monkeypatch):
+    import App
+    import notifications_glue
+    from intelliplan.api.next_action import _apply_to_schedule_data
+
+    monkeypatch.setattr(App, '_calendar_busy_by_date', lambda *args, **kwargs: {})
+    monkeypatch.setattr(notifications_glue, '_timezone_for', lambda uid: '')
+    day = date.today()
+    with App.app.app_context():
+        row = App.SavedSchedule.query.filter_by(user_id=user_id, is_active=True).one()
+        plan = json.loads(row.schedule_data)
+        block = plan['schedule'][0]['blocks'][0]
+        block.update(task_id='moved-task', duration_minutes=45)
+        plan['schedule'][0]['blocks'].append({
+            'block_id': 'keep', 'task_id': 'keep-task', 'assignment': 'Keep studying',
+            'duration_minutes': 30, 'time_slot': '5:00 PM - 5:30 PM'})
+        row.schedule_data = json.dumps(plan)
+        App.db.session.commit()
+    login(client, user_id)
+    path = feed_path(create(client)['urls'])
+    before = client.get(path)
+    assert before.status_code == 200
+    assert 'Bio reading' in before.get_data(as_text=True)
+    with App.app.app_context():
+        row = App.SavedSchedule.query.filter_by(user_id=user_id, is_active=True).one()
+        plan = _apply_to_schedule_data(json.loads(row.schedule_data), action='move',
+                                       task_id='moved-task', day=day, to_day=day + timedelta(days=1), minutes=0)
+        assert plan['schedule'][1]['blocks'][0]['unplaced'] is True
+        row.schedule_data = json.dumps(plan)
+        App.db.session.commit()
+    after = client.get(path, headers={'If-None-Match': before.headers['ETag']})
+    assert after.status_code == 200
+    assert 'Keep studying' in after.get_data(as_text=True)
+    assert 'Due: Poster' in after.get_data(as_text=True)
+    assert 'Bio reading' not in after.get_data(as_text=True)
+
+
 def test_shortened_session_updates_the_subscribed_feed_with_same_uid(client, user_id, monkeypatch):
     import App
     import notifications_glue

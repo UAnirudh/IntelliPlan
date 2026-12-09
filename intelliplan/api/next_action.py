@@ -269,7 +269,7 @@ def create_next_action_blueprint(deps: NextActionDeps) -> Blueprint:
             except ValueError:
                 return jsonify(status="error", error="invalid_session_time", saved=False,
                                message="This session's saved times need review before it can be shortened."), 409
-        return jsonify({"status": "ok", "changed": True, **outcome.to_dict()})
+        return jsonify({"status": "ok", "changed": True, **_override_details(outcome, action)})
 
     @bp.route("/api/schedule/override/apply", methods=["POST"])
     def override_apply():
@@ -358,7 +358,7 @@ def create_next_action_blueprint(deps: NextActionDeps) -> Blueprint:
             "saved": saved,
             "version": getattr(version, "version", None),
             "data": updated,
-            **outcome.to_dict(),
+            **_override_details(outcome, action),
         })
 
     # ── feasibility and history ──────────────────────────────────────
@@ -384,6 +384,17 @@ def create_next_action_blueprint(deps: NextActionDeps) -> Blueprint:
         return jsonify({"status": "ok", "versions": deps.versions_for(uid, limit)})
 
     return bp
+
+
+
+def _override_details(outcome, action):
+    details = outcome.to_dict()
+    if action == "move" and outcome.target_day is not None:
+        details["summary"] = (details.get("summary") or "") + (
+            " The moved session needs a new time before it appears on your calendar.")
+        if not details.get("rebalance_offer"):
+            details["rebalance_offer"] = "The moved session needs a time. Open your plan to reschedule it."
+    return details
 
 
 # ── schedule_data surgery ────────────────────────────────────────────
@@ -580,8 +591,9 @@ def _block_task(block: dict) -> str:
 
 def _unplace(block: dict) -> dict:
     out = dict(block)
-    for key in ("start_iso", "end_iso", "time_slot", "window_slot"):
+    for key in ("start_iso", "end_iso", "time_slot", "window_slot", "placed_label"):
         out.pop(key, None)
+    out["unplaced"] = True
     return out
 
 

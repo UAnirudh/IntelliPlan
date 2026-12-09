@@ -244,6 +244,15 @@ def run_width(browser, width):
         assert page.locator('.block-swatch[onpointerenter]').count() == 0
         assert page.locator('.day-blocks img').count() == 0
         assert not page.evaluate('Boolean(window.injected)'), 'Imported schedule color executed markup'
+        page.evaluate('''plan => {
+          const copy = structuredClone(plan);
+          copy.schedule[0].blocks.push({block_id: 'untimed', assignment: 'Needs placement',
+                                        duration_minutes: 30, unplaced: true});
+          renderSchedule(copy);
+        }''', PLAN)
+        expect(page.locator('#scheduleDays .time-block').filter(has_text='Needs placement')).to_contain_text('Needs a time')
+        page.evaluate('plan => renderSchedule(plan)', PLAN)
+        checks.append('A moved session without a clock time is clearly labeled')
         expect(page.locator('#calExportBtn')).to_have_text('Add to calendar')
         assert len(generated) == 1
         assert [row['id'] for row in generated[0]['assignments']] == ['11'], generated

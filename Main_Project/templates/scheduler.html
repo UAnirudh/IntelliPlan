@@ -2512,7 +2512,7 @@ function renderSchedule(data) {
                data-ip-block="${escapeText(JSON.stringify(block))}"
                role="button" tabindex="0"
                aria-label="Break, ${escapeText(schedFmtMinutes(block.duration_minutes))}">
-            <div class="time-slot">${escapeTimeSlot(block.time_slot || '')}</div>
+            <div class="time-slot">${block.unplaced && !block.time_slot ? 'Needs a time' : escapeTimeSlot(block.time_slot || '')}</div>
             <div class="block-content"><div class="block-title">Break</div></div>
             <div class="block-duration">${escapeText(schedFmtMinutes(block.duration_minutes))}</div>
           </div>` : `
@@ -2520,7 +2520,7 @@ function renderSchedule(data) {
                data-ip-block="${escapeText(JSON.stringify(block))}"
                role="button" tabindex="0"
                aria-label="Open details for ${escapeText(blockTitle(block))}">
-            <div class="time-slot">${escapeTimeSlot(block.time_slot || '')}</div>
+            <div class="time-slot">${block.unplaced && !block.time_slot ? 'Needs a time' : escapeTimeSlot(block.time_slot || '')}</div>
             <div class="block-content">
               <div class="block-title">${color ? `<span class="block-swatch" style="background:${color}"></span>` : ''}${escapeText(blockTitle(block))}${taskPartMeta(block)}</div>
               ${block.course ? `<div class="block-course">${escapeText(block.course)}</div>` : ''}
@@ -3260,7 +3260,7 @@ function renderIvBlock(b) {
   if (b.is_break) {
     return `
       <div class="iv-block is-break">
-        <div class="iv-time">${escapeTimeSlot(b.time_slot || '')}</div>
+        <div class="iv-time">${b.unplaced && !b.time_slot ? 'Needs a time' : escapeTimeSlot(b.time_slot || '')}</div>
         <div class="iv-block-body">
           <div class="iv-block-title"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><use href="#i-coffee"/></svg> Break</div>
           ${b.notes ? `<div class="iv-block-sub">${escapeText(b.notes)}</div>` : ''}
@@ -3280,7 +3280,7 @@ function renderIvBlock(b) {
     : '';
   return `
     <div class="iv-block ${s.done ? 'done' : ''}${b.conflict ? ' has-conflict' : ''}${b.unplaced ? ' unplaced' : ''}" data-block-id="${escapeText(b.block_id)}" tabindex="0" role="button" aria-label="Open checklist for ${escapeText(b.assignment || 'task')}">
-      <div class="iv-time">${escapeTimeSlot(b.time_slot || '')}</div>
+      <div class="iv-time">${b.unplaced && !b.time_slot ? 'Needs a time' : escapeTimeSlot(b.time_slot || '')}</div>
       <div class="iv-block-body">
         <div class="iv-block-title">${escapeText(blockTitle(b))}${taskPartMeta(b)}</div>
         <div class="iv-block-sub">${pills.map(p => `<span class="iv-meta">${p}</span>`).join('')}</div>
