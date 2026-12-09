@@ -430,6 +430,79 @@ def test_stale_event_does_not_claim_success(browser_page):
 
 
 @pytest.mark.parametrize("kind", ["move", "repeat"])
+@pytest.mark.parametrize("stale_status,latest_status", [(200, 200), (503, 200), (200, 503)])
+def test_changing_agenda_date_keeps_editing_locked_through_post_save_refresh(
+    browser_page, kind, stale_status, latest_status
+):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=event]").select_option("0")
+    path = "move" if kind == "move" else "series/interval"
+    page.evaluate("""({path, latestStatus}) => {
+      const original = window.fetch;
+      window.queryDates = [];
+      window.fetch = (url, options) => {
+        if (String(url).endsWith('/' + path)) {
+          return new Promise(resolve => { window.resolveWrite = resolve; });
+        }
+        if (String(url).endsWith('/events')) {
+          window.queryDates.push(JSON.parse(options.body).date);
+          if (window.queryDates.length === 1) {
+            return new Promise(resolve => { window.resolveStaleEvents = resolve; });
+          }
+          if (window.queryDates.length === 2 && latestStatus !== 200) {
+            return Promise.resolve(new Response(JSON.stringify({message: 'Refresh unavailable.'}), {status: latestStatus}));
+          }
+        }
+        return original(url, options);
+      };
+    }""", {"path": path, "latestStatus": latest_status})
+
+    if kind == "move":
+        page.locator("#eventEditorReview").click()
+        page.locator("#eventEditorSave").click()
+    else:
+        page.locator("#eventRepeatLoad").click()
+        page.locator("#eventRepeatReview").click()
+        page.locator("#eventRepeatSave").click()
+    page.wait_for_function("typeof window.resolveWrite === 'function'")
+
+    page.locator("#agendaDate").fill("2026-12-03")
+    page.locator("#agendaDate").fill("2026-12-04")
+    assert page.evaluate("window.queryDates") == []
+    assert page.locator("[name=event]").is_disabled()
+    assert page.locator("#eventEditorRefresh").is_disabled()
+
+    page.evaluate("window.resolveWrite(new Response(JSON.stringify({saved: true}), {status: 200}))")
+    page.wait_for_function("typeof window.resolveStaleEvents === 'function'")
+    assert page.evaluate("window.queryDates") == ["2026-12-04"]
+    page.locator("#agendaDate").fill("2026-12-05")
+    assert page.evaluate("window.queryDates") == ["2026-12-04"]
+    assert page.locator("[name=event]").is_disabled()
+    assert page.locator("#eventEditorRefresh").is_disabled()
+
+    page.evaluate("""status => {
+      const body = status === 200 ? {events: [{id: 'stale', title: 'Stale event'}]} : {message: 'Stale date unavailable.'};
+      window.resolveStaleEvents(new Response(JSON.stringify(body), {status}));
+    }""", stale_status)
+    expected_status = "Event updated." if kind == "move" else "Repeat interval updated."
+    if latest_status != 200:
+        subject = "Event" if kind == "move" else "Series"
+        expected_status = f"{subject} updated, but the event list could not refresh."
+    page.locator("#eventEditorStatus").get_by_text(expected_status, exact=True).wait_for()
+    assert page.evaluate("window.queryDates") == ["2026-12-04", "2026-12-05"]
+    assert not page.get_by_role("option", name="Stale event", exact=False).count()
+    if latest_status != 200:
+        assert page.locator("[name=event]").is_disabled()
+        page.locator("#eventEditorRefresh").click()
+        page.wait_for_function("document.querySelector('[name=event]').options.length === 2")
+        assert page.evaluate("window.queryDates") == ["2026-12-04", "2026-12-05", "2026-12-05"]
+    assert page.locator("[name=event]").is_enabled()
+    assert page.locator("[name=event]").input_value() == ""
+    assert not calls
+
+
+@pytest.mark.parametrize("kind", ["move", "repeat"])
 @pytest.mark.parametrize("failure", ["provider", "network"])
 def test_unconfirmed_write_requires_a_successful_event_refresh(browser_page, kind, failure):
     page, calls = browser_page

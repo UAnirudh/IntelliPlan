@@ -54,6 +54,7 @@
   const fields = form.elements;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   let accounts = [], events = [], generation = 0, reviewed = null, busy = false;
+  let saving = false;
   let seriesGeneration = 0, series = null, repeatDraft = null;
   let seriesTimeDraft = null, seriesDaysDraft = null;
   let requiresRefresh = false, lastLoadedDate = null;
@@ -91,7 +92,8 @@
     if (requiresRefresh || !item || item.event_type && !['default', 'singleInstance', 'occurrence', 'exception'].includes(item.event_type)) return false;
     return item.all_day ? !!allDayRange(item) : !!eventDate(item.start, account().provider) && !!eventDate(item.end, account().provider);
   }
-  function setBusy(value) {
+  function setBusy(loading) {
+    const value = saving || loading;
     busy = value;
     const editable = canReview();
     review.disabled = restore.disabled = value || !editable;
@@ -437,10 +439,11 @@
   });
   fields.event.addEventListener('change', chooseEvent);
   refresh.addEventListener('click', () => { if (!busy) { setBusy(true); loadEvents(); } });
-  day.addEventListener('change', () => { if (panel.open && fields.calendar.value) loadEvents(); });
-  document.addEventListener('scheduler:agenda-date-selected', () => {
-    if (panel.open && fields.calendar.value) loadEvents();
-  });
+  function reloadForAgendaDate() {
+    if (!saving && panel.open && fields.calendar.value) loadEvents();
+  }
+  day.addEventListener('change', reloadForAgendaDate);
+  document.addEventListener('scheduler:agenda-date-selected', reloadForAgendaDate);
   document.addEventListener('scheduler:choose-calendar-event', () => {
     if (busy) return;
     if (!accounts.length) loadAccounts();
@@ -453,9 +456,7 @@
   });
   ['agendaPrev', 'agendaNext', 'agendaToday'].forEach(id => {
     const button = document.getElementById(id);
-    if (button) button.addEventListener('click', () => {
-      if (panel.open && fields.calendar.value) loadEvents();
-    });
+    if (button) button.addEventListener('click', reloadForAgendaDate);
   });
   fields.start.addEventListener('input', resetReview);
   fields.end.addEventListener('input', resetReview);
@@ -520,25 +521,29 @@
       save.focus();
     } catch (error) { resetReview(); status.textContent = error.message; }
   });
-  save.addEventListener('click', async () => {
-    if (!reviewed || busy) return;
-    const change = reviewed;
+  async function saveChange(path, change, savingMessage, savedMessage, subject) {
+    if (!change || busy) return;
+    saving = true;
     setBusy(true);
-    status.textContent = 'Saving the selected event…';
+    status.textContent = savingMessage;
     try {
-      const data = await read('move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) });
-      resetReview();
+      const data = await read(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) });
       const refreshed = await loadEvents();
-      status.textContent = data.reconnect_required ? 'Event updated. Reconnect your calendar before the next change.' :
-        refreshed ? 'Event updated.' : 'Event updated, but the event list could not refresh.';
+      status.textContent = data.reconnect_required ? subject + ' updated. Reconnect your calendar before the next change.' :
+        refreshed ? savedMessage : subject + ' updated, but the event list could not refresh.';
       document.dispatchEvent(new CustomEvent('scheduler:calendar'));
     } catch (error) {
       requiresRefresh = true;
       resetReview();
       resetSeries();
       status.textContent = error.message + ' Refresh events before trying again.';
+    } finally {
+      saving = false;
+      setBusy(false);
     }
-    finally { setBusy(false); }
+  }
+  save.addEventListener('click', () => {
+    saveChange('move', reviewed, 'Saving the selected event…', 'Event updated.', 'Event');
   });
   repeatLoad.addEventListener('click', async () => {
     if (busy || !hasSelection(fields.event) || !canReview()) return;
@@ -689,23 +694,9 @@
     status.textContent = 'Review the repeat change, then confirm.';
     repeatSave.focus();
   });
-  repeatSave.addEventListener('click', async () => {
-    if (!repeatDraft || busy) return;
-    const change = repeatDraft, isNew = !!series.is_new;
-    setBusy(true);
-    status.textContent = 'Saving the repeat change…';
-    try {
-      const data = await read('series/interval', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) });
-      const refreshed = await loadEvents();
-      status.textContent = data.reconnect_required ? 'Series updated. Reconnect your calendar before the next change.' :
-        refreshed ? (isNew ? 'Repeating series created.' : 'Repeat interval updated.') : 'Series updated, but the event list could not refresh.';
-      document.dispatchEvent(new CustomEvent('scheduler:calendar'));
-    } catch (error) {
-      requiresRefresh = true;
-      resetReview();
-      resetSeries();
-      status.textContent = error.message + ' Refresh events before trying again.';
-    } finally { setBusy(false); }
+  repeatSave.addEventListener('click', () => {
+    saveChange('series/interval', repeatDraft, 'Saving the repeat change…',
+      series && series.is_new ? 'Repeating series created.' : 'Repeat interval updated.', 'Series');
   });
   [seriesStart, seriesDuration].forEach(input => input.addEventListener('input', () => {
     seriesTimeDraft = null;
@@ -731,23 +722,8 @@
     status.textContent = 'Review the series time, then confirm.';
     seriesTimeSave.focus();
   });
-  seriesTimeSave.addEventListener('click', async () => {
-    if (!seriesTimeDraft || busy) return;
-    const change = seriesTimeDraft;
-    setBusy(true);
-    status.textContent = 'Saving the series time…';
-    try {
-      const data = await read('series/time', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) });
-      const refreshed = await loadEvents();
-      status.textContent = data.reconnect_required ? 'Series updated. Reconnect your calendar before the next change.' :
-        refreshed ? 'Series time updated.' : 'Series updated, but the event list could not refresh.';
-      document.dispatchEvent(new CustomEvent('scheduler:calendar'));
-    } catch (error) {
-      requiresRefresh = true;
-      resetReview();
-      resetSeries();
-      status.textContent = error.message + ' Refresh events before trying again.';
-    } finally { setBusy(false); }
+  seriesTimeSave.addEventListener('click', () => {
+    saveChange('series/time', seriesTimeDraft, 'Saving the series time…', 'Series time updated.', 'Series');
   });
   seriesDays.addEventListener('input', () => {
     seriesDaysDraft = null;
@@ -772,22 +748,7 @@
     status.textContent = 'Review the series length, then confirm.';
     seriesDaysSave.focus();
   });
-  seriesDaysSave.addEventListener('click', async () => {
-    if (!seriesDaysDraft || busy) return;
-    const change = seriesDaysDraft;
-    setBusy(true);
-    status.textContent = 'Saving the series length…';
-    try {
-      const data = await read('series/days', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) });
-      const refreshed = await loadEvents();
-      status.textContent = data.reconnect_required ? 'Series updated. Reconnect your calendar before the next change.' :
-        refreshed ? 'Series length updated.' : 'Series updated, but the event list could not refresh.';
-      document.dispatchEvent(new CustomEvent('scheduler:calendar'));
-    } catch (error) {
-      requiresRefresh = true;
-      resetReview();
-      resetSeries();
-      status.textContent = error.message + ' Refresh events before trying again.';
-    } finally { setBusy(false); }
+  seriesDaysSave.addEventListener('click', () => {
+    saveChange('series/days', seriesDaysDraft, 'Saving the series length…', 'Series length updated.', 'Series');
   });
 }());
