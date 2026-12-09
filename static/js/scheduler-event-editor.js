@@ -84,6 +84,7 @@
     fields.account.disabled = value || !accounts.length;
     fields.calendar.disabled = value || fields.calendar.options.length <= 1;
     fields.event.disabled = value || fields.event.options.length <= 1;
+    fields.eventSearch.disabled = value || !events.length;
     refresh.disabled = value || !hasSelection(fields.account) || !fields.calendar.value;
     const hasEvent = hasSelection(fields.event) && !!selected();
     const isAllDay = hasEvent && !!selected().all_day;
@@ -111,6 +112,25 @@
     select.replaceChildren(new Option(prompt, ''));
     rows.forEach((row, i) => select.add(new Option(label(row), String(i))));
     select.disabled = !rows.length;
+  }
+  function renderEvents() {
+    const query = fields.eventSearch.value.trim().toLocaleLowerCase();
+    const provider = account().provider;
+    fields.event.replaceChildren(new Option('Choose an event', ''));
+    let count = 0;
+    events.forEach((row, index) => {
+      const start = eventDate(row.start, provider), end = eventDate(row.end, provider);
+      const range = row.all_day && allDayRange(row);
+      const when = range ? 'All day, ' + range.first + (range.last === range.first ? '' : ' through ' + range.last) :
+        start ? start.toLocaleString() + (end ? ' to ' + end.toLocaleString() : '') : 'Unsupported time';
+      const label = row.title + ' · ' + when;
+      if (!label.toLocaleLowerCase().includes(query)) return;
+      fields.event.add(new Option(label, String(index)));
+      count++;
+    });
+    status.textContent = !events.length ? 'No events in these seven days.' :
+      query && !count ? 'No events match your search.' :
+      query ? count + (count === 1 ? ' event matches.' : ' events match.') : '';
   }
   function localValue(date) {
     const pad = n => String(n).padStart(2, '0');
@@ -186,6 +206,8 @@
     const request = ++generation;
     resetReview();
     resetSeries();
+    events = [];
+    fields.eventSearch.value = '';
     placeholder(fields.account, 'Loading accounts…');
     placeholder(fields.calendar, 'Choose an account');
     placeholder(fields.event, 'Choose a calendar');
@@ -209,6 +231,8 @@
     const request = ++generation;
     resetReview();
     resetSeries();
+    events = [];
+    fields.eventSearch.value = '';
     placeholder(fields.calendar, 'Loading calendars…');
     placeholder(fields.event, 'Choose a calendar');
     clearEventFields();
@@ -234,6 +258,7 @@
     resetReview();
     resetSeries();
     events = [];
+    fields.eventSearch.value = '';
     lastLoadedDate = null;
     placeholder(fields.event, 'Loading events…');
     clearEventFields();
@@ -252,12 +277,7 @@
       events = data.events || [];
       lastLoadedDate = query.date;
       requiresRefresh = false;
-      appendOptions(fields.event, 'Choose an event', events, row => {
-        const start = eventDate(row.start, item.provider);
-        const range = row.all_day && allDayRange(row);
-        return row.title + ' · ' + (range ? 'All day, ' + range.first : start ? start.toLocaleString() : 'Unsupported time');
-      });
-      status.textContent = events.length ? '' : 'No events in these seven days.';
+      renderEvents();
       return true;
     } catch (error) {
       if (request === generation) {
@@ -380,6 +400,14 @@
   });
   fields.account.addEventListener('change', loadCalendars);
   fields.calendar.addEventListener('change', loadEvents);
+  fields.eventSearch.addEventListener('input', () => {
+    if (busy || !events.length) return;
+    resetReview();
+    resetSeries();
+    clearEventFields();
+    renderEvents();
+    setBusy(false);
+  });
   fields.event.addEventListener('change', chooseEvent);
   refresh.addEventListener('click', () => { if (!busy) { setBusy(true); loadEvents(); } });
   day.addEventListener('change', () => { if (panel.open && fields.calendar.value) loadEvents(); });

@@ -13,7 +13,7 @@ HTML = """<!doctype html><html><body>
 <input id="agendaDate" value="2026-12-02" type="date">
 <button id="agendaPrev">Previous</button><button id="agendaNext">Next</button><button id="agendaToday">Today</button>
 <details id="eventEditor"><summary>Edit</summary><form id="eventEditorForm">
-<select name="account"></select><select name="calendar"></select><select name="event"></select>
+<select name="account"></select><select name="calendar"></select><input name="eventSearch" type="search" disabled><select name="event"></select>
 <button id="eventEditorRefresh" type="button">Refresh events</button>
 <div id="eventEditorTimedFields"><input name="start" type="datetime-local" required><input name="end" type="datetime-local" required></div>
 <div id="eventEditorAllDayFields" hidden><input name="firstDay" type="date" required disabled><input name="lastDay" type="date" required disabled></div>
@@ -113,6 +113,41 @@ def test_multiple_calendars_require_selection(browser_page):
     assert page.locator("[name=calendar]").input_value() == ""
     assert page.locator("[name=event]").input_value() == ""
     assert not calls
+
+
+
+def test_search_keeps_original_identity_and_requires_reselection(browser_page):
+    page, calls = browser_page
+    entries = [
+        {"id": "first", "version": '"first-v"', "title": "Biology",
+         "start": {"dateTime": "2026-12-02T14:00:00-08:00"}, "end": {"dateTime": "2026-12-02T15:00:00-08:00"}},
+        {"id": "second", "version": '"second-v"', "title": "Chemistry",
+         "start": {"dateTime": "2026-12-02T14:00:00-08:00"}, "end": {"dateTime": "2026-12-02T15:30:00-08:00"}},
+        {"id": "third", "version": '"third-v"', "title": "Chemistry",
+         "start": {"dateTime": "2026-12-03T14:00:00-08:00"}, "end": {"dateTime": "2026-12-03T15:00:00-08:00"}},
+    ]
+    page.route("**/api/calendar/editor/events", lambda route: route.fulfill(
+        content_type="application/json", body=json.dumps({"events": entries})))
+    page.locator("summary").click()
+    page.locator("[name=eventSearch]").fill("cHeMiStRy")
+    assert page.locator("[name=event] option").count() == 3
+    assert page.locator("[name=event]").input_value() == ""
+    page.locator("[name=event]").select_option("1")
+    page.locator("#eventEditorReview").click()
+    assert page.locator("#eventEditorSave").is_visible()
+    page.locator("[name=eventSearch]").fill("no such event")
+    assert page.locator("#eventEditorSave").is_hidden()
+    assert page.locator("#eventEditorReview").is_disabled()
+    assert page.locator("[name=event]").is_disabled()
+    assert "No events match" in page.locator("#eventEditorStatus").inner_text()
+    page.locator("[name=eventSearch]").fill("chemistry")
+    assert page.locator("[name=event]").input_value() == ""
+    page.locator("[name=event]").select_option("1")
+    page.locator("#eventEditorReview").click()
+    page.locator("#eventEditorSave").click()
+    page.locator("#eventEditorStatus").get_by_text("Event updated.").wait_for()
+    assert len(calls) == 1
+    assert calls[0]["event"] == "second" and calls[0]["version"] == '"second-v"'
 
 
 def test_review_precedes_one_selected_occurrence_write(browser_page):
