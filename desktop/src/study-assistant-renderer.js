@@ -23,6 +23,7 @@ function feedback(message = '', error = false, signIn = false) {
 
 function updateControls() {
   $('send').disabled = busy || Boolean(recording) || !question.value.trim();
+  $('resume-chat').disabled = busy || Boolean(recording);
   $('mic').disabled = busy || Boolean(clip) || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder;
   $('screen').disabled = busy || Boolean(recording) || !navigator.mediaDevices?.getDisplayMedia;
   $('mic').setAttribute('aria-pressed', String(Boolean(recording)));
@@ -63,6 +64,7 @@ function showProblem(result) {
 function addTurn(speaker, message) {
   const entry = document.createElement('article');
   entry.className = 'turn';
+  entry.dataset.role = speaker === 'You' ? 'user' : 'assistant';
   const heading = document.createElement('h3');
   heading.textContent = speaker;
   const content = document.createElement('p');
@@ -353,6 +355,18 @@ $('cancel-source').addEventListener('click', () => {
   updateControls();
 });
 $('remove-snapshot').addEventListener('click', () => { removeScreenshot(); feedback(); });
+$('resume-chat').addEventListener('click', () => run(async () => {
+  feedback('Loading your recent chat…');
+  const result = await assistant.recentChat();
+  if (result.error) { showProblem(result); return; }
+  if (!result.messages?.length) {
+    feedback('No saved chat found. Start a new question here.');
+    return;
+  }
+  for (const message of result.messages) addTurn(message.role === 'user' ? 'You' : 'Plani', message.content);
+  feedback('Recent chat loaded.');
+  question.focus();
+}));
 $('discard-voice').addEventListener('click', () => { discardClip(); feedback(); });
 $('refresh-session').addEventListener('click', refreshPlan);
 $('close').addEventListener('click', () => assistant.close());

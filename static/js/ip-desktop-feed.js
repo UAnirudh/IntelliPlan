@@ -41,6 +41,12 @@
   }
 
   async function poll() {
+    // New desktop builds have one lightweight background poller. Older
+    // builds retain this page-based fallback, as does a running app while
+    // the background window is unable to load.
+    if (!bridge.isReminderWorker && typeof bridge.backgroundReminders === 'function') {
+      try { if (await bridge.backgroundReminders()) return; } catch (error) { /* fall back */ }
+    }
     let data;
     try {
       const id = installId();
@@ -59,7 +65,7 @@
       /* Marked before showing: two windows polling at once would otherwise
          both raise it. */
       known.add(item.id); seen.push(item.id); changed = true;
-      try { bridge.notify({ title: item.title, body: item.body, url: item.url }); }
+      try { bridge.notify({ id: item.id, title: item.title, body: item.body, url: item.url }); }
       catch (error) { console.warn('[desktop-feed] notify failed:', error); }
     }
     if (changed) saveSeen(seen);
@@ -67,4 +73,7 @@
 
   setTimeout(() => { poll(); setInterval(poll, POLL_MS); }, FIRST_MS);
   window.IPDesktopFeed = { poll };
+  if (bridge.isReminderWorker && typeof bridge.reminderWorkerReady === 'function') {
+    Promise.resolve(bridge.reminderWorkerReady()).catch(() => {});
+  }
 })();

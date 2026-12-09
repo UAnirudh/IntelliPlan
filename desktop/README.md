@@ -12,10 +12,23 @@ The web app is rendered in the window, but these only exist here:
 | --- | --- |
 | **OS notifications** | The desktop app checks upcoming reminders while its process is running, even when its window is hidden in the tray. Explicitly quitting the app stops those checks. |
 | **Tray "up next"** | The next scheduled session is visible without opening anything. Refreshes every minute and on wake from sleep. |
-| **Global shortcuts** | `Ctrl/Cmd+Shift+S` starts a study session from any application; `Ctrl/Cmd+Shift+A` opens quick add ("chem quiz fri") and says where the task landed in your plan. Both are also in the tray menu. |
+| **Global shortcuts** | `Ctrl/Cmd+Shift+S` opens Active Study from any application; `Ctrl/Cmd+Shift+A` opens quick add ("chem quiz fri") and says where the task landed in your plan. Both are also in the tray menu. |
 | **Persistent session** | Sign in once. The session survives quitting and restarting. |
 | **Offline handling** | A dropped connection shows a real message and reconnects, not Chromium's error page. |
 | **Deep links** | `intelliplan://active` opens straight to the session screen. |
+
+## Study Assistant
+
+The Study Bar appears at the top of the screen. Click it to open the assistant,
+or hide it from the tray. The panel can start the next planned session and
+pause, resume, or finish a session it started. Ask Plani a question or continue
+your recent saved chat. You can record a short question or select a window or
+display for a screenshot; review the capture before sending it.
+
+The `Ctrl+Shift+Space` shortcut (`Command+Shift+Space` on macOS) is optional
+and can be enabled from the tray or app menu. Reminders are checked while the
+app is running, including when the full window is closed. They stop when the
+app quits and do not wake a sleeping computer.
 
 ## Running it
 
@@ -48,7 +61,7 @@ start automatically by macOS.
 ## Building installers
 
 ```bash
-npm run dist:win      # NSIS installer + portable exe (x64, arm64)
+npm run dist:win      # x64 NSIS installer + ARM64 portable ZIP
 npm run dist:mac      # dmg + zip (Intel, Apple Silicon)
 npm run dist:linux    # AppImage, deb, rpm (x64, arm64)
 ```
@@ -64,9 +77,9 @@ on their own runners and attaches the installers to a GitHub Release.
 
 ```bash
 npm version patch --no-git-tag-version   # bump desktop/package.json
-git commit -am "chore(desktop): 1.0.1"
-git tag -a desktop-v1.0.1 -m "IntelliPlan desktop 1.0.1"
-git push origin main desktop-v1.0.1
+git commit -am "chore(desktop): 1.0.2"
+git tag -a desktop-v1.0.2 -m "IntelliPlan desktop 1.0.2"
+git push origin main desktop-v1.0.2
 ```
 
 The tag prefix matters: `desktop_releases.py` only considers tags starting

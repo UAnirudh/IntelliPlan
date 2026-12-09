@@ -22,6 +22,14 @@ function text(value, length) {
   return typeof value === 'string' ? value.slice(0, length) : '';
 }
 
+function safeRecentMessages(data) {
+  if (!Array.isArray(data?.messages)) return [];
+  return data.messages.filter(message =>
+    (message?.role === 'user' || message?.role === 'assistant') &&
+    typeof message.content === 'string' && message.content.trim() && message.content.length <= 20_000
+  ).slice(-16).map(message => ({ role: message.role, content: message.content }));
+}
+
 function makeStudyAssistant({
   origin, userAgent, openActive, openTutor, openLogin, openPlanner = () => {}, openApp = () => {}, hideBar = () => {},
 }) {
@@ -43,7 +51,7 @@ function makeStudyAssistant({
     const centerX = anchorX ?? workArea.x + workArea.width / 2;
     const compact = mode === 'bar';
     const width = Math.min(compact ? 246 : 426, workArea.width);
-    const panelHeights = { compact: 472, session: 552, expanded: 650 };
+    const panelHeights = { compact: 536, session: 570, expanded: 650 };
     const height = Math.min(compact ? 40 : panelHeights[layout] || panelHeights.compact, workArea.height);
     return {
       x: Math.round(Math.min(workArea.x + workArea.width - width,
@@ -355,6 +363,24 @@ function makeStudyAssistant({
     if (action === 'pause' || action === 'resume') return updateManaged(action);
     if (action === 'complete' || action === 'end') return updateManaged('finish', action === 'complete');
     return { error: 'Choose a study session action.' };
+  });
+
+  localHandler('recent-chat', async (state) => {
+    if (state.answerPending || state.conversationId) return { error: 'The current chat is already open.' };
+    state.answerPending = true;
+    const { signal } = state.lifecycle;
+    try {
+      const result = await api(state, '/api/tutor/memory');
+      if (signal.aborted || result.error) return result;
+      const messages = safeRecentMessages(result);
+      if (!Number.isSafeInteger(result.conversation_id) || result.conversation_id <= 0 || !messages.length) {
+        return { messages: [] };
+      }
+      state.conversationId = result.conversation_id;
+      return { messages };
+    } finally {
+      if (!signal.aborted) state.answerPending = false;
+    }
   });
 
   localHandler('ask', async (state, payload) => {

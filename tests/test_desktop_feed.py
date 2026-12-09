@@ -29,6 +29,16 @@ def client():
     App.limiter.enabled = True
 
 
+def test_reminder_worker_assets_are_served_without_sign_in(client):
+    page = client.get("/static/desktop-reminders.html")
+    assert page.status_code == 200
+    assert b"default-src 'none'" in page.data
+    assert b'/static/js/ip-desktop-feed.js' in page.data
+    script = client.get('/static/js/ip-desktop-feed.js')
+    assert script.status_code == 200
+    assert b'reminderWorkerReady' in script.data
+
+
 def _make_user(email: str) -> int:
     with App.app.app_context():
         delete_identities_for(User.query.filter_by(email=email))

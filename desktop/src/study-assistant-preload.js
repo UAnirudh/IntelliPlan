@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('studyAssistant', {
   startStudy: () => call('start-study'),
   updateStudy: action => call('update-study', action),
   ask: (question, image) => call('ask', { question, image }),
+  recentChat: () => call('recent-chat'),
   beginAudio: () => call('begin-audio'),
   endAudio: () => call('end-audio'),
   transcribe: (mime, bytes) => call('transcribe', { mime, bytes }),

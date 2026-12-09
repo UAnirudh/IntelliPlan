@@ -1,13 +1,32 @@
 * { box-sizing: border-box; }
-:root { font: 12px/1.2 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; }
+:root {
+  color-scheme: light dark;
+  font: 12px/1.2 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --bar-bg: #f8f9fa;
+  --bar-fg: #212529;
+  --bar-border: #cfd6df;
+  --bar-muted: #5c6877;
+  --bar-accent: #285ca8;
+  --bar-hover: #e9edf3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bar-bg: #1a1c20;
+    --bar-fg: #f2f4f8;
+    --bar-border: #3b434e;
+    --bar-muted: #b4bdca;
+    --bar-accent: #b7d0fa;
+    --bar-hover: #2c333e;
+  }
+}
 body {
   display: flex;
   margin: 3px 4px;
   height: 33px;
   align-items: center;
-  background: #161b20;
-  color: #f5fafc;
-  border: 1px solid #353b40;
+  background: var(--bar-bg);
+  color: var(--bar-fg);
+  border: 1px solid var(--bar-border);
   border-radius: 20px;
   box-shadow: 0 2px 5px #05080b4d;
 }
@@ -19,8 +38,8 @@ button {
   cursor: pointer;
   font: inherit;
 }
-button:hover { background: #ffffff14; }
-button:focus-visible { outline: 2px solid #c8dfff; outline-offset: -2px; }
+button:hover { background: var(--bar-hover); }
+button:focus-visible { outline: 2px solid var(--bar-accent); outline-offset: -2px; }
 #expand {
   flex: 1;
   display: flex;
@@ -33,9 +52,9 @@ button:focus-visible { outline: 2px solid #c8dfff; outline-offset: -2px; }
   border-radius: 15px;
 }
 #expand span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-.mark { fill: #c3dcff; width: 18px; height: 18px; flex: 0 0 auto; }
+.mark { fill: var(--bar-accent); width: 18px; height: 18px; flex: 0 0 auto; }
 .chevron { margin-left: auto; }
-.chevron, #hide svg, #open-app svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.45; stroke-linecap: round; stroke-linejoin: round; color: #a9b9c8; flex: 0 0 auto; }
+.chevron, #hide svg, #open-app svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.45; stroke-linecap: round; stroke-linejoin: round; color: var(--bar-muted); flex: 0 0 auto; }
 #open-app, #hide { display: grid; place-items: center; width: 28px; margin-right: 2px; border-radius: 50%; }
 
 .drag-handle {
@@ -54,5 +73,5 @@ button:focus-visible { outline: 2px solid #c8dfff; outline-offset: -2px; }
   width: 2px;
   height: 12px;
   border-radius: 2px;
-  background: #677481;
+  background: var(--bar-muted);
 }

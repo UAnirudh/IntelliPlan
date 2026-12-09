@@ -30,6 +30,7 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const updater = require('./updater');
 const { makeStudyAssistant } = require('./study-assistant');
+const { makeReminderWorker } = require('./reminder-worker');
 const { getLoginStartupStatus, isBackgroundLoginLaunch, setLoginStartup } = require('./login-startup');
 
 // ── Configuration ───────────────────────────────────────────────────
@@ -66,6 +67,8 @@ const studyAssistant = makeStudyAssistant({
   openApp: showWindow,
   hideBar: () => setStudyBar(false),
 });
+const reminderWorker = makeReminderWorker({ BrowserWindow, origin: targetOrigin, userAgent,
+  preloadPath: path.join(__dirname, 'reminder-preload.js') });
 
 // ── Tiny settings store ─────────────────────────────────────────────
 // A few kilobytes of JSON in userData. Deliberately not a dependency:
@@ -281,9 +284,9 @@ function attachNavigationGuards(win) {
   // Permission requests: grant only what the product genuinely uses, and
   // deny the rest outright rather than forwarding an OS prompt for something
   // the app never asked for.
-  win.webContents.session.setPermissionRequestHandler((_wc, permission, callback) => {
+  win.webContents.session.setPermissionRequestHandler((wc, permission, callback) => {
     const allowed = ['notifications', 'media', 'clipboard-sanitized-write', 'fullscreen'];
-    callback(allowed.includes(permission));
+    callback(wc === win.webContents && allowed.includes(permission));
   });
 }
 
@@ -605,10 +608,30 @@ function notifyUpdateReady() {
 
 // ── Native notifications ────────────────────────────────────────────
 
-ipcMain.handle('notify', (_event, payload) => {
+function fromMainApp(event) {
+  try {
+    return Boolean(mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents &&
+      event.senderFrame === event.sender.mainFrame && new URL(event.senderFrame.url).origin === targetOrigin());
+  } catch { return false; }
+}
+
+function fromReminderWorker(event) {
+  try {
+    return reminderWorker.owns(event.sender) && event.senderFrame === event.sender.mainFrame &&
+      event.senderFrame.url === reminderWorker.target();
+  } catch { return false; }
+}
+
+ipcMain.handle('app:reminder-worker-active', event => fromMainApp(event) && reminderWorker.isReady());
+ipcMain.handle('app:reminder-worker-ready', event => fromReminderWorker(event) && reminderWorker.markReady(event.sender));
+
+const recentReminderIds = new Set();
+ipcMain.handle('notify', (event, payload) => {
+  if (!fromMainApp(event) && !fromReminderWorker(event)) return false;
   if (!Notification.isSupported()) return false;
-  const { title, body, url } = payload || {};
+  const { title, body, url, id } = payload || {};
   if (!title && !body) return false;
+  if (Number.isSafeInteger(id) && id > 0 && recentReminderIds.has(id)) return true;
 
   const notification = new Notification({
     title: String(title || 'IntelliPlan').slice(0, 120),
@@ -625,6 +648,10 @@ ipcMain.handle('notify', (_event, payload) => {
   });
 
   notification.show();
+  if (Number.isSafeInteger(id) && id > 0) {
+    recentReminderIds.add(id);
+    if (recentReminderIds.size > 300) recentReminderIds.delete(recentReminderIds.values().next().value);
+  }
   return true;
 });
 
@@ -832,6 +859,10 @@ if (!app.requestSingleInstanceLock()) {
       globalShortcut.register(SHORTCUT_STUDY_ASSISTANT, studyAssistant.toggle);
     }
     createTray();
+    // The reminder renderer shares the authenticated session and storage,
+    // but loads only the small reminder poller rather than the full app.
+    session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+    if (tray) reminderWorker.start();
     if (!backgroundLoginLaunch || !tray) createWindow();
     buildMenu();
     studyAssistant.setBar(readSetting('studyBar') !== false);
@@ -860,6 +891,7 @@ if (!app.requestSingleInstanceLock()) {
     // tray so "up next" is not yesterday's answer.
     powerMonitor.on('resume', () => {
       studyAssistant.restoreBar();
+      reminderWorker.reload();
       setTimeout(pollNext, 3_000);
     });
     powerMonitor.on('lock-screen', studyAssistant.suspend);
@@ -873,6 +905,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('before-quit', () => {
     quitting = true;
+    reminderWorker.destroy();
     studyAssistant.suspend();
   });
 

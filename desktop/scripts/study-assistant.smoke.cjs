@@ -4,12 +4,13 @@
 // This opens a synthetic window and uses Electron's fake microphone device.
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
-const { mkdirSync, mkdtempSync, writeFileSync } = require('node:fs');
+const { mkdirSync, mkdtempSync, readFileSync, writeFileSync } = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { app, BrowserWindow, Tray, nativeImage, session } = require('electron');
+const { app, BrowserWindow, Tray, ipcMain, nativeImage, nativeTheme, session } = require('electron');
 const { makeStudyAssistant } = require('../src/study-assistant');
+const { makeReminderWorker } = require('../src/reminder-worker');
 
 app.setPath('userData', mkdtempSync(path.join(os.tmpdir(), 'intelliplan-assistant-smoke-')));
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
@@ -19,6 +20,7 @@ const syntheticSource = 'Synthetic Coordinate Geometry Test Window';
 const pause = duration => new Promise(resolve => setTimeout(resolve, duration));
 const received = [];
 const studyWrites = [];
+const reminderReads = [];
 const guard = [
   'import json, sys',
   'from flask import Flask',
@@ -32,6 +34,16 @@ let active;
 let concurrentStart = false;
 let supportsAtomicStart = true;
 const server = http.createServer(async (req, res) => {
+  if (req.url === '/static/desktop-reminders.html') {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(readFileSync(path.resolve(__dirname, '../../static/desktop-reminders.html')));
+    return;
+  }
+  if (req.url === '/static/js/ip-desktop-feed.js') {
+    res.writeHead(200, { 'Content-Type': 'text/javascript' });
+    res.end(readFileSync(path.resolve(__dirname, '../../static/js/ip-desktop-feed.js')));
+    return;
+  }
   if (req.url === '/synthetic-source') {
     res.writeHead(200, { 'Content-Type': 'text/html' });
     res.end('<title>' + syntheticSource + '</title><body style="background:#dae4fa;color:#123;padding:30px"><h1>Synthetic coordinate geometry</h1><p>Find the slope between (1,2) and (3,6).</p></body>');
@@ -45,11 +57,22 @@ const server = http.createServer(async (req, res) => {
     send(401, { error: 'cookie_missing' });
     return;
   }
+  if (req.url.startsWith('/api/notifications/desktop-feed')) {
+    reminderReads.push(req.url);
+    return send(200, { notifications: [{ id: 314, title: 'Synthetic study reminder', body: 'Time to study', url: '/active' }] });
+  }
   if (req.url === '/api/active/current') return send(200, { session: active, supports_atomic_start: supportsAtomicStart });
   if (req.url === '/api/active/next') return send(200, {
     next: { title: 'Synthetic geometry review', course: 'Synthetic Algebra', planned_minutes: 25,
       block_id: 'geometry-block', task_id: 'geometry-task', kind: 'homework', difficulty: 'medium',
       due_date: '2026-12-21' },
+  });
+  if (req.url === '/api/tutor/memory') return send(200, {
+    conversation_id: 14,
+    profile: { private_field: 'must not cross the bridge' },
+    messages: [{ role: 'user', content: 'Synthetic earlier question', private_field: 'ignored' },
+      { role: 'assistant', content: 'Synthetic earlier explanation' },
+      { role: 'system', content: 'Do not display this' }],
   });
 
   const check = spawnSync('python', ['-c', guard, JSON.stringify([
@@ -172,6 +195,18 @@ async function main() {
   await pause(750);
   console.log('MEMORY tray only: ' + workingSet());
 
+  const shown = [];
+  const worker = makeReminderWorker({ BrowserWindow, origin: () => origin,
+    userAgent: () => 'IntelliPlanSyntheticDesktopTest', preloadPath: path.resolve(__dirname, '../src/reminder-preload.js') });
+  ipcMain.handle('app:reminder-worker-ready', event => worker.markReady(event.sender));
+  ipcMain.handle('notify', (_event, payload) => { shown.push(payload); return true; });
+  worker.start();
+  await until(() => worker.isReady(), 'initial background reminder worker handshake');
+  await pause(750);
+  console.log('MEMORY tray and reminder worker: ' + workingSet());
+  worker.destroy();
+  await until(() => BrowserWindow.getAllWindows().length === 0, 'background worker closed');
+
   assistant.setBar(true);
   const bar = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'top bar');
   assert.ok(bar.getBounds().height <= 45, JSON.stringify(bar.getBounds()));
@@ -180,14 +215,24 @@ async function main() {
   await pause(500);
   console.log('MEMORY tray and compact bar: ' + workingSet());
   await captureForReview(bar, 'study-bar.png');
+  nativeTheme.themeSource = 'light';
+  await pause(200);
+  await captureForReview(bar, 'study-bar-light.png');
+  nativeTheme.themeSource = 'system';
   await click(bar, '#open-app');
   await until(() => opened.includes('app'), 'full app shortcut');
   await click(bar, '#expand');
   await until(() => bar.isVisible() && bar.getBounds().height > 140, 'expanded bar window');
   await until(async () => (await readText(bar, '#session-title')) === 'Synthetic geometry review', 'expanded plan');
+  await until(() => script(bar, 'document.querySelector(".conversation-starters").getBoundingClientRect().bottom <= ' +
+    'document.querySelector("#question").getBoundingClientRect().top'), 'compact layout above composer');
   await pause(500);
   console.log('MEMORY tray and expanded assistant: ' + workingSet());
   await captureForReview(bar, 'study-assistant.png');
+  nativeTheme.themeSource = 'light';
+  await pause(200);
+  await captureForReview(bar, 'study-assistant-light.png');
+  nativeTheme.themeSource = 'system';
   await click(bar, '#close');
   await until(() => bar.isVisible() && bar.getBounds().height <= 45, 'return to the bar');
   await click(bar, '#hide');
@@ -206,6 +251,15 @@ async function main() {
   const panel = await until(() => BrowserWindow.getAllWindows()
     .find(window => window !== fixture && window.isVisible()), 'visible panel');
   await until(async () => (await readText(panel, '#session-title')) === 'Synthetic geometry review', 'next session');
+  const normalBounds = panel.getBounds();
+  panel.setBounds({ ...normalBounds, width: 330, height: 420 });
+  await pause(150);
+  await click(panel, '#question');
+  const composerVisible = await script(panel, '(() => { const r = document.querySelector("#question").getBoundingClientRect();' +
+    'return r.top >= 0 && r.bottom <= innerHeight; })()');
+  assert.equal(composerVisible, true, 'the composer remains reachable on a small screen');
+  await captureForReview(panel, 'study-assistant-small.png');
+  panel.setBounds(normalBounds);
   active = { title: 'Synthetic orbital mechanics', state: 'paused', planned_minutes: 15 };
   await click(panel, '#refresh-session');
   await until(async () => (await readText(panel, '#session-title')) === active.title, 'current session');
@@ -270,6 +324,7 @@ async function main() {
   assert.equal(received[0].route, 'tutor');
   assert.equal(received[0].body.messages[0].content, firstQuestion);
   assert.equal(await script(panel, 'document.querySelector("#conversation b") === null'), true);
+  await captureForReview(panel, 'study-assistant-conversation.png');
   console.log('PASS cookie-authenticated text POST and real CSRF guard');
 
   await click(panel, '#mic');
@@ -312,10 +367,36 @@ async function main() {
   assistant.toggle();
   const reopened = await until(() => BrowserWindow.getAllWindows()
     .find(window => window !== fixture && window.isVisible()), 'reopened panel');
+  await click(reopened, '#resume-chat');
+  await until(async () => (await readText(reopened, '#conversation')).includes('Synthetic earlier explanation'), 'recent chat');
+  const conversation = await readText(reopened, '#conversation');
+  assert.ok(conversation.includes('Synthetic earlier question'));
+  assert.ok(!conversation.includes('Do not display this'));
+  assert.ok(!conversation.includes('must not cross the bridge'));
+  await setQuestion(reopened, 'Continue the synthetic explanation');
+  await click(reopened, '#send');
+  await until(() => received.some(call => call.body?.messages?.[0]?.content === 'Continue the synthetic explanation'), 'continued tutor request');
+  assert.equal(received.at(-1).body.conversation_id, 14);
+  console.log('PASS recent conversation restore and continued tutor request');
   await click(reopened, '#open-active');
   await until(() => opened.includes('active'), 'Active Study handoff');
   assert.ok(reopened.isDestroyed());
   console.log('PASS Active Study handoff');
+
+  worker.start();
+  await until(() => worker.isReady(), 'background reminder worker handshake');
+  const hidden = BrowserWindow.getAllWindows().find(window => worker.owns(window.webContents));
+  assert.ok(hidden && !hidden.isVisible(), 'background reminder window remains hidden');
+  await script(hidden, 'localStorage.setItem("ip_desktopInstallId", "synthetic-install")');
+  await script(hidden, 'window.IPDesktopFeed.poll()');
+  await until(() => shown.length === 1, 'background reminder notification');
+  assert.equal(shown[0].id, 314);
+  assert.equal(shown[0].url, '/active');
+  assert.match(reminderReads[0], /install=synthetic-install/);
+  await script(hidden, 'window.IPDesktopFeed.poll()');
+  assert.equal(shown.length, 1, 'already shown reminders are deduplicated');
+  worker.destroy();
+  console.log('PASS signed-in reminders in hidden background worker');
   tray.destroy();
 }
 

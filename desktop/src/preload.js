@@ -22,19 +22,25 @@ contextBridge.exposeInMainWorld('intelliplan', {
   /** True whenever the page is running inside the desktop app. */
   isDesktop: true,
 
+  /** Whether the dedicated reminder window is handling feed polling. */
+  backgroundReminders() {
+    return ipcRenderer.invoke('app:reminder-worker-active');
+  },
+
   /**
    * Show a native OS notification.
    * Returns false when the platform cannot show one, so the caller can fall
    * back to an in-page toast rather than silently dropping the message.
    */
   notify(payload) {
-    const { title, body, url } = payload || {};
+    const { title, body, url, id } = payload || {};
     return ipcRenderer.invoke('notify', {
       title: typeof title === 'string' ? title : '',
       body: typeof body === 'string' ? body : '',
       // Only same-app paths. A full URL here would let page script ask the
       // main process to navigate the window anywhere.
       url: typeof url === 'string' && url.startsWith('/') ? url : null,
+      id: Number.isSafeInteger(id) && id > 0 ? id : null,
     });
   },
 

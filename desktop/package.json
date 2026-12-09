@@ -1,7 +1,7 @@
 {
   "name": "intelliplan-desktop",
   "productName": "IntelliPlan",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "IntelliPlan for desktop — study planner with native notifications, tray, and global shortcuts",
   "main": "src/main.js",
   "license": "UNLICENSED",
