@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Callable
 
 from flask import Blueprint, abort, jsonify, request, g
@@ -245,8 +245,9 @@ def create_next_action_blueprint(deps: NextActionDeps) -> Blueprint:
 
         service = deps.get_service()
         snapshot = service.snapshot(uid, deps.now())
+        schedule = deps.get_active_schedule(uid)
         outcome = preview_override(
-            deps.get_active_schedule(uid),
+            schedule,
             action=action,
             task_id=task_id,
             day=day,
@@ -261,6 +262,13 @@ def create_next_action_blueprint(deps: NextActionDeps) -> Blueprint:
                 "changed": False,
                 "summary": "Nothing in your plan would change.",
             })
+        if action == "shorten":
+            try:
+                _apply_to_schedule_data(schedule, action=action, task_id=task_id, day=day,
+                                        to_day=outcome.target_day, minutes=minutes)
+            except ValueError:
+                return jsonify(status="error", error="invalid_session_time", saved=False,
+                               message="This session's saved times need review before it can be shortened."), 409
         return jsonify({"status": "ok", "changed": True, **outcome.to_dict()})
 
     @bp.route("/api/schedule/override/apply", methods=["POST"])
@@ -298,10 +306,14 @@ def create_next_action_blueprint(deps: NextActionDeps) -> Blueprint:
                 "summary": "Nothing in your plan would change.",
             })
 
-        updated = _apply_to_schedule_data(
-            schedule, action=action, task_id=task_id, day=day, to_day=outcome.target_day,
-            minutes=minutes,
-        )
+        try:
+            updated = _apply_to_schedule_data(
+                schedule, action=action, task_id=task_id, day=day, to_day=outcome.target_day,
+                minutes=minutes,
+            )
+        except ValueError:
+            return jsonify(status="error", error="invalid_session_time", saved=False,
+                           message="This session's saved times need review before it can be shortened."), 409
         saved = False
         try:
             saved = bool(deps.save_schedule(uid, updated))
@@ -429,7 +441,7 @@ def _apply_to_schedule_data(
             take = min(full, remaining)
             remaining -= take
             if take > 0:
-                trimmed.append({**b, "duration_minutes": take})
+                trimmed.append(_shorten_placement(b, day, take) if take < full else dict(b))
             if full - take > 0:
                 dropped.append(_deferral(b, full - take, "You shortened this sitting."))
         src["blocks"] = _reorder(kept + trimmed)
@@ -483,6 +495,46 @@ def _apply_to_schedule_data(
         data["overloaded"] = True
 
     return data
+
+
+
+def _shorten_placement(block: dict, day: date, minutes: int) -> dict:
+    """Shorten a placed sitting without leaving its old calendar end behind."""
+    from intelliplan.services.plan_feed import _block_times
+
+    out = {**block, "duration_minutes": minutes}
+    try:
+        span = _block_times(day, block)
+        has_times = any(block.get(key) for key in ("start_iso", "end_iso", "time_slot"))
+        if span is None:
+            if has_times:
+                raise ValueError("Incomplete session placement")
+            return out
+        start, old_end = span
+        new_end = start + timedelta(minutes=minutes)
+        if new_end > old_end:
+            raise ValueError("Session duration exceeds its placement")
+        raw_start = block.get("start_iso")
+        try:
+            original_start = datetime.fromisoformat(str(raw_start)) if raw_start else None
+        except ValueError:
+            original_start = None
+        if original_start and original_start.utcoffset() is not None:
+            raw_end = block.get("end_iso")
+            if not raw_end:
+                raise ValueError("Session offset is unavailable")
+            original_end = datetime.fromisoformat(str(raw_end))
+            if original_end.utcoffset() != original_start.utcoffset():
+                raise ValueError("Session crosses a clock change")
+        if original_start is None:
+            out["start_iso"] = start.isoformat()
+            original_start = start
+        out["end_iso"] = (original_start + timedelta(minutes=minutes)).isoformat()
+        clock = lambda value: value.strftime("%I:%M %p").lstrip("0")
+        out["time_slot"] = f"{clock(start)} - {clock(new_end)}"
+        return out
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Unsupported session placement") from None
 
 
 def _deferral(block: dict, minutes: int, reason: str) -> dict:

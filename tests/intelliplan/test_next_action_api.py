@@ -455,8 +455,55 @@ def test_shortening_defers_only_the_trimmed_remainder(harness):
     kept = data["schedule"][0]["blocks"]
     assert len(kept) == 1
     assert kept[0]["duration_minutes"] == 30
+    assert kept[0]["start_iso"].endswith("19:00:00")
+    assert kept[0]["end_iso"].endswith("19:30:00")
+    assert kept[0]["time_slot"] == "7:00 PM - 7:30 PM"
+    from intelliplan.services.timeline import _block_minutes
+    from intelliplan.services.plan_feed import _block_times
+    assert _block_minutes(kept[0]) == (19 * 60, 19 * 60 + 30)
+    assert _block_times(TODAY, kept[0])[1] - _block_times(TODAY, kept[0])[0] == timedelta(minutes=30)
     deferred = data.get("deferred") or []
     assert sum(d["minutes"] for d in deferred) == 15
+
+
+
+def test_shortening_a_slot_only_session_updates_every_time_field():
+    from intelliplan.api.next_action import _shorten_placement
+    session = {"time_slot": "7:00 PM - 7:45 PM", "duration_minutes": 45, "task_id": "t1"}
+    shortened = _shorten_placement(session, TODAY, 30)
+    assert shortened["start_iso"] == f"{TODAY}T19:00:00"
+    assert shortened["end_iso"] == f"{TODAY}T19:30:00"
+    assert shortened["time_slot"] == "7:00 PM - 7:30 PM"
+    assert session["time_slot"] == "7:00 PM - 7:45 PM"
+
+
+def test_shortening_an_unplaced_session_keeps_it_unplaced():
+    from intelliplan.api.next_action import _shorten_placement
+    session = {"task_id": "t1", "duration_minutes": 45}
+    assert _shorten_placement(session, TODAY, 30) == {"task_id": "t1", "duration_minutes": 30}
+
+
+@pytest.mark.parametrize("changes", [
+    {"start_iso": "bad", "end_iso": "bad"},
+    {"end_iso": f"{TODAY}T19:10:00"},
+    {"start_iso": f"{TODAY}T19:00:00-07:00", "end_iso": f"{TODAY}T19:45:00-08:00"},
+])
+def test_shortening_refuses_inconsistent_or_ambiguous_placement(changes):
+    from intelliplan.api.next_action import _shorten_placement
+    session = {**a_block(), **changes}
+    with pytest.raises(ValueError):
+        _shorten_placement(session, TODAY, 30)
+
+
+def test_inconsistent_placement_is_rejected_before_preview_or_save(harness):
+    client, state, rec = harness
+    state["schedule"]["schedule"][0]["blocks"][0]["end_iso"] = f"{TODAY}T19:10:00"
+    payload = {"action": "shorten", "task_id": "t1", "day": TODAY.isoformat(), "minutes": 30}
+    for url in ("/api/schedule/override", "/api/schedule/override/apply"):
+        response = client.post(url, json=payload)
+        assert response.status_code == 409
+        assert response.get_json()["error"] == "invalid_session_time"
+    assert not rec.saved
 
 
 def test_an_existing_deferral_list_is_appended_to_not_replaced(harness):

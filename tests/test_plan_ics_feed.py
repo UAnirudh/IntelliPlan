@@ -516,6 +516,43 @@ def test_timeline_move_reaches_subscribed_feed_with_same_uid(client, user_id, mo
     assert client.get(path, headers={'If-None-Match': after.headers['ETag']}).status_code == 304
 
 
+
+def test_shortened_session_updates_the_subscribed_feed_with_same_uid(client, user_id, monkeypatch):
+    import App
+    import notifications_glue
+    from intelliplan.api.next_action import _apply_to_schedule_data
+
+    monkeypatch.setattr(App, '_calendar_busy_by_date', lambda *args, **kwargs: {})
+    monkeypatch.setattr(notifications_glue, '_timezone_for', lambda uid: '')
+    day = date.today()
+    with App.app.app_context():
+        row = App.SavedSchedule.query.filter_by(user_id=user_id, is_active=True).one()
+        plan = json.loads(row.schedule_data)
+        block = plan['schedule'][0]['blocks'][0]
+        block.update(task_id='synthetic-task', duration_minutes=45,
+                     start_iso=f'{day}T16:00:00', end_iso=f'{day}T16:45:00')
+        row.schedule_data = json.dumps(plan)
+        App.db.session.commit()
+    login(client, user_id)
+    path = feed_path(create(client, detail='private')['urls'])
+    before = client.get(path)
+    original = next(event for event in events(before.get_data(as_text=True)) if 'SUMMARY:Study block' in event)
+    uid = re.search(r'^UID:(.*)\r$', original, re.M)[1]
+    assert f"DTEND:{day.strftime('%Y%m%d')}T164500" in original
+    with App.app.app_context():
+        row = App.SavedSchedule.query.filter_by(user_id=user_id, is_active=True).one()
+        updated = _apply_to_schedule_data(json.loads(row.schedule_data), action='shorten',
+                                          task_id='synthetic-task', day=day, to_day=None, minutes=30)
+        row.schedule_data = json.dumps(updated)
+        App.db.session.commit()
+    after = client.get(path, headers={'If-None-Match': before.headers['ETag']})
+    assert after.status_code == 200
+    shortened = next(event for event in events(after.get_data(as_text=True)) if 'SUMMARY:Study block' in event)
+    assert re.search(r'^UID:(.*)\r$', shortened, re.M)[1] == uid
+    assert f"DTSTART:{day.strftime('%Y%m%d')}T160000" in shortened
+    assert f"DTEND:{day.strftime('%Y%m%d')}T163000" in shortened
+
+
 def test_calendar_feed_follows_the_configured_mongo_plan_repository(client, user_id, monkeypatch):
     import mongomock
     import App
