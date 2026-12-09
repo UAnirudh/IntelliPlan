@@ -735,11 +735,16 @@ def today_timeline_move():
     )
     if not check.found:
         return _fail(check.summary, 404)
-    result = {"status": "ok", "preview": preview, **check.to_dict()}
+    details = check.to_dict()
+    result = {"status": "ok", "preview": preview, **details}
+    reviewed = {"block_id": block_id, "date": day.isoformat(), "details": details}
     if preview:
-        return jsonify({**result, "saved": False})
+        return jsonify({**result, "saved": False, "reviewed": reviewed})
     if not check.allowed:
         return jsonify({**result, "status": "error", "message": check.summary, "saved": False}), 409
+    if body.get("reviewed") != reviewed:
+        return _fail("The plan or calendar availability changed. Refresh the page and review the move again.",
+                     409, error_code="move_review_changed", saved=False)
 
     timeline_service.apply_move(data, day, block_id, check)
     try:

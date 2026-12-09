@@ -504,7 +504,7 @@ def test_timeline_move_reaches_subscribed_feed_with_same_uid(client, user_id, mo
     assert preview.status_code == 200 and preview.get_json()['saved'] is False
     assert client.get(path, headers={'If-None-Match': before.headers['ETag']}).status_code == 304
 
-    moved = client.post('/api/today/timeline/move', json={**payload, 'preview': False})
+    moved = client.post('/api/today/timeline/move', json={**payload, 'preview': False, 'reviewed': preview.get_json()['reviewed']})
     assert moved.status_code == 200 and moved.get_json()['saved'] is True
     after = client.get(path, headers={'If-None-Match': before.headers['ETag']})
     assert after.status_code == 200
@@ -548,8 +548,9 @@ def test_calendar_feed_follows_the_configured_mongo_plan_repository(client, user
     original = next(event for event in events(before.get_data(as_text=True)) if 'Synthetic Mongo work' in event)
     uid = re.search(r'^UID:(.*)\r$', original, re.M)[1]
 
-    moved = client.post('/api/today/timeline/move', json={
-        'block_id': 'mongo-block', 'date': day, 'start': '18:00', 'preview': False})
+    payload = {'block_id': 'mongo-block', 'date': day, 'start': '18:00'}
+    reviewed = client.post('/api/today/timeline/move', json={**payload, 'preview': True}).get_json()['reviewed']
+    moved = client.post('/api/today/timeline/move', json={**payload, 'preview': False, 'reviewed': reviewed})
     assert moved.status_code == 200 and moved.get_json()['saved'] is True
     after = client.get(path, headers={'If-None-Match': before.headers['ETag']})
     assert after.status_code == 200

@@ -375,13 +375,15 @@
         snapBack();
         return;
       }
-      state.pending.allowed = !!d.allowed;
-      el.confirmMsg.textContent = d.summary || "";
-      el.confirmYes.hidden = !d.allowed;
-      el.confirmNo.textContent = d.allowed ? "Cancel" : "OK";
+      state.pending.allowed = !!d.allowed && !!d.reviewed;
+      state.pending.reviewed = d.reviewed;
+      el.confirmMsg.textContent = d.allowed && !d.reviewed ?
+        "Refresh the page before reviewing this move again." : (d.summary || "");
+      el.confirmYes.hidden = !state.pending.allowed;
+      el.confirmNo.textContent = state.pending.allowed ? "Cancel" : "OK";
       el.confirm.hidden = false;
-      say(d.summary || "");
-      (d.allowed ? el.confirmYes : el.confirmNo).focus();
+      say(el.confirmMsg.textContent);
+      (state.pending.allowed ? el.confirmYes : el.confirmNo).focus();
     }).catch(function () {
       say("You're offline. The move wasn't saved.");
       state.focusId = item.id;
@@ -394,7 +396,8 @@
     if (!p || !p.allowed) return snapBack();
     el.confirmYes.disabled = true;
     postJSON("/api/today/timeline/move", {
-      block_id: p.item.id, date: state.data.date, start: hhmm(p.start), preview: false, now: hhmm(nowMinutes())
+      block_id: p.item.id, date: state.data.date, start: hhmm(p.start), preview: false,
+      reviewed: p.reviewed, now: hhmm(nowMinutes())
     }).then(function (res) {
       el.confirmYes.disabled = false;
       var d = res.data || {};
@@ -407,12 +410,12 @@
         render();
         try { document.dispatchEvent(new CustomEvent("ip:plan-changed", { detail: { source: "timeline" } })); } catch (e) { /* old browsers */ }
       } else {
-        say(d.message || d.summary || "Couldn't move that block.");
+        say(d.message || d.summary || "Couldn't confirm whether the move was saved. Refresh your plan before trying again.");
         render();
       }
     }).catch(function () {
       el.confirmYes.disabled = false;
-      say("You're offline. The move wasn't saved.");
+      say("Couldn't confirm whether the move was saved. Refresh your plan before trying again.");
       state.focusId = p.item.id;
       snapBack();
     });

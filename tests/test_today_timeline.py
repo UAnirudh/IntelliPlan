@@ -372,13 +372,43 @@ def test_preview_then_commit(client):
     assert "Nothing else changes" in preview["summary"]
     assert [b["block_id"] for b in saved_blocks(uid)] == ["b1", "b2"]  # untouched
 
-    done = client.post("/api/today/timeline/move", json={**move, "preview": False}).get_json()
+    done = client.post("/api/today/timeline/move", json={**move, "preview": False, "reviewed": preview["reviewed"]}).get_json()
     assert done["saved"] is True
     blocks = saved_blocks(uid)
     assert [b["block_id"] for b in blocks] == ["b2", "b1"]  # re-sorted by clock
     assert blocks[0]["start_iso"].endswith("15:00:00") and blocks[0]["moved_by_student"] is True
     assert blocks[1]["start_iso"].endswith("16:00:00")      # nothing else moved
     assert done["timeline"]["items"][0]["id"] == "b2"
+
+
+
+def test_calendar_overlap_added_after_preview_requires_another_review(client, monkeypatch):
+    uid = make_user()
+    login(client, uid)
+    save_plan(uid, [block("b1", "Essay", 16 * 60, 17 * 60)])
+    busy = {}
+    monkeypatch.setattr(App, "_calendar_busy_by_date", lambda *args, **kwargs: busy)
+    move = {"block_id": "b1", "date": MONDAY.isoformat(), "start": "19:30"}
+    preview = client.post("/api/today/timeline/move", json={**move, "preview": True}).get_json()
+    assert preview["allowed"] and not preview["warnings"]
+    busy[MONDAY] = [(19 * 60, 20 * 60)]
+    response = client.post("/api/today/timeline/move", json={**move, "reviewed": preview["reviewed"]})
+    assert response.status_code == 409 and response.get_json()["error_code"] == "move_review_changed"
+    assert saved_blocks(uid)[0]["start_iso"].endswith("16:00:00")
+    fresh = client.post("/api/today/timeline/move", json={**move, "preview": True}).get_json()
+    assert fresh["warnings"]
+    result = client.post("/api/today/timeline/move", json={**move, "reviewed": fresh["reviewed"]})
+    assert result.status_code == 200 and result.get_json()["saved"] is True
+
+
+def test_unreviewed_move_is_not_saved(client, monkeypatch):
+    uid = make_user()
+    login(client, uid)
+    save_plan(uid, [block("b1", "Essay", 16 * 60, 17 * 60)])
+    monkeypatch.setattr(App, "_calendar_busy_by_date", lambda *args, **kwargs: {})
+    response = client.post("/api/today/timeline/move", json={"block_id": "b1", "date": MONDAY.isoformat(), "start": "15:00"})
+    assert response.status_code == 409 and response.get_json()["error_code"] == "move_review_changed"
+    assert saved_blocks(uid)[0]["start_iso"].endswith("16:00:00")
 
 
 def test_a_move_into_class_is_refused_even_without_a_preview(client):

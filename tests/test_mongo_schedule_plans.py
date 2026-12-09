@@ -183,7 +183,8 @@ def test_native_timeline_preview_commit_and_class_conflict(environment):
     response = browser.post('/api/today/timeline/move', json=payload)
     assert response.status_code == 200 and response.json['saved'] is False
     assert repo.active(1).schedule_data == original
-    response = browser.post('/api/today/timeline/move', json={**payload, 'preview': False})
+    reviewed = response.json['reviewed']
+    response = browser.post('/api/today/timeline/move', json={**payload, 'preview': False, 'reviewed': reviewed})
     assert response.status_code == 200 and response.json['saved'] is True
     assert json.loads(repo.active(1).schedule_data)['schedule'][0]['blocks'][0]['start_iso'] == '2026-09-28T16:00:00'
     store.database.class_meetings.insert_one({'id': 1, 'user_id': 1, 'course': 'English',
@@ -203,8 +204,9 @@ def test_native_timeline_refuses_plan_changed_after_validation(environment, monk
         apply_move(*args)
         store.database.saved_schedules.update_one({'id': 100}, {'$set': {'progress_json': '{"changed":true}'}})
     monkeypatch.setattr(api.timeline_service, 'apply_move', concurrent_edit)
-    response = browser.post('/api/today/timeline/move', json={
-        'block_id': 'synthetic-block', 'date': '2026-09-28', 'start': '16:00'})
+    payload = {'block_id': 'synthetic-block', 'date': '2026-09-28', 'start': '16:00'}
+    reviewed = browser.post('/api/today/timeline/move', json={**payload, 'preview': True}).json['reviewed']
+    response = browser.post('/api/today/timeline/move', json={**payload, 'reviewed': reviewed})
     assert response.status_code == 409
     assert '15:00:00' in repo.active(1).schedule_data
 
@@ -219,7 +221,8 @@ def test_timeline_move_preserves_unknown_exact_json_numbers(environment):
     precise = '0.12345678901234567890123456789'
     store.database.saved_schedules.update_one({'id': 100}, update_fields({
         'schedule_data': text[:-1] + ',"precise":' + precise + '}'}))
-    response = browser.post('/api/today/timeline/move', json={
-        'block_id': 'synthetic-block', 'date': '2026-09-28', 'start': '16:00'})
+    payload = {'block_id': 'synthetic-block', 'date': '2026-09-28', 'start': '16:00'}
+    reviewed = browser.post('/api/today/timeline/move', json={**payload, 'preview': True}).json['reviewed']
+    response = browser.post('/api/today/timeline/move', json={**payload, 'reviewed': reviewed})
     assert response.status_code == 200
     assert loads_exact(repo.active(1).schedule_data)['precise'] == Decimal(precise)
