@@ -7,7 +7,7 @@ import json
 import mimetypes
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -78,7 +78,7 @@ def run_width(browser, width):
     page = context.new_page()
     page.clock.install(time=datetime(2026, 11, 1, 23, 30, tzinfo=timezone.utc))
     errors, exports, generated, requests, hostile_requests = [], [], [], [], []
-    submission_writes, event_edits = [], []
+    submission_writes, event_edits, editor_dates = [], [], []
     state = {'outlook': True, 'export': 'partial', 'submitted': False, 'single': False}
     page.on('pageerror', lambda error: errors.append(str(error)))
 
@@ -109,12 +109,19 @@ def run_width(browser, width):
             return handler.fulfill(json={'connected': True, 'events': [],
                                          'providers': {'outlook': {'connected': True}}})
         if parsed.path == '/api/scheduler/calendar':
-            return handler.fulfill(json={'status': 'ok', 'items': [], 'exams': [], 'calendar_unavailable': False})
+            query = parse_qs(parsed.query)
+            count = int(query.get('days', ['1'])[0])
+            start = date.fromisoformat(query['date'][0])
+            days = [{'date': (start + timedelta(days=index)).isoformat(), 'items': [], 'exams': []}
+                    for index in range(count)]
+            return handler.fulfill(json={'status': 'ok', 'items': [], 'exams': [],
+                                         'days': days, 'calendar_unavailable': False})
         if parsed.path == '/api/calendar/editor/accounts':
             return handler.fulfill(json={'accounts': [{'id': '7', 'provider': 'google', 'name': 'Example'}]})
         if parsed.path == '/api/calendar/editor/calendars':
             return handler.fulfill(json={'calendars': [{'id': 'primary', 'name': 'Personal'}]})
         if parsed.path == '/api/calendar/editor/events':
+            editor_dates.append(req.post_data_json['date'])
             return handler.fulfill(json={'events': [{'id': 'example', 'version': '"v1"', 'title': 'Practice',
                 'start': {'dateTime': '2026-11-02T10:00:00+09:00'}, 'end': {'dateTime': '2026-11-02T11:00:00+09:00'},
                 'event_type': 'default', 'series_id': None if state['single'] else 'series', 'has_attendees': True}]})
@@ -296,6 +303,22 @@ def run_width(browser, width):
         page.locator('#eventEditorForm [name=account]').select_option('0')
         page.locator('#eventEditorForm [name=calendar]').select_option('primary')
         page.locator('#eventEditorForm [name=event]').select_option('0')
+        page.locator('#eventEditorReview').click()
+        page.locator('[data-agenda-view=week]').click()
+        with page.expect_response(lambda res: urlsplit(res.url).path == '/api/calendar/editor/events'):
+            page.locator('.agenda-week-day h3 button').nth(1).click()
+        expect(page.locator('#agendaDate')).to_have_value('2026-11-03')
+        assert editor_dates[-1] == '2026-11-03'
+        expect(page.locator('#eventEditorSave')).to_be_hidden()
+        page.locator('[data-agenda-view=month]').click()
+        with page.expect_response(lambda res: urlsplit(res.url).path == '/api/calendar/editor/events'):
+            page.locator('#agendaRange button').nth(3).click()
+        expect(page.locator('#agendaDate')).to_have_value('2026-11-04')
+        assert editor_dates[-1] == '2026-11-04'
+        with page.expect_response(lambda res: urlsplit(res.url).path == '/api/calendar/editor/events'):
+            page.locator('#agendaDate').fill('2026-11-02')
+        page.locator('#eventEditorForm [name=event]').select_option('0')
+        checks.append('Selecting a week or month day refreshes the event editor before another change')
         page.locator('#eventEditorForm [name=start]').fill('2026-11-03T09:00')
         expect(page.locator('#eventEditorForm [name=end]')).to_have_value('2026-11-03T10:00')
         page.locator('#eventEditorForm [name=start]').fill('2026-11-02T10:00')

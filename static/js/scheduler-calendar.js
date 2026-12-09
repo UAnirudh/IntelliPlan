@@ -130,6 +130,7 @@
     if (day === today()) button.setAttribute('aria-current', 'date');
     button.addEventListener('click', () => {
       changeDay(day, false);
+      document.dispatchEvent(new CustomEvent('scheduler:agenda-date-selected'));
       selectView('day');
       date.focus();
     });

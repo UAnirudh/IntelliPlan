@@ -322,6 +322,58 @@ def test_switching_date_clears_and_disables_stale_fields_while_loading(browser_p
     assert not calls
 
 
+
+def test_reopening_after_date_change_refreshes_old_event_list(browser_page):
+    page, calls = browser_page
+    requested_dates = []
+    def events(route):
+        requested_dates.append(json.loads(route.request.post_data)["date"])
+        return route.fulfill(content_type="application/json", body=json.dumps({"events": []}))
+    page.locator("summary").click()
+    page.locator("[name=event]").select_option("0")
+    page.locator("#eventEditorReview").click()
+    page.locator("summary").click()
+    page.route("**/api/calendar/editor/events", events)
+    page.locator("#agendaDate").fill("2026-12-03")
+    assert not requested_dates
+    page.locator("summary").click()
+    page.locator("#eventEditorStatus").get_by_text("No events in these seven days.").wait_for()
+    assert requested_dates == ["2026-12-03"]
+    assert page.locator("#eventEditorSave").is_hidden()
+    assert page.locator("[name=start]").input_value() == ""
+    assert not calls
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure"])
+def test_inflight_old_day_is_reloaded_if_editor_reopens(browser_page, outcome):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=event]").select_option("0")
+    page.evaluate("""() => {
+      const original = window.fetch;
+      window.queryDates = [];
+      window.fetch = (url, options) => {
+        if (!String(url).endsWith('/events')) return original(url, options);
+        window.queryDates.push(JSON.parse(options.body).date);
+        if (window.queryDates.length === 1) return new Promise((resolve, reject) => { window.resolveOld = resolve; window.rejectOld = reject; });
+        return Promise.resolve(new Response(JSON.stringify({events: []}), {status: 200}));
+      };
+    }""")
+    page.locator("#eventEditorRefresh").click()
+    page.wait_for_function("typeof window.resolveOld === 'function'")
+    page.locator("summary").click()
+    page.locator("#agendaDate").fill("2026-12-03")
+    page.locator("summary").click()
+    if outcome == "success":
+        page.evaluate("window.resolveOld(new Response(JSON.stringify({events: [{id:'old'}]}), {status: 200}))")
+    else:
+        page.evaluate("window.rejectOld(new Error('old request failed'))")
+    page.locator("#eventEditorStatus").get_by_text("No events in these seven days.").wait_for()
+    assert page.evaluate("window.queryDates") == ["2026-12-02", "2026-12-03"]
+    assert page.locator("[name=event] option").count() == 1
+    assert not calls
+
+
 def test_stale_event_does_not_claim_success(browser_page):
     page, calls = browser_page
     page.route("**/api/calendar/editor/move", lambda route: route.fulfill(

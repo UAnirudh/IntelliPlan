@@ -44,7 +44,7 @@
   let accounts = [], events = [], generation = 0, reviewed = null, busy = false;
   let seriesGeneration = 0, series = null, repeatDraft = null;
   let seriesTimeDraft = null;
-  let requiresRefresh = false;
+  let requiresRefresh = false, lastLoadedDate = null;
   let previousTimedStart = '', previousFirstDay = '';
 
   function placeholder(select, message) {
@@ -234,17 +234,23 @@
     resetReview();
     resetSeries();
     events = [];
+    lastLoadedDate = null;
     placeholder(fields.event, 'Loading events…');
     clearEventFields();
     setBusy(true);
     if (!hasSelection(fields.account) || !fields.calendar.value || !day.value || !zone) { setBusy(false); return false; }
     const item = account();
     status.textContent = 'Loading events…';
+    const query = { account: item.id, provider: item.provider, calendar: fields.calendar.value, date: day.value, days: 7, tz: zone };
     try {
-      const query = { account: item.id, provider: item.provider, calendar: fields.calendar.value, date: day.value, days: 7, tz: zone };
       const data = await read('events', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(query), cache: 'no-store' });
       if (request !== generation) return;
+      if (query.date !== day.value) {
+        if (panel.open) return await loadEvents();
+        return false;
+      }
       events = data.events || [];
+      lastLoadedDate = query.date;
       requiresRefresh = false;
       appendOptions(fields.event, 'Choose an event', events, row => {
         const start = eventDate(row.start, item.provider);
@@ -253,8 +259,13 @@
       });
       status.textContent = events.length ? '' : 'No events in these seven days.';
       return true;
-    } catch (error) { if (request === generation) status.textContent = error.message; return false; }
-    finally { if (request === generation) setBusy(false); }
+    } catch (error) {
+      if (request === generation) {
+        if (query.date !== day.value && panel.open) return await loadEvents();
+        status.textContent = error.message;
+      }
+      return false;
+    } finally { if (request === generation) setBusy(false); }
   }
   function chooseEvent() {
     resetReview();
@@ -362,12 +373,19 @@
       default: return 'Check the current end rule in your calendar.';
     }
   }
-  panel.addEventListener('toggle', () => { if (panel.open && !accounts.length && !busy) loadAccounts(); });
+  panel.addEventListener('toggle', () => {
+    if (!panel.open || busy) return;
+    if (!accounts.length) loadAccounts();
+    else if (fields.calendar.value && lastLoadedDate !== day.value) loadEvents();
+  });
   fields.account.addEventListener('change', loadCalendars);
   fields.calendar.addEventListener('change', loadEvents);
   fields.event.addEventListener('change', chooseEvent);
   refresh.addEventListener('click', () => { if (!busy) { setBusy(true); loadEvents(); } });
   day.addEventListener('change', () => { if (panel.open && fields.calendar.value) loadEvents(); });
+  document.addEventListener('scheduler:agenda-date-selected', () => {
+    if (panel.open && fields.calendar.value) loadEvents();
+  });
   ['agendaPrev', 'agendaNext', 'agendaToday'].forEach(id => {
     const button = document.getElementById(id);
     if (button) button.addEventListener('click', () => {
