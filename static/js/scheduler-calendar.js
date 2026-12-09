@@ -56,7 +56,7 @@
     return clock.format(new Date(day + 'T' + time));
   }
 
-  function openEventChooser(day) {
+  function openEventChooser(day, item) {
     const changed = date.value !== day;
     if (changed) changeDay(day, false);
     if (view !== 'day') selectView('day');
@@ -64,7 +64,13 @@
     const editor = document.getElementById('eventEditor');
     if (!editor) return;
     editor.open = true;
-    document.dispatchEvent(new CustomEvent('scheduler:choose-calendar-event'));
+    document.dispatchEvent(new CustomEvent('scheduler:choose-calendar-event', {
+      detail: {
+        day, startMinute: item.start_minute, endMinute: item.end_minute,
+        label: item.label === 'All day' ? 'the full day' :
+          timeLabel(day, item.start) + ' to ' + timeLabel(day, item.end),
+      },
+    }));
     editor.scrollIntoView({ block: 'start' });
     editor.querySelector('summary').focus({ preventScroll: true });
   }
@@ -91,7 +97,7 @@
       button.type = 'button';
       button.className = 'btn-secondary agenda-item-start';
       button.setAttribute('aria-label', 'Find a calendar event to edit on ' + dateTitle.format(new Date(day + 'T12:00')));
-      button.addEventListener('click', () => openEventChooser(day));
+      button.addEventListener('click', () => openEventChooser(day, item));
       row.appendChild(button);
     }
     if (item.kind === 'study' && !item.done) {

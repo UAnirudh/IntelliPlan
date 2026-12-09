@@ -29,6 +29,10 @@
       <p>A busy block can contain several events. Check the event name and time before changing it.</p>
       <label>Connected account <select class="form-input" name="account" required disabled></select></label>
       <label>Calendar <select class="form-input" name="calendar" required disabled></select></label>
+      <div id="eventEditorWindow" hidden>
+        <p id="eventEditorWindowLabel"></p>
+        <button type="button" class="btn-secondary" id="eventEditorShowAll">Show all events</button>
+      </div>
       <label>Find an event <input class="form-input" type="search" name="eventSearch" maxlength="160" autocomplete="off" placeholder="Search by name or time" disabled></label>
       <label>Event <select class="form-input" name="event" required disabled></select></label>
       <button type="button" class="btn-secondary" id="eventEditorRefresh" disabled>Refresh events</button>

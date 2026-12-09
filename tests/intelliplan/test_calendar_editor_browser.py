@@ -82,6 +82,118 @@ def test_one_account_and_calendar_are_selected_but_not_an_event(browser_page):
     assert not calls
 
 
+@pytest.mark.parametrize("provider", ["google", "outlook"])
+def test_busy_window_filters_only_the_selected_calendar_and_keeps_exact_event_identity(browser_page, provider):
+    page, calls = browser_page
+    page.route("**/api/calendar/editor/accounts", lambda route: route.fulfill(json={
+        "accounts": [{"id": "7", "name": "Example", "provider": provider}]}))
+    page.route("**/api/calendar/editor/calendars?*", lambda route: route.fulfill(json={
+        "calendars": [{"id": "personal", "name": "Personal"}, {"id": "school", "name": "School"}]}))
+
+    def timed(key, start, end):
+        return {"id": key, "version": '"original"', "title": key, "start": {"dateTime": start},
+                "end": {"dateTime": end}}
+
+    def all_day(key, start, end):
+        return {"id": key, "version": '"original"', "title": key, "all_day": True,
+                "start": {"date": start}, "end": {"date": end}}
+
+    events = [
+        timed("Overnight", "2026-12-02T02:00:00Z", "2026-12-02T08:20:00Z"),
+        timed("Ends at midnight", "2026-12-01T18:00:00-08:00", "2026-12-02T00:00:00-08:00"),
+        timed("Starts at cutoff", "2026-12-02T00:30:00-08:00", "2026-12-02T01:00:00-08:00"),
+        all_day("Two-day conference", "2026-12-01", "2026-12-03"),
+        all_day("Past conference", "2026-11-30", "2026-12-02"),
+    ]
+    page.route("**/api/calendar/editor/events", lambda route: route.fulfill(json={
+        "events": events if route.request.post_data_json["calendar"] == "school" else [events[1]]}))
+    page.evaluate("""() => {
+        document.getElementById('eventEditor').open = true;
+        document.dispatchEvent(new CustomEvent('scheduler:choose-calendar-event', {
+            detail: { day: '2026-12-02', startMinute: 0, endMinute: 30, label: 'midnight to 12:30 AM' }
+        }));
+    }""")
+    page.locator("[name=calendar]").select_option("personal")
+    page.wait_for_function("document.querySelector('#eventEditorStatus').textContent.includes('No events match this time')")
+    page.locator("[name=calendar]").select_option("school")
+    page.wait_for_function("document.querySelector('[name=event]').options.length === 4")
+    options = page.locator("[name=event] option")
+    assert [option.get_attribute("value") for option in options.all()] == ["", "0", "3", "4"]
+    assert page.locator("[name=event]").input_value() == ""
+    assert not calls
+
+    page.locator("[name=event]").select_option("3")
+    page.locator("#eventLonger").click()
+    page.locator("#eventEditorReview").click()
+    assert not calls
+    page.locator("#eventEditorSave").click()
+    page.wait_for_function("document.querySelector('#eventEditorStatus').textContent === 'Event updated.'")
+    assert len(calls) == 1
+    assert (calls[0]["provider"], calls[0]["calendar"], calls[0]["event"], calls[0]["version"]) == (
+        provider, "school", "Two-day conference", '"original"')
+    assert calls[0]["start"] == "2026-12-01"
+    assert calls[0]["end"] == "2026-12-04"
+
+    page.locator("[name=eventSearch]").fill("Overnight")
+    page.locator("#eventEditorShowAll").click()
+    assert page.locator("[name=eventSearch]").input_value() == ""
+    assert options.count() == 6
+    assert page.locator("[name=event]").input_value() == ""
+
+
+def test_busy_window_uses_latest_clicked_block_during_read_and_clears_on_date_change(browser_page):
+    page, calls = browser_page
+    outstanding = []
+
+    def hold_events(route):
+        outstanding.append(route)
+
+    page.route("**/api/calendar/editor/events", hold_events)
+
+    def open_window(start, end, label):
+        page.evaluate("""([startMinute, endMinute, label]) => {
+            document.getElementById('eventEditor').open = true;
+            document.dispatchEvent(new CustomEvent('scheduler:choose-calendar-event', {
+                detail: { day: '2026-12-02', startMinute, endMinute, label }
+            }));
+        }""", [start, end, label])
+
+    with page.expect_request("**/api/calendar/editor/events"):
+        open_window(0, 30, "First window")
+    open_window(1410, 1440, "Last window")
+    events = [
+        {"id": "last", "version": "v1", "title": "Spans midnight",
+         "start": {"dateTime": "2026-12-02T23:50:00-08:00"}, "end": {"dateTime": "2026-12-03T00:20:00-08:00"}},
+        {"id": "first", "version": "v1", "title": "Starts after midnight",
+         "start": {"dateTime": "2026-12-03T00:00:00-08:00"}, "end": {"dateTime": "2026-12-03T00:20:00-08:00"}},
+    ]
+    outstanding[0].fulfill(json={"events": events})
+    page.wait_for_function("document.querySelector('[name=event]').options.length === 2")
+    assert "Last window" in page.locator("#eventEditorWindowLabel").inner_text()
+    assert "Spans midnight" in page.locator("[name=event] option").nth(1).inner_text()
+    assert page.locator("[name=event]").input_value() == ""
+
+    page.unroute("**/api/calendar/editor/events", hold_events)
+    page.locator("#agendaDate").fill("2026-12-03")
+    assert page.locator("#eventEditorWindow").is_hidden()
+    assert not calls
+
+
+def test_ambiguous_agenda_boundary_keeps_the_full_event_list(browser_page):
+    page, calls = browser_page
+    page.evaluate("""() => {
+        document.getElementById('agendaDate').value = '2026-11-01';
+        document.getElementById('eventEditor').open = true;
+        document.dispatchEvent(new CustomEvent('scheduler:choose-calendar-event', {
+            detail: { day: '2026-11-01', startMinute: 90, endMinute: 120, label: 'Ambiguous time' }
+        }));
+    }""")
+    page.wait_for_function("document.querySelector('[name=event]').options.length === 2")
+    assert page.locator("#eventEditorWindow").is_hidden()
+    assert page.locator("[name=event]").input_value() == ""
+    assert not calls
+
+
 @pytest.mark.parametrize("provider, event_url, label", [
     ("google", "https://calendar.google.com/calendar/event?eid=Synthetic", "Open in Google Calendar"),
     ("outlook", "https://outlook.office365.com/calendar/item/Selected%2FOccurrence%3D", "Open in Outlook"),

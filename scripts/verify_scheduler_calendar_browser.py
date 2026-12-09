@@ -137,7 +137,10 @@ def run_width(browser, width):
                     'event_type': 'default', 'series_id': 'series', 'has_attendees': True}]})
             return handler.fulfill(json={'events': [{'id': 'example', 'version': '"v1"', 'title': 'Practice',
                 'start': {'dateTime': '2026-11-02T10:00:00+09:00'}, 'end': {'dateTime': '2026-11-02T11:00:00+09:00'},
-                'event_type': 'default', 'series_id': None if state['single'] else 'series', 'has_attendees': True}]})
+                'event_type': 'default', 'series_id': None if state['single'] else 'series', 'has_attendees': True},
+                {'id': 'later', 'version': '"v2"', 'title': 'Late meeting',
+                 'start': {'dateTime': '2026-11-02T11:00:00+09:00'}, 'end': {'dateTime': '2026-11-02T12:00:00+09:00'},
+                 'event_type': 'default'}]})
         if parsed.path == '/api/calendar/editor/move':
             event_edits.append(json.loads(req.post_data))
             return handler.fulfill(json={'status': 'ok', 'saved': True})
@@ -333,6 +336,15 @@ def run_width(browser, width):
         page.locator('#eventEditorForm [name=account]').select_option('0')
         page.locator('#eventEditorForm [name=calendar]').select_option('primary')
         expect(page.locator('#eventEditorForm [name=event]')).to_have_value('')
+        expect(page.locator('#eventEditorWindow')).to_be_visible()
+        expect(page.locator('#eventEditorForm [name=event] option')).to_have_count(2)
+        capture('busy-event-window')
+        page.locator('#eventEditorShowAll').click()
+        expect(page.locator('#eventEditorForm [name=event] option')).to_have_count(3)
+        with page.expect_response(lambda res: urlsplit(res.url).path == '/api/calendar/editor/events'):
+            page.locator('#agendaItems button').get_by_text('Find event to edit').click()
+        expect(page.locator('#eventEditorForm [name=event] option')).to_have_count(2)
+        checks.append('The busy interval limits calendar results and Show all restores the full event list')
         page.locator('#eventEditorForm [name=eventSearch]').fill('Practice')
         expect(page.locator('#eventEditorStatus')).to_have_text('1 event matches.')
         page.locator('#eventEditorForm [name=event]').select_option('0')
@@ -361,6 +373,7 @@ def run_width(browser, width):
         assert editor_dates[-1] == '2026-11-03' and not event_edits
         with page.expect_response(lambda res: urlsplit(res.url).path == '/api/calendar/editor/events'):
             page.locator('#agendaDate').fill('2026-11-02')
+        expect(page.locator('#eventEditorWindow')).to_be_hidden()
         page.locator('#eventEditorForm [name=event]').select_option('0')
         page.locator('#eventEditorReview').click()
         page.locator('[data-agenda-view=week]').click()

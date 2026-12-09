@@ -13,6 +13,9 @@
   const review = document.getElementById('eventEditorReview');
   const save = document.getElementById('eventEditorSave');
   const refresh = document.getElementById('eventEditorRefresh');
+  const windowFilter = document.getElementById('eventEditorWindow');
+  const windowLabel = document.getElementById('eventEditorWindowLabel');
+  const showAll = document.getElementById('eventEditorShowAll');
   const restore = document.getElementById('eventEditorRestore');
   const adjustment = document.getElementById('eventEditorAdjustment');
   const adjustmentNote = document.getElementById('eventEditorNote');
@@ -60,6 +63,7 @@
   let seriesGeneration = 0, series = null, repeatDraft = null;
   let seriesTimeDraft = null, seriesDaysDraft = null;
   let requiresRefresh = false, lastLoadedDate = null;
+  let busyWindow = null;
   let previousTimedStart = '', previousFirstDay = '';
 
   function placeholder(select, message) {
@@ -132,6 +136,7 @@
     fields.event.disabled = value || fields.event.options.length <= 1;
     fields.eventSearch.disabled = value || !events.length;
     refresh.disabled = value || !hasSelection(fields.account) || !fields.calendar.value;
+    showAll.disabled = value || requiresRefresh;
     const isAllDay = editable && !!selected().all_day;
     fields.start.disabled = fields.end.disabled = value || !editable || isAllDay;
     fields.firstDay.disabled = fields.lastDay.disabled = value || !isAllDay;
@@ -166,6 +171,7 @@
     events.forEach((row, index) => {
       const start = eventDate(row.start, provider), end = eventDate(row.end, provider);
       const range = row.all_day && allDayRange(row);
+      if (busyWindow && !row.all_day && !(start && end && start < busyWindow.end && end > busyWindow.start)) return;
       const when = range ? 'All day, ' + range.first + (range.last === range.first ? '' : ' through ' + range.last) :
         start ? start.toLocaleString() + (end ? ' to ' + end.toLocaleString() : '') : 'Unsupported time';
       const label = row.title + ' · ' + when;
@@ -175,7 +181,27 @@
     });
     status.textContent = !events.length ? 'No events in these seven days.' :
       query && !count ? 'No events match your search.' :
+      !count ? 'No events match this time in the selected calendar. Show all events or choose another calendar.' :
       query ? count + (count === 1 ? ' event matches.' : ' events match.') : '';
+  }
+  function setBusyWindow(detail) {
+    busyWindow = null;
+    const { day: date, startMinute, endMinute, label } = detail || {};
+    if (date === day.value && Number.isInteger(startMinute) && Number.isInteger(endMinute) &&
+        startMinute >= 0 && startMinute < endMinute && endMinute <= 1440) {
+      const boundary = minute => {
+        const datePart = minute === 1440 ? shiftDate(date, 1) : date;
+        const hour = String(Math.floor(minute / 60) % 24).padStart(2, '0');
+        return new Date(offsetTime(datePart + 'T' + hour + ':' + String(minute % 60).padStart(2, '0')));
+      };
+      try {
+        busyWindow = { date, start: boundary(startMinute), end: boundary(endMinute) };
+        windowLabel.textContent = 'Showing timed events that overlap ' + label + ', plus all-day events from the selected calendar.';
+      } catch (_) {
+        // Keep the full list if the agenda's wall time is ambiguous.
+      }
+    }
+    windowFilter.hidden = !busyWindow;
   }
   function localValue(date) {
     const pad = n => String(n).padStart(2, '0');
@@ -301,6 +327,7 @@
     finally { if (request === generation) setBusy(false); }
   }
   async function loadEvents() {
+    if (busyWindow && busyWindow.date !== day.value) setBusyWindow(null);
     const request = ++generation;
     resetReview();
     resetSeries();
@@ -459,22 +486,35 @@
   });
   fields.account.addEventListener('change', loadCalendars);
   fields.calendar.addEventListener('change', loadEvents);
-  fields.eventSearch.addEventListener('input', () => {
-    if (busy || !events.length) return;
+  function applyEventFilters() {
     resetReview();
     resetSeries();
     clearEventFields();
     renderEvents();
     setBusy(false);
+  }
+  fields.eventSearch.addEventListener('input', () => {
+    if (!busy && events.length) applyEventFilters();
+  });
+  showAll.addEventListener('click', () => {
+    if (busy) return;
+    setBusyWindow(null);
+    fields.eventSearch.value = '';
+    if (lastLoadedDate === day.value && hasSelection(fields.account)) applyEventFilters();
+    const next = [fields.event, fields.calendar, fields.account].find(field => !field.disabled);
+    if (next) next.focus();
   });
   fields.event.addEventListener('change', chooseEvent);
   refresh.addEventListener('click', () => { if (!busy) { setBusy(true); loadEvents(); } });
   function reloadForAgendaDate() {
+    if (busyWindow && busyWindow.date !== day.value) setBusyWindow(null);
     if (!saving && panel.open && fields.calendar.value) loadEvents();
   }
   day.addEventListener('change', reloadForAgendaDate);
   document.addEventListener('scheduler:agenda-date-selected', reloadForAgendaDate);
-  document.addEventListener('scheduler:choose-calendar-event', () => {
+  document.addEventListener('scheduler:choose-calendar-event', event => {
+    if (saving) return;
+    setBusyWindow(event.detail);
     if (busy) return;
     if (!accounts.length) loadAccounts();
     else if (fields.calendar.value) loadEvents();
