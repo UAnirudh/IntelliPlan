@@ -16,6 +16,9 @@
   const windowFilter = document.getElementById('eventEditorWindow');
   const windowLabel = document.getElementById('eventEditorWindowLabel');
   const showAll = document.getElementById('eventEditorShowAll');
+  const browseControls = ['BrowseHelp', 'Account', 'Calendar'].map(name => document.getElementById('eventEditor' + name));
+  const source = document.getElementById('eventEditorSource');
+  const searchWarning = document.getElementById('eventEditorSearchWarning');
   const restore = document.getElementById('eventEditorRestore');
   const adjustment = document.getElementById('eventEditorAdjustment');
   const adjustmentNote = document.getElementById('eventEditorNote');
@@ -63,7 +66,7 @@
   let seriesGeneration = 0, series = null, repeatDraft = null;
   let seriesTimeDraft = null, seriesDaysDraft = null;
   let requiresRefresh = false, lastLoadedDate = null;
-  let busyWindow = null;
+  let busyWindow = null, busySearch = null, refreshTarget = null, partialSearch = false;
   let previousTimedStart = '', previousFirstDay = '';
 
   function placeholder(select, message) {
@@ -91,7 +94,13 @@
     seriesDaysSave.hidden = seriesDaysPreview.hidden = true;
   }
   function account() { return accounts[Number(fields.account.value)]; }
-  function selected() { return events[Number(fields.event.value)]; }
+  function selected() { return hasSelection(fields.event) ? events[Number(fields.event.value)] : null; }
+  function providerName(provider) { return provider === 'google' ? 'Google Calendar' : 'Outlook'; }
+  function sourceLabel(row) { return [row.calendar_name, row.account_name, providerName(row.provider)].join(' · '); }
+  function warnSearch(message) {
+    searchWarning.textContent = message;
+    searchWarning.hidden = !message;
+  }
   function hasSelection(select) { return select.value !== ''; }
   function trustedEventLink(value, provider) {
     if (typeof value !== 'string') return null;
@@ -111,11 +120,11 @@
   }
   function updateSeriesHandoff() {
     const item = !busy && !requiresRefresh && hasSelection(fields.event) && selected();
-    const url = item && item.series_id && trustedEventLink(item.event_url, account().provider);
+    const url = item && item.series_id && trustedEventLink(item.event_url, selection().provider);
     seriesHandoff.hidden = !url;
     if (url) {
       seriesHandoffLink.href = url.href;
-      seriesHandoffLink.textContent = account().provider === 'google' ? 'Open in Google Calendar' : 'Open in Outlook';
+      seriesHandoffLink.textContent = 'Open in ' + providerName(selection().provider);
     } else {
       seriesHandoffLink.removeAttribute('href');
     }
@@ -123,7 +132,7 @@
   function canReview() {
     const item = hasSelection(fields.event) && selected();
     if (requiresRefresh || !item || item.event_type && !['default', 'singleInstance', 'occurrence', 'exception'].includes(item.event_type)) return false;
-    return item.all_day ? !!allDayRange(item) : !!eventDate(item.start, account().provider) && !!eventDate(item.end, account().provider);
+    return item.all_day ? !!allDayRange(item) : !!eventDate(item.start) && !!eventDate(item.end);
   }
   function setBusy(loading) {
     const value = saving || loading;
@@ -131,12 +140,12 @@
     const editable = canReview();
     review.disabled = restore.disabled = value || !editable;
     save.disabled = value;
-    fields.account.disabled = value || !accounts.length;
-    fields.calendar.disabled = value || fields.calendar.options.length <= 1;
+    fields.account.disabled = value || !!busyWindow || !accounts.length;
+    fields.calendar.disabled = value || !!busyWindow || fields.calendar.options.length <= 1;
     fields.event.disabled = value || fields.event.options.length <= 1;
     fields.eventSearch.disabled = value || !events.length;
-    refresh.disabled = value || !hasSelection(fields.account) || !fields.calendar.value;
-    showAll.disabled = value || requiresRefresh;
+    refresh.disabled = value || (!busyWindow && (!hasSelection(fields.account) || !fields.calendar.value));
+    showAll.disabled = saving;
     const isAllDay = editable && !!selected().all_day;
     fields.start.disabled = fields.end.disabled = value || !editable || isAllDay;
     fields.firstDay.disabled = fields.lastDay.disabled = value || !isAllDay;
@@ -165,24 +174,24 @@
   }
   function renderEvents() {
     const query = fields.eventSearch.value.trim().toLocaleLowerCase();
-    const provider = account().provider;
     fields.event.replaceChildren(new Option('Choose an event', ''));
     let count = 0;
     events.forEach((row, index) => {
-      const start = eventDate(row.start, provider), end = eventDate(row.end, provider);
+      const start = eventDate(row.start), end = eventDate(row.end);
       const range = row.all_day && allDayRange(row);
-      if (busyWindow && !row.all_day && !(start && end && start < busyWindow.end && end > busyWindow.start)) return;
+      if (busyWindow && !row.all_day && !(start && end && start < end && start < busyWindow.end && end > busyWindow.start)) return;
       const when = range ? 'All day, ' + range.first + (range.last === range.first ? '' : ' through ' + range.last) :
         start ? start.toLocaleString() + (end ? ' to ' + end.toLocaleString() : '') : 'Unsupported time';
-      const label = row.title + ' · ' + when;
+      const label = [row.title, when, busyWindow && sourceLabel(row)].filter(Boolean).join(' · ');
       if (!label.toLocaleLowerCase().includes(query)) return;
       fields.event.add(new Option(label, String(index)));
       count++;
     });
-    status.textContent = !events.length ? 'No events in these seven days.' :
-      query && !count ? 'No events match your search.' :
-      !count ? 'No events match this time in the selected calendar. Show all events or choose another calendar.' :
-      query ? count + (count === 1 ? ' event matches.' : ' events match.') : '';
+    status.textContent = query && !count ? 'No events match your search.' :
+      busyWindow && !count ? partialSearch ? 'No matches in the calendars that responded.' :
+        'No matching events were found. Try browsing by calendar.' :
+      !events.length ? 'No events in these seven days.' :
+      busyWindow || query ? count + (count === 1 ? ' event matches.' : ' events match.') : '';
   }
   function setBusyWindow(detail) {
     busyWindow = null;
@@ -196,12 +205,15 @@
       };
       try {
         busyWindow = { date, start: boundary(startMinute), end: boundary(endMinute) };
-        windowLabel.textContent = 'Showing timed events that overlap ' + label + ', plus all-day events from the selected calendar.';
+        windowLabel.textContent = 'Timed events overlapping ' + label + ' and nearby all-day events from writable Google and Outlook calendars.';
       } catch (_) {
         // Keep the full list if the agenda's wall time is ambiguous.
       }
     }
     windowFilter.hidden = !busyWindow;
+    browseControls.forEach(control => { control.hidden = !!busyWindow; });
+    fields.eventSearch.placeholder = busyWindow ? 'Search by name, time, or calendar' : 'Search by name or time';
+    if (!busyWindow) warnSearch('');
   }
   function localValue(date) {
     const pad = n => String(n).padStart(2, '0');
@@ -209,7 +221,7 @@
     return base + (date.getSeconds() || date.getMilliseconds() ? ':' + pad(date.getSeconds()) : '') +
       (date.getMilliseconds() ? '.' + String(date.getMilliseconds()).padStart(3, '0') : '');
   }
-  function eventDate(boundary, provider) {
+  function eventDate(boundary) {
     let raw = boundary && boundary.dateTime;
     if (!raw) return null;
     if (!/(Z|[+-]\d\d:\d\d)$/i.test(raw)) return null;
@@ -273,12 +285,13 @@
     fields.start.value = fields.end.value = '';
     fields.firstDay.value = fields.lastDay.value = '';
     previousTimedStart = previousFirstDay = '';
-    adjustment.hidden = timedFields.hidden = allDayFields.hidden = true;
+    adjustment.hidden = timedFields.hidden = allDayFields.hidden = source.hidden = true;
   }
   async function loadAccounts() {
     const request = ++generation;
     resetReview();
     resetSeries();
+    accounts = [];
     events = [];
     fields.eventSearch.value = '';
     placeholder(fields.account, 'Loading accounts…');
@@ -314,7 +327,7 @@
     const item = account();
     status.textContent = 'Loading calendars…';
     try {
-      const data = await read('calendars?' + new URLSearchParams({ account: item.id, provider: item.provider }), { cache: 'no-store' });
+      const data = await calendarList(item);
       if (request !== generation) return;
       fields.calendar.replaceChildren(new Option('Choose a calendar', ''));
       (data.calendars || []).forEach(row => fields.calendar.add(new Option(row.name, row.id)));
@@ -326,8 +339,120 @@
     } catch (error) { if (request === generation) status.textContent = error.message; }
     finally { if (request === generation) setBusy(false); }
   }
-  async function loadEvents() {
-    if (busyWindow && busyWindow.date !== day.value) setBusyWindow(null);
+  function eventRequest(query, signal) {
+    return read('events', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(query), cache: 'no-store', signal });
+  }
+  function calendarList(item, signal) {
+    return read('calendars?' + new URLSearchParams({ account: item.id, provider: item.provider }),
+      { cache: 'no-store', signal });
+  }
+  function cancelBusySearch() {
+    if (!busySearch) return;
+    generation++;
+    busySearch.controller.abort();
+    busySearch = null;
+    setBusy(false);
+  }
+  async function loadBusyEvents(savedCalendar) {
+    const request = ++generation, date = day.value;
+    const controller = new AbortController(), { signal } = controller;
+    busySearch = { date, controller };
+    const deadline = setTimeout(() => controller.abort(), 30000);
+    resetReview();
+    resetSeries();
+    events = [];
+    fields.eventSearch.value = '';
+    lastLoadedDate = null;
+    placeholder(fields.event, 'Searching calendars…');
+    clearEventFields();
+    setBusy(true);
+    warnSearch('');
+    status.textContent = 'Searching connected calendars…';
+    let incomplete = false, accountIndex = 0, remainingReads = 60;
+    const checked = [];
+    function canReadCalendar() {
+      if (!signal.aborted && remainingReads > 0) {
+        remainingReads--;
+        return true;
+      }
+      incomplete = true;
+      return false;
+    }
+    try {
+      const { accounts: connected } = await read('accounts', { cache: 'no-store', signal });
+      const results = connected.map(() => []);
+      // Include neighboring dates so the local-day filter can compare all-day
+      // dates from calendars in a different time zone.
+      const eventDay = shiftDate(date, -1);
+      async function scanAccount() {
+        while (accountIndex < connected.length && canReadCalendar()) {
+          const index = accountIndex++;
+          const item = connected[index];
+          try {
+            const { calendars } = await calendarList(item, signal);
+            for (const calendar of calendars) {
+              if (!canReadCalendar()) break;
+              const identity = { account: item.id, provider: item.provider, calendar: calendar.id };
+              try {
+                const data = await eventRequest({ ...identity, date: eventDay, days: 3, tz: zone }, signal);
+                for (const event of data.events) {
+                  results[index].push({ ...event, ...identity, account_name: item.name, calendar_name: calendar.name });
+                }
+                checked.push(identity);
+              } catch (_) { incomplete = true; }
+            }
+          } catch (_) { incomplete = true; }
+        }
+      }
+      // Keep the provider reads sequential within an account (including token
+      // refresh) and limit the number of accounts queried at the same time.
+      await Promise.all([scanAccount(), scanAccount()]);
+      if (request !== generation) return false;
+      if (date !== day.value) return await loadEvents(savedCalendar);
+      events = results.flat();
+      lastLoadedDate = date;
+      const unresolved = events.some(item => {
+        if (item.all_day) return false;
+        const start = eventDate(item.start), end = eventDate(item.end);
+        return !start || !end || start >= end;
+      });
+      partialSearch = incomplete || signal.aborted;
+      warnSearch([
+        partialSearch && (checked.length ? 'Some calendars could not be searched. Results may be incomplete.' : 'Calendar search could not finish. Refresh events to retry.'),
+        unresolved && 'Some event times could not be matched. Browse by calendar to see those events.'
+      ].filter(Boolean).join(' '));
+      if (refreshTarget && checked.some(identity => sameCalendar(identity, refreshTarget))) {
+        requiresRefresh = false;
+        refreshTarget = null;
+      }
+      renderEvents();
+      if (!partialSearch && !checked.length) status.textContent = 'No writable calendars are available. Check your connections in Settings.';
+      if (partialSearch && !checked.length) status.textContent = 'No calendars could be searched.';
+      if (requiresRefresh) status.textContent = 'Refresh the calendar for the previously selected event before editing again.';
+      return savedCalendar ? checked.some(identity => sameCalendar(identity, savedCalendar)) : !partialSearch;
+    } catch (_) {
+      if (request === generation) status.textContent = 'Calendar search could not finish. Refresh events to retry.';
+      return false;
+    } finally {
+      clearTimeout(deadline);
+      if (request === generation) {
+        busySearch = null;
+        setBusy(false);
+      }
+    }
+  }
+  function sameCalendar(one, other) {
+    return ['provider', 'account', 'calendar'].every(key => one[key] === other[key]);
+  }
+  async function loadEvents(savedCalendar) {
+    if (busyWindow && busyWindow.date === day.value) return loadBusyEvents(savedCalendar);
+    if (busyWindow) {
+      setBusyWindow(null);
+      cancelBusySearch();
+      await loadAccounts();
+      return lastLoadedDate === day.value;
+    }
     const request = ++generation;
     resetReview();
     resetSeries();
@@ -342,7 +467,7 @@
     status.textContent = 'Loading events…';
     const query = { account: item.id, provider: item.provider, calendar: fields.calendar.value, date: day.value, days: 7, tz: zone };
     try {
-      const data = await read('events', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(query), cache: 'no-store' });
+      const data = await eventRequest(query);
       if (request !== generation) return;
       if (query.date !== day.value) {
         if (panel.open) return await loadEvents();
@@ -350,7 +475,10 @@
       }
       events = data.events || [];
       lastLoadedDate = query.date;
-      requiresRefresh = false;
+      if (!refreshTarget || sameCalendar(query, refreshTarget)) {
+        requiresRefresh = false;
+        refreshTarget = null;
+      }
       renderEvents();
       return true;
     } catch (error) {
@@ -370,12 +498,16 @@
       return;
     }
     clearEventFields();
+    const item = selected();
+    if (item && busyWindow) {
+      source.textContent = sourceLabel(item);
+      source.hidden = false;
+    }
     if (!canReview()) {
       status.textContent = hasSelection(fields.event) ? 'This event must be edited in its calendar.' : '';
       setBusy(false);
       return;
     }
-    const item = selected();
     fillEventFields(item);
     adjustment.hidden = false;
     timedFields.hidden = !!item.all_day;
@@ -395,8 +527,7 @@
       fields.lastDay.value = range.last;
       previousFirstDay = range.first;
     } else {
-      const provider = account().provider;
-      const start = eventDate(item.start, provider), end = eventDate(item.end, provider);
+      const start = eventDate(item.start), end = eventDate(item.end);
       fields.start.step = start.getMilliseconds() ? '0.001' : start.getSeconds() ? '1' : '60';
       fields.end.step = end.getMilliseconds() ? '0.001' : end.getSeconds() ? '1' : '60';
       fields.start.value = localValue(start);
@@ -405,7 +536,7 @@
     }
   }
   function draft() {
-    const item = selected(), acc = account();
+    const item = selected();
     let start, end;
     if (item.all_day) {
       start = shiftDate(fields.firstDay.value, 0);
@@ -416,13 +547,13 @@
       end = offsetTime(fields.end.value);
       if (new Date(end) <= new Date(start)) throw new Error('Choose an end time after the start.');
     }
-    return { provider: acc.provider, account: acc.id, calendar: fields.calendar.value, event: item.id,
-             version: item.version, start, end, tz: zone, all_day: !!item.all_day, confirm: true };
+    return { ...selection(), start, end, all_day: !!item.all_day, confirm: true };
   }
   function selection() {
-    const item = selected(), acc = account();
-    return { provider: acc.provider, account: acc.id, calendar: fields.calendar.value,
-             event: item.id, version: item.version, tz: zone };
+    const item = selected();
+    const { provider, account: identity, calendar } = busyWindow ? item :
+      { provider: account().provider, account: account().id, calendar: fields.calendar.value };
+    return { provider, account: identity, calendar, event: item.id, version: item.version, tz: zone };
   }
   function quickAdjust(days, minutes) {
     if (busy || !canReview()) return;
@@ -480,12 +611,19 @@
     }
   }
   panel.addEventListener('toggle', () => {
-    if (!panel.open || busy) return;
-    if (!accounts.length) loadAccounts();
+    if (!panel.open) {
+      if (!saving) cancelBusySearch();
+      return;
+    }
+    if (busy) return;
+    if (busyWindow) {
+      if (busyWindow.date !== day.value) reloadForAgendaDate();
+      else if (lastLoadedDate !== day.value) loadBusyEvents();
+    } else if (!accounts.length) loadAccounts();
     else if (fields.calendar.value && lastLoadedDate !== day.value) loadEvents();
   });
   fields.account.addEventListener('change', loadCalendars);
-  fields.calendar.addEventListener('change', loadEvents);
+  fields.calendar.addEventListener('change', () => loadEvents());
   function applyEventFilters() {
     resetReview();
     resetSeries();
@@ -496,32 +634,46 @@
   fields.eventSearch.addEventListener('input', () => {
     if (!busy && events.length) applyEventFilters();
   });
-  showAll.addEventListener('click', () => {
-    if (busy) return;
+  showAll.addEventListener('click', async () => {
+    if (saving) return;
     setBusyWindow(null);
-    fields.eventSearch.value = '';
-    if (lastLoadedDate === day.value && hasSelection(fields.account)) applyEventFilters();
-    const next = [fields.event, fields.calendar, fields.account].find(field => !field.disabled);
-    if (next) next.focus();
+    cancelBusySearch();
+    await loadAccounts();
+    if (panel.open && !busy) fields.account.focus();
   });
   fields.event.addEventListener('change', chooseEvent);
   refresh.addEventListener('click', () => { if (!busy) { setBusy(true); loadEvents(); } });
   function reloadForAgendaDate() {
-    if (busyWindow && busyWindow.date !== day.value) setBusyWindow(null);
-    if (!saving && panel.open && fields.calendar.value) loadEvents();
+    if (saving) return;
+    if (busyWindow && busyWindow.date !== day.value) {
+      setBusyWindow(null);
+      cancelBusySearch();
+      if (panel.open) loadAccounts();
+      else {
+        accounts = [];
+        events = [];
+        lastLoadedDate = null;
+        resetReview();
+        resetSeries();
+        clearEventFields();
+        placeholder(fields.event, 'Choose a calendar');
+        setBusy(false);
+      }
+    } else if (!busyWindow && panel.open && fields.calendar.value) loadEvents();
   }
   day.addEventListener('change', reloadForAgendaDate);
   document.addEventListener('scheduler:agenda-date-selected', reloadForAgendaDate);
   document.addEventListener('scheduler:choose-calendar-event', event => {
     if (saving) return;
+    const previousWindow = busyWindow;
     setBusyWindow(event.detail);
-    if (busy) return;
-    if (!accounts.length) loadAccounts();
-    else if (fields.calendar.value) loadEvents();
-    else {
-      resetReview();
-      resetSeries();
-      status.textContent = 'Choose an account and calendar, then select the event to edit.';
+    if (busyWindow) {
+      if (busySearch && busySearch.date === day.value) return;
+      cancelBusySearch();
+      loadBusyEvents();
+    } else if (previousWindow || !busy) {
+      cancelBusySearch();
+      loadAccounts();
     }
   });
   ['agendaPrev', 'agendaNext', 'agendaToday'].forEach(id => {
@@ -571,7 +723,7 @@
     try {
       reviewed = draft();
       const item = selected();
-      previewTitle.textContent = item.title;
+      previewTitle.textContent = busyWindow ? item.title + ' · ' + sourceLabel(item) : item.title;
       if (reviewed.all_day) {
         const { first, last } = allDayRange(item);
         currentTime.textContent = reviewDates(first, last);
@@ -598,12 +750,13 @@
     status.textContent = savingMessage;
     try {
       const data = await read(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) });
-      const refreshed = await loadEvents();
+      const refreshed = await loadEvents(change);
       status.textContent = data.reconnect_required ? subject + ' updated. Reconnect your calendar before the next change.' :
         refreshed ? savedMessage : subject + ' updated, but the event list could not refresh.';
       document.dispatchEvent(new CustomEvent('scheduler:calendar'));
     } catch (error) {
       requiresRefresh = true;
+      refreshTarget = change;
       resetReview();
       resetSeries();
       status.textContent = error.message + ' Refresh events before trying again.';
@@ -645,10 +798,10 @@
         (series.recurrence_zone ? ' in ' + series.recurrence_zone : '') + '. Attendees may be notified.' : options.length > 1 ?
         'Changes apply to the whole series. Changing the unit uses the series start date. Occurrence dates may change. Attendees may be notified.' :
         'Changes apply to the whole series. Occurrence dates may change. Change complex patterns in your calendar. Attendees may be notified.';
-      if (account().provider === 'google' && Array.isArray(series.weekly_days)) {
+      if (selection().provider === 'google' && Array.isArray(series.weekly_days)) {
         repeatHelp.textContent += ' A Google weekly pattern must include the weekday of the series start.';
       }
-      if (account().provider === 'outlook' && !series.is_new) {
+      if (selection().provider === 'outlook' && !series.is_new) {
         repeatHelp.textContent += ' Series with changed or canceled occurrences need to be edited in Outlook.';
       }
       repeatCurrent.textContent = series.is_new ? 'This event does not currently repeat.' :
@@ -707,7 +860,7 @@
     if (frequency === 'weekly' && !repeatWeekdays.hidden) {
       const days = weekdayInputs.filter(input => input.checked).map(input => input.value);
       if (!days.length) { repeatDraft = null; status.textContent = 'Choose at least one weekday.'; return; }
-      if (account().provider === 'google') {
+      if (selection().provider === 'google') {
         try {
           const anchor = shiftDate(series.anchor_date, 0);
           const weekday = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']

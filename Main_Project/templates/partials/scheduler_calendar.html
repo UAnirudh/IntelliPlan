@@ -24,17 +24,17 @@
   <details class="ip-disclosure agenda-activity" id="eventEditor">
     <summary><span>Edit a calendar event</span><span class="ip-arrow" data-direction="down" data-arrow-kind="chevron" aria-hidden="true"></span></summary>
     <form id="eventEditorForm">
-      <p>Choose an event from the selected day and the following six days.</p>
-      <p>Writable Google and Outlook calendars appear here. Additional Google calendars may need to be enabled in Settings.</p>
-      <p>A busy block can contain several events. Check the event name and time before changing it.</p>
-      <label>Connected account <select class="form-input" name="account" required disabled></select></label>
-      <label>Calendar <select class="form-input" name="calendar" required disabled></select></label>
+      <p id="eventEditorBrowseHelp">Browse seven days at a time. Enable additional Google calendars in Settings.</p>
+      <label id="eventEditorAccount">Connected account <select class="form-input" name="account" required disabled></select></label>
+      <label id="eventEditorCalendar">Calendar <select class="form-input" name="calendar" required disabled></select></label>
       <div id="eventEditorWindow" hidden>
         <p id="eventEditorWindowLabel"></p>
-        <button type="button" class="btn-secondary" id="eventEditorShowAll">Show all events</button>
+        <button type="button" class="btn-secondary" id="eventEditorShowAll">Browse by calendar</button>
       </div>
+      <p id="eventEditorSearchWarning" role="status" hidden></p>
       <label>Find an event <input class="form-input" type="search" name="eventSearch" maxlength="160" autocomplete="off" placeholder="Search by name or time" disabled></label>
       <label>Event <select class="form-input" name="event" required disabled></select></label>
+      <p id="eventEditorSource" hidden></p>
       <button type="button" class="btn-secondary" id="eventEditorRefresh" disabled>Refresh events</button>
       <div id="eventEditorAdjustment" hidden>
         <div class="agenda-activity-time" id="eventEditorTimedFields" hidden>

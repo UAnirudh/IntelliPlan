@@ -82,62 +82,70 @@ def test_one_account_and_calendar_are_selected_but_not_an_event(browser_page):
     assert not calls
 
 
-@pytest.mark.parametrize("provider", ["google", "outlook"])
-def test_busy_window_filters_only_the_selected_calendar_and_keeps_exact_event_identity(browser_page, provider):
+def test_busy_window_searches_connected_calendars_and_keeps_exact_event_identity(browser_page):
     page, calls = browser_page
     page.route("**/api/calendar/editor/accounts", lambda route: route.fulfill(json={
-        "accounts": [{"id": "7", "name": "Example", "provider": provider}]}))
-    page.route("**/api/calendar/editor/calendars?*", lambda route: route.fulfill(json={
-        "calendars": [{"id": "personal", "name": "Personal"}, {"id": "school", "name": "School"}]}))
+        "accounts": [{"id": "7", "name": "Personal account", "provider": "google"},
+                     {"id": "7", "name": "School account", "provider": "outlook"}]}))
 
-    def timed(key, start, end):
-        return {"id": key, "version": '"original"', "title": key, "start": {"dateTime": start},
+    def calendars(route):
+        if "provider=google" in route.request.url:
+            return route.fulfill(json={"calendars": [{"id": "shared", "name": "Travel"},
+                                                     {"id": "down", "name": "Unavailable"}]})
+        return route.fulfill(json={"calendars": [{"id": "shared", "name": "Classes"}]})
+
+    def timed(key, start, end, version="original"):
+        return {"id": key, "version": version, "title": key, "start": {"dateTime": start},
                 "end": {"dateTime": end}}
 
-    def all_day(key, start, end):
-        return {"id": key, "version": '"original"', "title": key, "all_day": True,
-                "start": {"date": start}, "end": {"date": end}}
+    def events(route):
+        query = route.request.post_data_json
+        if query["calendar"] == "down":
+            return route.fulfill(status=503, json={"message": "Synthetic outage"})
+        earlier = timed("Ends at midnight", "2026-12-01T18:00:00-08:00", "2026-12-02T00:00:00-08:00")
+        later = timed("Starts at cutoff", "2026-12-02T00:30:00-08:00", "2026-12-02T01:00:00-08:00")
+        overnight = timed("Overnight", "2026-12-02T02:00:00Z", "2026-12-02T08:20:00Z", query["provider"])
+        all_day = {"id": "trip", "version": "allday", "title": "Nearby all-day event", "all_day": True,
+                   "start": {"date": "2026-12-01"}, "end": {"date": "2026-12-02"}}
+        return route.fulfill(json={"events": [earlier, later, overnight, all_day] if query["provider"] == "google" else [overnight]})
 
-    events = [
-        timed("Overnight", "2026-12-02T02:00:00Z", "2026-12-02T08:20:00Z"),
-        timed("Ends at midnight", "2026-12-01T18:00:00-08:00", "2026-12-02T00:00:00-08:00"),
-        timed("Starts at cutoff", "2026-12-02T00:30:00-08:00", "2026-12-02T01:00:00-08:00"),
-        all_day("Two-day conference", "2026-12-01", "2026-12-03"),
-        all_day("Past conference", "2026-11-30", "2026-12-02"),
-    ]
-    page.route("**/api/calendar/editor/events", lambda route: route.fulfill(json={
-        "events": events if route.request.post_data_json["calendar"] == "school" else [events[1]]}))
+    page.route("**/api/calendar/editor/calendars?*", calendars)
+    page.route("**/api/calendar/editor/events", events)
     page.evaluate("""() => {
         document.getElementById('eventEditor').open = true;
         document.dispatchEvent(new CustomEvent('scheduler:choose-calendar-event', {
             detail: { day: '2026-12-02', startMinute: 0, endMinute: 30, label: 'midnight to 12:30 AM' }
         }));
     }""")
-    page.locator("[name=calendar]").select_option("personal")
-    page.wait_for_function("document.querySelector('#eventEditorStatus').textContent.includes('No events match this time')")
-    page.locator("[name=calendar]").select_option("school")
     page.wait_for_function("document.querySelector('[name=event]').options.length === 4")
     options = page.locator("[name=event] option")
-    assert [option.get_attribute("value") for option in options.all()] == ["", "0", "3", "4"]
+    assert page.locator("[name=account]").is_hidden()
+    assert page.locator("[name=calendar]").is_hidden()
     assert page.locator("[name=event]").input_value() == ""
+    assert page.locator("#eventEditorAdjustment").is_hidden()
+    assert "incomplete" in page.locator("#eventEditorSearchWarning").inner_text()
+    labels = options.all_text_contents()
+    assert any("Overnight" in label and "Travel · Personal account · Google Calendar" in label for label in labels)
+    assert any("Nearby all-day event" in label for label in labels)
+    outlook = next(label for label in labels if "Classes · School account · Outlook" in label)
     assert not calls
 
-    page.locator("[name=event]").select_option("3")
+    page.locator("[name=event]").select_option(label=outlook)
     page.locator("#eventLonger").click()
     page.locator("#eventEditorReview").click()
+    assert "School account · Outlook" in page.locator("#eventEditorPreviewTitle").inner_text()
+    assert "incomplete" in page.locator("#eventEditorSearchWarning").inner_text()
     assert not calls
     page.locator("#eventEditorSave").click()
     page.wait_for_function("document.querySelector('#eventEditorStatus').textContent === 'Event updated.'")
     assert len(calls) == 1
-    assert (calls[0]["provider"], calls[0]["calendar"], calls[0]["event"], calls[0]["version"]) == (
-        provider, "school", "Two-day conference", '"original"')
-    assert calls[0]["start"] == "2026-12-01"
-    assert calls[0]["end"] == "2026-12-04"
+    assert (calls[0]["provider"], calls[0]["account"], calls[0]["calendar"], calls[0]["event"], calls[0]["version"]) == (
+        "outlook", "7", "shared", "Overnight", "outlook")
 
-    page.locator("[name=eventSearch]").fill("Overnight")
     page.locator("#eventEditorShowAll").click()
-    assert page.locator("[name=eventSearch]").input_value() == ""
-    assert options.count() == 6
+    assert page.locator("[name=account]").is_visible()
+    assert page.locator("[name=calendar]").is_visible()
+    assert page.locator("#eventEditorSearchWarning").is_hidden()
     assert page.locator("[name=event]").input_value() == ""
 
 
@@ -176,6 +184,54 @@ def test_busy_window_uses_latest_clicked_block_during_read_and_clears_on_date_ch
     page.unroute("**/api/calendar/editor/events", hold_events)
     page.locator("#agendaDate").fill("2026-12-03")
     assert page.locator("#eventEditorWindow").is_hidden()
+    assert not calls
+
+
+def test_closing_busy_search_discards_old_results_before_reopening(browser_page):
+    page, calls = browser_page
+    outstanding = []
+    page.route("**/api/calendar/editor/events", lambda route: outstanding.append(route))
+    with page.expect_request("**/api/calendar/editor/events"):
+        page.evaluate("""() => {
+            document.getElementById('eventEditor').open = true;
+            document.dispatchEvent(new CustomEvent('scheduler:choose-calendar-event', {
+                detail: { day: '2026-12-02', startMinute: 840, endMinute: 900, label: 'Afternoon' }
+            }));
+        }""")
+    page.locator("summary").click()
+    page.wait_for_function("!document.querySelector('#eventEditorRefresh').disabled")
+    with page.expect_request("**/api/calendar/editor/events"):
+        page.locator("summary").click()
+    outstanding[0].fulfill(json={"events": [{"id": "stale", "version": "v1", "title": "Stale candidate",
+                                           "start": {"dateTime": "2026-12-02T14:00:00-08:00"},
+                                           "end": {"dateTime": "2026-12-02T15:00:00-08:00"}}]})
+    outstanding[1].fulfill(json={"events": []})
+    page.wait_for_function("document.querySelector('#eventEditorStatus').textContent.includes('No matching events')")
+    assert page.locator("[name=event] option").all_text_contents() == ["Choose an event"]
+    assert not calls
+
+
+def test_partial_busy_search_with_zero_matches_does_not_claim_completeness(browser_page):
+    page, calls = browser_page
+    page.route("**/api/calendar/editor/calendars?*", lambda route: route.fulfill(json={
+        "calendars": [{"id": "empty", "name": "Empty"}, {"id": "down", "name": "Unavailable"}]}))
+
+    def events(route):
+        if route.request.post_data_json["calendar"] == "down":
+            return route.fulfill(status=503, json={"message": "Synthetic outage"})
+        return route.fulfill(json={"events": []})
+
+    page.route("**/api/calendar/editor/events", events)
+    page.evaluate("""() => {
+        document.getElementById('eventEditor').open = true;
+        document.dispatchEvent(new CustomEvent('scheduler:choose-calendar-event', {
+            detail: { day: '2026-12-02', startMinute: 0, endMinute: 60, label: 'Midnight' }
+        }));
+    }""")
+    page.wait_for_function("document.querySelector('#eventEditorStatus').textContent.includes('calendars that responded')")
+    assert "incomplete" in page.locator("#eventEditorSearchWarning").inner_text()
+    assert page.locator("[name=event]").is_disabled()
+    assert page.locator("#eventEditorRefresh").is_enabled()
     assert not calls
 
 

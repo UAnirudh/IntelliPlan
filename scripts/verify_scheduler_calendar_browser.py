@@ -81,7 +81,7 @@ def run_width(browser, width):
     page.clock.install(time=datetime(2026, 11, 1, 23, 30, tzinfo=timezone.utc))
     errors, exports, generated, requests, hostile_requests = [], [], [], [], []
     submission_writes, event_edits, editor_dates = [], [], []
-    state = {'outlook': True, 'export': 'partial', 'submitted': False, 'single': False, 'all_day': False, 'study_failure': False}
+    state = {'outlook': True, 'export': 'partial', 'submitted': False, 'single': False, 'all_day': False, 'study_failure': False, 'cross_calendar': True}
     page.on('pageerror', lambda error: errors.append(str(error)))
 
     def route(handler):
@@ -126,11 +126,20 @@ def run_width(browser, width):
             response = client.post(parsed.path, json=req.post_data_json)
             return handler.fulfill(status=response.status_code, json=response.get_json())
         if parsed.path == '/api/calendar/editor/accounts':
-            return handler.fulfill(json={'accounts': [{'id': '7', 'provider': 'google', 'name': 'Example'}]})
+            accounts = [{'id': '7', 'provider': 'google', 'name': 'Example'}]
+            if state['cross_calendar']:
+                accounts.append({'id': '8', 'provider': 'outlook', 'name': 'school-outreach-coordinators@example.test'})
+            return handler.fulfill(json={'accounts': accounts})
         if parsed.path == '/api/calendar/editor/calendars':
-            return handler.fulfill(json={'calendars': [{'id': 'primary', 'name': 'Personal'}]})
+            calendars = [{'id': 'school', 'name': 'Advanced mathematics and computing classes'}] if parse_qs(parsed.query).get('provider') == ['outlook'] else [
+                {'id': 'primary', 'name': 'Personal'}]
+            return handler.fulfill(json={'calendars': calendars})
         if parsed.path == '/api/calendar/editor/events':
             editor_dates.append(req.post_data_json['date'])
+            if req.post_data_json['provider'] == 'outlook':
+                return handler.fulfill(json={'events': [{'id': 'class', 'version': 'v1', 'title': 'Joint problem-solving session for this term’s competition group',
+                    'start': {'dateTime': '2026-11-02T10:15:00+09:00'}, 'end': {'dateTime': '2026-11-02T10:45:00+09:00'},
+                    'event_type': 'singleInstance'}]})
             if state['all_day']:
                 return handler.fulfill(json={'events': [{'id': 'example', 'version': '"v1"', 'title': 'Conference',
                     'start': {'date': '2026-11-02'}, 'end': {'date': '2026-11-04'}, 'all_day': True,
@@ -333,18 +342,34 @@ def run_width(browser, width):
         page.locator('#tab-calendar').click()
         page.locator('#agendaItems button').get_by_text('Find event to edit').click()
         expect(page.locator('#eventEditor')).to_have_attribute('open', '')
-        page.locator('#eventEditorForm [name=account]').select_option('0')
-        page.locator('#eventEditorForm [name=calendar]').select_option('primary')
+        expect(page.locator('#eventEditorForm [name=account]')).to_be_hidden()
+        expect(page.locator('#eventEditorForm [name=calendar]')).to_be_hidden()
         expect(page.locator('#eventEditorForm [name=event]')).to_have_value('')
         expect(page.locator('#eventEditorWindow')).to_be_visible()
-        expect(page.locator('#eventEditorForm [name=event] option')).to_have_count(2)
+        options = page.locator('#eventEditorForm [name=event] option')
+        expect(options).to_have_count(3)
+        expect(options.nth(1)).to_contain_text('Personal · Example · Google Calendar')
+        expect(options.nth(2)).to_contain_text('Advanced mathematics and computing classes · school-outreach-coordinators@example.test · Outlook')
         capture('busy-event-window')
+        page.locator('#eventEditorForm [name=event]').select_option(label=options.nth(2).text_content())
+        expect(page.locator('#eventEditorSource')).to_have_text('Advanced mathematics and computing classes · school-outreach-coordinators@example.test · Outlook')
+        event_select = page.locator('#eventEditorForm [name=event]')
+        custom_picker = event_select.evaluate("select => getComputedStyle(select).appearance === 'base-select'")
+        if width < 600 and custom_picker:
+            assert event_select.bounding_box()['height'] > 60, 'The event control must grow when its label wraps.'
+        capture('busy-event-source')
+        if custom_picker:
+            event_select.click()
+            page.wait_for_function("document.querySelector('#eventEditorForm [name=event]').matches(':open')")
+            capture('busy-event-picker')
+            page.keyboard.press('Escape')
+        state['cross_calendar'] = False
         page.locator('#eventEditorShowAll').click()
         expect(page.locator('#eventEditorForm [name=event] option')).to_have_count(3)
         with page.expect_response(lambda res: urlsplit(res.url).path == '/api/calendar/editor/events'):
             page.locator('#agendaItems button').get_by_text('Find event to edit').click()
         expect(page.locator('#eventEditorForm [name=event] option')).to_have_count(2)
-        checks.append('The busy interval limits calendar results and Show all restores the full event list')
+        checks.append('The busy interval searches both connected providers with source labels and manual calendar browsing')
         page.locator('#eventEditorForm [name=eventSearch]').fill('Practice')
         expect(page.locator('#eventEditorStatus')).to_have_text('1 event matches.')
         page.locator('#eventEditorForm [name=event]').select_option('0')
@@ -370,7 +395,7 @@ def run_width(browser, width):
         expect(page.locator('#agendaDate')).to_have_value('2026-11-03')
         expect(page.locator('#eventEditorForm [name=event]')).to_have_value('')
         expect(page.locator('#eventEditorSave')).to_be_hidden()
-        assert editor_dates[-1] == '2026-11-03' and not event_edits
+        assert editor_dates[-1] == '2026-11-02' and not event_edits
         with page.expect_response(lambda res: urlsplit(res.url).path == '/api/calendar/editor/events'):
             page.locator('#agendaDate').fill('2026-11-02')
         expect(page.locator('#eventEditorWindow')).to_be_hidden()

@@ -139,6 +139,11 @@
 .agenda-repeat-days-list { display: flex; flex-wrap: wrap; gap: 8px 12px; }
 .agenda-activity .agenda-repeat-days-list label { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; }
 #eventEditor .form-input { box-sizing: border-box; min-width: 0; max-width: 100%; }
+#eventEditor select[name="event"] { height: auto; white-space: normal; overflow-wrap: anywhere; }
+#eventEditor select[name="event"]::picker(select) { max-inline-size: min(660px, calc(100vw - 28px)); }
+#eventEditor select[name="event"] option { white-space: normal; overflow-wrap: anywhere; }
+#eventEditor label[hidden] { display: none; }
+#eventEditorSource, #eventEditorSearchWarning { margin: 0; overflow-wrap: anywhere; }
 #eventEditorAdjustment:not([hidden]) { display: grid; gap: 12px; }
 #eventEditorNote { margin: 0; font-size: .88rem; color: var(--text-secondary); }
 #eventEditorPreview { padding: 12px; border-radius: 11px; background: var(--bg-elevated); overflow-wrap: anywhere; }
