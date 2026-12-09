@@ -56,6 +56,19 @@
     return clock.format(new Date(day + 'T' + time));
   }
 
+  function openEventChooser(day) {
+    const changed = date.value !== day;
+    if (changed) changeDay(day, false);
+    if (view !== 'day') selectView('day');
+    else if (changed) load();
+    const editor = document.getElementById('eventEditor');
+    if (!editor) return;
+    editor.open = true;
+    document.dispatchEvent(new CustomEvent('scheduler:choose-calendar-event'));
+    editor.scrollIntoView({ block: 'start' });
+    editor.querySelector('summary').focus({ preventScroll: true });
+  }
+
   function renderItem(item, day) {
     const row = document.createElement('li');
     row.className = 'agenda-item';
@@ -72,6 +85,15 @@
     ].filter(Boolean).join(' · ');
     copy.append(title, detail);
     row.append(time, copy);
+    if (item.kind === 'busy') {
+      const button = document.createElement('button');
+      button.textContent = 'Find event to edit';
+      button.type = 'button';
+      button.className = 'btn-secondary agenda-item-start';
+      button.setAttribute('aria-label', 'Find a calendar event to edit on ' + dateTitle.format(new Date(day + 'T12:00')));
+      button.addEventListener('click', () => openEventChooser(day));
+      row.appendChild(button);
+    }
     if (item.kind === 'study' && !item.done) {
       const action = document.createElement('a');
       action.className = 'agenda-item-start';

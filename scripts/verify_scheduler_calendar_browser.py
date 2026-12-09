@@ -112,9 +112,11 @@ def run_width(browser, width):
             query = parse_qs(parsed.query)
             count = int(query.get('days', ['1'])[0])
             start = date.fromisoformat(query['date'][0])
-            days = [{'date': (start + timedelta(days=index)).isoformat(), 'items': [], 'exams': []}
+            busy = {'kind': 'busy', 'title': 'Busy', 'subtitle': 'From your calendar',
+                    'start': '10:00', 'end': '11:00', 'start_minute': 600, 'end_minute': 660}
+            days = [{'date': (start + timedelta(days=index)).isoformat(), 'items': [busy], 'exams': []}
                     for index in range(count)]
-            return handler.fulfill(json={'status': 'ok', 'items': [], 'exams': [],
+            return handler.fulfill(json={'status': 'ok', 'items': [busy], 'exams': [],
                                          'days': days, 'calendar_unavailable': False})
         if parsed.path == '/api/calendar/editor/accounts':
             return handler.fulfill(json={'accounts': [{'id': '7', 'provider': 'google', 'name': 'Example'}]})
@@ -299,9 +301,30 @@ def run_width(browser, width):
         page.wait_for_function('allAssignments.length === 2')
         assert [write['action'] for write in submission_writes] == ['submitted', 'reopen']
         page.locator('#tab-calendar').click()
-        page.locator('#eventEditor summary').click()
+        page.locator('#agendaItems button').get_by_text('Find event to edit').click()
+        expect(page.locator('#eventEditor')).to_have_attribute('open', '')
         page.locator('#eventEditorForm [name=account]').select_option('0')
         page.locator('#eventEditorForm [name=calendar]').select_option('primary')
+        expect(page.locator('#eventEditorForm [name=event]')).to_have_value('')
+        page.locator('#eventEditorForm [name=event]').select_option('0')
+        page.locator('#eventEditorReview').click()
+        with page.expect_response(lambda res: urlsplit(res.url).path == '/api/calendar/editor/events'):
+            page.locator('#agendaItems button').get_by_text('Find event to edit').click()
+        expect(page.locator('#eventEditorSave')).to_be_hidden()
+        expect(page.locator('#eventEditorForm [name=event]')).to_have_value('')
+        assert not event_edits
+        checks.append('A busy block opens the chooser without guessing or writing an event')
+        page.locator('#eventEditorForm [name=event]').select_option('0')
+        page.locator('#eventEditorReview').click()
+        page.locator('[data-agenda-view=week]').click()
+        with page.expect_response(lambda res: urlsplit(res.url).path == '/api/calendar/editor/events'):
+            page.locator('.agenda-week-day').nth(1).get_by_text('Find event to edit').click()
+        expect(page.locator('#agendaDate')).to_have_value('2026-11-03')
+        expect(page.locator('#eventEditorForm [name=event]')).to_have_value('')
+        expect(page.locator('#eventEditorSave')).to_be_hidden()
+        assert editor_dates[-1] == '2026-11-03' and not event_edits
+        with page.expect_response(lambda res: urlsplit(res.url).path == '/api/calendar/editor/events'):
+            page.locator('#agendaDate').fill('2026-11-02')
         page.locator('#eventEditorForm [name=event]').select_option('0')
         page.locator('#eventEditorReview').click()
         page.locator('[data-agenda-view=week]').click()

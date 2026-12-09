@@ -386,6 +386,16 @@
   document.addEventListener('scheduler:agenda-date-selected', () => {
     if (panel.open && fields.calendar.value) loadEvents();
   });
+  document.addEventListener('scheduler:choose-calendar-event', () => {
+    if (busy) return;
+    if (!accounts.length) loadAccounts();
+    else if (fields.calendar.value) loadEvents();
+    else {
+      resetReview();
+      resetSeries();
+      status.textContent = 'Choose an account and calendar, then select the event to edit.';
+    }
+  });
   ['agendaPrev', 'agendaNext', 'agendaToday'].forEach(id => {
     const button = document.getElementById(id);
     if (button) button.addEventListener('click', () => {
