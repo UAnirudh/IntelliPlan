@@ -454,15 +454,20 @@ def series_time():
         return _error('Review and confirm a valid series time and duration.', 400)
     try:
         time.fromisoformat(body['wall_time'])
+        start_date = body.get('start_date')
+        if 'start_date' in body and (not isinstance(start_date, str) or len(start_date) != 10
+                                     or date.fromisoformat(start_date).isoformat() != start_date):
+            raise ValueError
     except ValueError:
-        return _error('Choose a valid series start time.', 400)
+        return _error('Choose a valid series start date and time.', 400)
     write_possible = False
     try:
         provider, client, row, creds, token = _series_context(body)
         adapter = google_event_editor if provider == 'google' else outlook_event_editor
         write_possible = True
         adapter.update_series_time(client, body['calendar'], body['event'], body['version'],
-                                   body['series_version'], body['wall_time'], body['duration_minutes'])
+                                   body['series_version'], body['wall_time'], body['duration_minutes'],
+                                   **({'start_date': start_date} if start_date is not None else {}))
         refreshed = _persist_refresh(row, creds, token) if provider == 'google' else True
         return jsonify(status='ok', saved=True, reconnect_required=not refreshed)
     except Exception as exc:

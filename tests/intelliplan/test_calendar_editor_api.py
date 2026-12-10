@@ -117,6 +117,23 @@ def test_series_time_requires_confirmation_and_both_versions(fixture):
     assert seen[0][1:] == ('primary', 'e', 'v', 's', '10:30', 45)
 
 
+def test_series_first_date_uses_confirmed_selected_versions(fixture):
+    client, monkeypatch, _ = fixture
+    seen = []
+    monkeypatch.setattr(api.google_event_editor, 'update_series_time', lambda *a, **kw: seen.append((a, kw)))
+    data = {'account': '7', 'calendar': 'primary', 'event': 'e', 'version': 'v',
+            'series_version': 's', 'wall_time': '10:30', 'duration_minutes': 45}
+    path = '/api/calendar/editor/series/time'
+    assert client.post(path, json={**data, 'start_date': '2026-12-04'}).status_code == 400
+    for invalid in (None, '', '2026-02-30', '20261204', '2026-12-04T12:00:00Z'):
+        assert client.post(path, json={**data, 'confirm': True, 'start_date': invalid}).status_code == 400
+    assert not seen
+    response = client.post(path, json={**data, 'confirm': True, 'start_date': '2026-12-04'})
+    assert response.get_json()['saved'] is True
+    assert seen[0][0][1:] == ('primary', 'e', 'v', 's', '10:30', 45)
+    assert seen[0][1] == {'start_date': '2026-12-04'}
+
+
 def test_series_days_requires_confirmation_and_selected_versions(fixture):
     client, monkeypatch, _ = fixture
     seen = []

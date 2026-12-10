@@ -261,6 +261,23 @@ function showAgenda(result) {
       });
       row.append(review);
     }
+    if (typeof item.calendarInterval === 'string') {
+      const find = document.createElement('button');
+      find.type = 'button';
+      find.className = 'quiet agenda-calendar-edit';
+      find.textContent = 'Find event to edit';
+      find.setAttribute('aria-label', 'Find a calendar event to edit during ' + item.when);
+      find.addEventListener('click', async event => {
+        if (!event.isTrusted) return;
+        try {
+          const result = await assistant.findCalendarEvent(item.calendarInterval);
+          if (result?.error && !agenda.hidden) agendaStatus(result.error);
+        } catch {
+          if (!agenda.hidden) agendaStatus('Could not open the calendar editor.');
+        }
+      });
+      row.append(find);
+    }
     return row;
   });
   $('agenda-items').replaceChildren(...rows);

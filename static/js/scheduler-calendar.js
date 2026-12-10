@@ -5,6 +5,7 @@
   if (!tab) return;
 
   const params = new URLSearchParams(location.search);
+  const initialHandoff = readBusyHandoff();
   const date = document.getElementById('agendaDate');
   if (!date) {
     if (params.get('view') === 'calendar') tab.click();
@@ -38,8 +39,37 @@
 
   let dayRequest;
   let slotRequest;
-  date.value = params.get('date') || today();
+  let busyHandoff = initialHandoff;
+  date.value = busyHandoff?.date || params.get('date') || today();
   if (!date.value) date.value = today();
+
+  function calendarZone(label) {
+    if (typeof label !== 'string' || !label || label.length > 64) return null;
+    try {
+      return new Intl.DateTimeFormat('en', { timeZone: label === 'UTC+00:00' ? 'UTC' : label })
+        .resolvedOptions().timeZone;
+    } catch {
+      return null;
+    }
+  }
+
+  function readBusyHandoff() {
+    if (!location.hash.startsWith('#busy_date=')) return null;
+    const fragment = new URLSearchParams(location.hash.slice(1));
+    history.replaceState(history.state, '', location.pathname + location.search);
+    const day = fragment.get('busy_date');
+    const rawStart = fragment.get('busy_start');
+    const rawEnd = fragment.get('busy_end');
+    const zone = fragment.get('busy_zone');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !/^\d{1,4}$/.test(rawStart) ||
+        !/^\d{1,4}$/.test(rawEnd) || !zone ||
+        zone !== Intl.DateTimeFormat().resolvedOptions().timeZone) return null;
+    const start = Number(rawStart), end = Number(rawEnd);
+    if (start >= end || end > 1440) return null;
+    const parsedDay = new Date(day + 'T00:00:00Z');
+    if (!Number.isFinite(+parsedDay) || parsedDay.toISOString().slice(0, 10) !== day) return null;
+    return { date: day, start, end, zone };
+  }
 
   async function readDay(day, signal, duration, days = 1) {
     const query = new URLSearchParams({ date: day, tz: timezone });
@@ -127,13 +157,13 @@
     exams.hidden = !rows.length;
   }
 
-  function selectView(next) {
+  function selectView(next, refresh = true) {
     view = next;
     viewButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.agendaView === view)));
     form.closest('details').hidden = next !== 'day';
     document.getElementById('agendaPrev').setAttribute('aria-label', 'Previous ' + view);
     document.getElementById('agendaNext').setAttribute('aria-label', 'Next ' + view);
-    load();
+    if (refresh) load();
   }
 
   function period(day) {
@@ -223,6 +253,7 @@
     if (dayRequest) dayRequest.abort();
     if (!date.value) return;
     const day = date.value;
+    if (busyHandoff && (busyHandoff.date !== day || view !== 'day')) busyHandoff = null;
     const selection = period(day);
     const request = new AbortController();
     dayRequest = request;
@@ -240,6 +271,14 @@
         items.replaceChildren(...data.items.map(item => renderItem(item, day)));
         renderExams(data.exams, day);
         if (!data.calendar_unavailable && !data.items.length) status.textContent = 'Nothing scheduled for this day.';
+        if (busyHandoff) {
+          const { start, end, zone } = busyHandoff;
+          busyHandoff = null;
+          const busyItem = data.date === day && calendarZone(data.calendar_timezone_label) === zone &&
+            data.items.find(item => item.kind === 'busy' && item.start_minute === start && item.end_minute === end);
+          if (busyItem) openEventChooser(day, busyItem);
+          else if (!data.calendar_unavailable) status.textContent = 'That busy time changed. Choose a time from the updated calendar.';
+        }
       } else {
         range.className = 'agenda-' + view;
         range.replaceChildren(...(view === 'month' ? renderMonth(data.days) : renderWeek(data.days)));
@@ -279,6 +318,18 @@
   document.getElementById('agendaNext').addEventListener('click', () => shiftDay(1));
   document.getElementById('agendaToday').addEventListener('click', () => changeDay(today()));
   document.addEventListener('scheduler:calendar', load);
+  window.addEventListener('hashchange', () => {
+    const handoff = readBusyHandoff();
+    if (!handoff) return;
+    busyHandoff = handoff;
+    changeDay(handoff.date, false);
+    if (tab.getAttribute('aria-selected') !== 'true') {
+      selectView('day', false);
+      tab.click();
+    } else {
+      selectView('day');
+    }
+  });
 
   find.addEventListener('click', async () => {
     const request = new AbortController();
@@ -353,6 +404,9 @@
     }
   });
 
-  if (params.get('view') === 'calendar') tab.click();
+  if (initialHandoff && document.readyState !== 'complete') {
+    // The editor's deferred script must be listening before a handoff is opened.
+    window.addEventListener('load', () => tab.click(), { once: true });
+  } else if (params.get('view') === 'calendar') tab.click();
   else if (tab.getAttribute('aria-selected') === 'true') load();
 }());

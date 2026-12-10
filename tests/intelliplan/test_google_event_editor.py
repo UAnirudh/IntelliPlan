@@ -172,6 +172,53 @@ def timed_series():
     return SeriesEvents()
 
 
+@pytest.mark.parametrize('recurrence', ['RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=WE',
+                                        'RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=4'])
+def test_future_weekly_series_date_preserves_count_and_checks_exceptions(timed_series, monkeypatch, recurrence):
+    from datetime import date
+    from intelliplan.services import event_edit_times
+
+    monkeypatch.setattr(event_edit_times, 'earliest_series_date', lambda zone: date(2026, 12, 2))
+
+    events = timed_series
+    events.recurrence = [recurrence]
+    service = SimpleNamespace(events=lambda: events)
+    args = (service, 'cal', 'occurrence', '"v1"', '"s1"')
+    info = editor.series_details(*args[:4])
+    assert editor.series_time_preview(info)['min_start_date'] == '2026-12-02'
+
+    original = events.recurrence
+    events.recurrence = ['RRULE:FREQ=WEEKLY;BYDAY=WE,FR']
+    assert 'min_start_date' not in editor.series_time_preview(editor.series_details(*args[:4]))
+    with pytest.raises(editor.UnsupportedEvent, match='first date'):
+        editor.update_series_time(*args, '14:00', 60, start_date='2026-12-04')
+    events.recurrence = original
+    with pytest.raises(ValueError, match='after today'):
+        editor.update_series_time(*args, '14:00', 60, start_date='2026-12-01')
+    with pytest.raises(editor.UnsupportedEvent, match='clock change'):
+        editor.update_series_time(*args, '02:30', 60, start_date='2027-03-14')
+
+    events.scan_pages[None]['items'].append({'id': 'exception', 'recurringEventId': 'series'})
+    with pytest.raises(editor.UnsupportedEvent, match='changed or cancelled'):
+        editor.update_series_time(*args, '14:00', 60, start_date='2026-12-04')
+    assert not events.calls
+
+    events.scan_pages[None]['items'].pop()
+    editor.update_series_time(*args, '14:00', 60, start_date='2026-12-04')
+    assert events.patch_request.headers['If-Match'] == '"s1"'
+    assert events.calls[0]['body'] == {
+        'start': {'dateTime': '2026-12-04T14:00:00-08:00', 'timeZone': 'America/Los_Angeles'},
+        'end': {'dateTime': '2026-12-04T15:00:00-08:00', 'timeZone': 'America/Los_Angeles'},
+        'recurrence': ['RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=FR'],
+    }
+
+    events.calls.clear()
+    monkeypatch.setattr(event_edit_times, 'earliest_series_date', lambda zone: date(2026, 12, 3))
+    with pytest.raises(editor.UnsupportedEvent, match='first date'):
+        editor.update_series_time(*args, '14:00', 60, start_date='2026-12-04')
+    assert not events.calls
+
+
 def test_series_time_updates_only_master_with_reviewed_versions(timed_series):
     events = timed_series
     service = SimpleNamespace(events=lambda: events)

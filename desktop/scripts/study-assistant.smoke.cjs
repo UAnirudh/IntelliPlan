@@ -42,6 +42,7 @@ let moveOutcome = 'warning';
 let planState = 'next';
 let finishResponse = 'confirmed';
 let agendaState = 'partial';
+let calendarZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const agendaRevision = '1'.repeat(64);
 let currentAgendaRevision = agendaRevision;
 const selectedStudy = {
@@ -52,7 +53,8 @@ const selectedStudy = {
 const agendaItems = [
   { kind: 'class', title: 'Synthetic chemistry', label: '9:00 AM – 10:00 AM',
     id: 'synthetic-class-id', teacher: 'Synthetic unused teacher' },
-  { kind: 'busy', title: 'Synthetic unused event name', label: '10:00 AM – 10:30 AM' },
+  { kind: 'busy', title: 'Synthetic unused event name', label: '10:00 AM – 10:30 AM',
+    start_minute: 600, end_minute: 630 },
   { kind: 'study', title: 'Synthetic moved <b>geometry</b>', label: '11:30 AM – 11:55 AM',
     id: 'selected & block', reviewable: true },
   { kind: 'study', title: 'Synthetic completed review', label: '12:00 PM – 12:25 PM', done: true },
@@ -93,6 +95,7 @@ const server = http.createServer(async (req, res) => {
     if (agendaState === 'unavailable') return send(503, { message: 'Synthetic calendar unavailable.' });
     if (agendaState === 'signed-out') return send(401, { error: 'sign_in_required' });
     return send(200, { status: 'ok', date: '2026-12-06', plan_revision: currentAgendaRevision,
+      calendar_timezone_label: calendarZone,
       supports_reviewed_move: supportsReviewedMove, move_timezone_label: 'America/Los_Angeles',
       supports_reviewed_reschedule: supportsReviewedReschedule,
       calendar_unavailable: agendaState === 'partial', items: agendaState === 'empty' ? [] :
@@ -449,10 +452,51 @@ async function main() {
     userAgent: () => 'IntelliPlanSyntheticDesktopTest',
     openActive: (_reload, selection) => opened.push(selection || 'active'),
     openTutor: () => opened.push('tutor'),
+    openCalendar: pathname => opened.push(pathname),
     openLogin: () => opened.push('login'),
     openApp: () => opened.push('app'),
     hideBar: () => assistant.setBar(false),
   });
+  if (process.argv.includes('--calendar-handoff-only')) {
+    const localZone = calendarZone;
+    calendarZone = localZone === 'UTC' ? 'America/Los_Angeles' : 'UTC';
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'calendar panel');
+    await click(panel, '#show-agenda');
+    await until(() => shownControl(panel, 'agenda-items'), 'Today with another time zone');
+    const searchButton = 'button[aria-label^="Find a calendar event"]';
+    assert.equal(await script(panel, `document.querySelector('${searchButton}') === null`), true);
+    await click(panel, '#show-agenda');
+    calendarZone = localZone;
+    await click(panel, '#show-agenda');
+    await until(() => shownControl(panel, 'agenda-items'), 'Today with local time zone');
+    const agenda = await script(panel, 'window.studyAssistant.agenda()');
+    const interval = agenda.items[1].calendarInterval;
+    assert.equal(typeof interval, 'string');
+    assert.equal(agenda.items[1].title, 'Busy');
+    assert.equal(Object.hasOwn(agenda.items[1], 'start_minute'), false);
+    const forged = await script(panel, 'window.studyAssistant.findCalendarEvent("/settings")');
+    assert.match(forged.error, /Refresh Today/);
+    await click(panel, '#show-agenda');
+    const stale = await script(panel, `window.studyAssistant.findCalendarEvent('${interval}')`);
+    assert.match(stale.error, /Refresh Today/);
+    assert.deepEqual(opened, []);
+    await click(panel, '#show-agenda');
+    await until(() => shownControl(panel, 'agenda-items'), 'reopened Today');
+    await click(panel, searchButton);
+    await until(() => opened.length === 1, 'open event chooser');
+    const target = new URL(opened[0], origin);
+    assert.equal(target.pathname, '/scheduler');
+    assert.equal(target.search, '?view=calendar');
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(target.hash.slice(1))), {
+      busy_date: '2026-12-06', busy_start: '600', busy_end: '630', busy_zone: localZone,
+    });
+    assert.deepEqual(moveRequests, []);
+    assert.deepEqual(studyWrites, []);
+    console.log('PASS read-only calendar handoff, stale token, forged path and timezone mismatch');
+    tray.destroy();
+    return;
+  }
   if (process.argv.includes('--study-move-only')) {
     active = null;
     agendaState = 'complete';

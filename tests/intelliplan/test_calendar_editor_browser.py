@@ -11,6 +11,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "static/js/scheduler-event-editor.js"
+CALENDAR = ROOT / "static/js/scheduler-calendar.js"
 PARTIAL = ROOT / "Main_Project/templates/partials/scheduler_calendar.html"
 EDITOR_MARKUP = re.search(r'<details\b[^>]*\bid="eventEditor"[^>]*>.*?</details>',
                           PARTIAL.read_text(encoding="utf-8"), re.DOTALL).group()
@@ -80,6 +81,71 @@ def test_one_account_and_calendar_are_selected_but_not_an_event(browser_page):
     assert page.locator("[name=event]").is_enabled()
     assert page.locator("#eventEditorAdjustment").is_hidden()
     assert not calls
+
+
+@pytest.mark.parametrize(("zone", "start", "response_zone", "existing_page", "opens"), [
+    ("America/Los_Angeles", 840, "US/Pacific", False, True),
+    ("America/Los_Angeles", 840, "America/Los_Angeles", True, True),
+    ("America/New_York", 840, "America/Los_Angeles", False, False),
+    ("America/Los_Angeles", 840, "America/New_York", False, False),
+    ("America/Los_Angeles", 810, "America/Los_Angeles", False, False),
+])
+def test_desktop_busy_handoff_requires_same_zone_and_current_interval(
+        browser_page, zone, start, response_zone, existing_page, opens):
+    page, writes = browser_page
+    markup = PARTIAL.read_text(encoding="utf-8").replace("{% if current_user.is_authenticated %}", "")
+    html = f"""<!doctype html>
+    <button id="tab-calendar" aria-selected="false">Calendar</button>
+    {markup}
+    <script>
+      document.getElementById('tab-calendar').addEventListener('click', (event) => {{
+        event.currentTarget.setAttribute('aria-selected', 'true');
+        document.dispatchEvent(new Event('scheduler:calendar'));
+      }});
+    </script>
+    <script defer src="/scheduler-calendar.js"></script>
+    <script defer src="/scheduler-event-editor.js"></script>"""
+    loaded_dates = []
+    account_reads = []
+    page.on("request", lambda request: account_reads.append(request.url)
+            if request.url.endswith("/api/calendar/editor/accounts") else None)
+
+    def agenda(route):
+        loaded_dates.append(route.request.url)
+        assert "busy_" not in route.request.url
+        route.fulfill(json={"status": "ok", "date": "2026-12-02", "calendar_timezone_label": response_zone,
+                            "exams": [], "items": [
+            {"kind": "busy", "title": "Busy", "start": "14:00", "end": "15:00",
+             "label": "2:00 PM – 3:00 PM", "start_minute": 840, "end_minute": 900},
+            {"kind": "commitment", "title": "Weekly activity", "start": "13:30", "end": "15:00",
+             "label": "1:30 PM – 3:00 PM", "start_minute": 810, "end_minute": 900},
+        ]})
+
+    page.route("**/scheduler?view=calendar", lambda route: route.fulfill(content_type="text/html", body=html))
+    page.route("**/scheduler-calendar.js", lambda route: route.fulfill(path=CALENDAR))
+    page.route("**/scheduler-event-editor.js", lambda route: route.fulfill(path=SOURCE))
+    page.route("**/api/scheduler/calendar?**", agenda)
+    url = "https://fixture.test/scheduler?view=calendar"
+    fragment = f"busy_date=2026-12-02&busy_start={start}&busy_end=900&busy_zone={zone}"
+    if existing_page:
+        page.goto(url)
+        page.get_by_text("Busy", exact=True).wait_for()
+        page.evaluate("(fragment) => { location.hash = fragment; }", fragment)
+        page.wait_for_function("document.getElementById('eventEditor').open")
+    else:
+        page.goto(url + "#" + fragment)
+    page.get_by_text("Busy", exact=True).wait_for()
+    assert page.url == url
+    assert (page.locator("#eventEditor").get_attribute("open") is not None) == opens
+    if opens:
+        page.get_by_role("option", name="Practice", exact=False).wait_for(state="attached")
+        assert len(account_reads) == 1
+        assert "date=2026-12-02" in loaded_dates[-1]
+        assert page.locator("[name=event]").input_value() == ""
+        assert page.locator("#eventEditorAdjustment").is_hidden()
+    else:
+        assert not account_reads
+    assert not writes
 
 
 def test_busy_window_searches_connected_calendars_and_keeps_exact_event_identity(browser_page):
@@ -282,7 +348,7 @@ def test_series_handoff_opens_only_the_selected_event_in_a_new_tab(browser_page,
     selected.select_option("0")
     assert handoff.is_visible()
     assert "whole series" in page.locator("#eventSeriesHandoffHelp").inner_text()
-    assert page.get_by_role("button", name="Change how often this repeats").is_visible()
+    assert page.get_by_role("button", name="Edit recurring series").is_visible()
     with page.expect_popup() as opened:
         handoff.focus()
         handoff.press("Enter")
@@ -976,6 +1042,41 @@ def test_series_time_requires_review_and_confirm(browser_page, provider):
     assert calls == [{'provider': provider, 'account': '7', 'calendar': 'primary', 'event': 'example',
                       'version': '"v1"', 'tz': 'America/Los_Angeles', 'series_version': 's1',
                       'wall_time': '10:30', 'duration_minutes': 30, 'confirm': True}]
+
+
+def test_review_reanchoring_weekly_series_before_provider_write(browser_page):
+    page, calls = browser_page
+    page.route('**/api/calendar/editor/series/preview', lambda route: route.fulfill(json={'series': {
+        'version': 's1', 'frequency': 'weekly', 'interval': 2, 'has_attendees': True,
+        'frequencies': ['weekly'], 'anchor_date': '2026-12-02',
+        'time_edit': {'wall_time': '14:00', 'duration_minutes': 60, 'zone': 'America/Los_Angeles',
+                      'min_start_date': '2026-12-02'}}}))
+    page.locator('summary').click()
+    page.locator('[name=event]').select_option('0')
+    page.get_by_role('button', name='Edit recurring series').click()
+    first = page.get_by_label('First date')
+    first.wait_for(state='visible')
+    assert first.input_value() == '2026-12-02'
+    first.fill('2026-12-01')
+    page.locator('#eventSeriesTimeReview').click()
+    assert page.locator('#eventSeriesTimeSave').is_hidden()
+    assert 'after today' in page.locator('#eventEditorStatus').inner_text()
+    first.fill('2026-12-03')
+    page.locator('#eventSeriesTimeReview').click()
+    preview = page.locator('#eventSeriesTimePreview').inner_text()
+    assert 'from 2026-12-02 to 2026-12-03' in preview
+    assert 'from Wednesday to Thursday' in preview
+    assert 'Upcoming occurrences will move' in preview
+    assert 'Attendees may be notified' in preview
+    assert not calls
+    first.fill('2026-12-04')
+    assert page.locator('#eventSeriesTimeSave').is_hidden()
+    page.locator('#eventSeriesTimeReview').click()
+    page.locator('#eventSeriesTimeSave').click()
+    page.locator('#eventEditorStatus').get_by_text('Series time updated.').wait_for()
+    assert calls == [{'provider': 'google', 'account': '7', 'calendar': 'primary', 'event': 'example',
+                      'version': '"v1"', 'tz': 'America/Los_Angeles', 'series_version': 's1',
+                      'wall_time': '14:00', 'duration_minutes': 60, 'start_date': '2026-12-04', 'confirm': True}]
 
 
 def test_unconfirmed_series_time_requires_refresh(browser_page):

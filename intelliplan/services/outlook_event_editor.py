@@ -9,7 +9,9 @@ import requests
 import outlook_calendar_helper as graph
 
 from intelliplan.services.calendar_event_links import outlook_event_link
-from intelliplan.services.event_edit_times import unique_local_instant, validate_times
+from intelliplan.services.event_edit_times import (
+    WEEKDAYS, future_series_date, unique_local_instant, validate_times,
+)
 
 MAX_PAGES = 10
 
@@ -339,12 +341,34 @@ def _series_master_time(info):
 
 
 def series_time_preview(info):
+    from intelliplan.services.event_edit_times import earliest_series_date
+
     times = _series_master_time(info)
     if not times:
         return None
     first, last, zone, name = times
-    return {'wall_time': first.astimezone(zone).strftime('%H:%M'),
-            'duration_minutes': int((last - first).total_seconds() // 60), 'zone': name}
+    result = {'wall_time': first.astimezone(zone).strftime('%H:%M'),
+              'duration_minutes': int((last - first).total_seconds() // 60), 'zone': name}
+    if _can_change_series_date(info, zone):
+        result['min_start_date'] = earliest_series_date(zone).isoformat()
+    return result
+
+
+def _can_change_series_date(info, zone):
+    recurrence = info['recurrence']
+    pattern, bounds = recurrence['pattern'], recurrence['range']
+    if bounds.get('type') not in ('noEnd', 'numbered'):
+        return False
+    count = bounds.get('numberOfOccurrences')
+    if bounds['type'] == 'numbered' and (type(count) is not int or count < 1):
+        return False
+    try:
+        anchor = future_series_date(info['anchor_date'], zone)
+    except ValueError:
+        return False
+    return (pattern['type'] == 'daily' or
+            (pattern['type'] == 'weekly' and pattern.get('daysOfWeek') == [WEEKDAYS[anchor.weekday()]]
+             and pattern.get('firstDayOfWeek', 'sunday') in WEEKDAYS))
 
 
 def _series_master_dates(info):
@@ -399,7 +423,7 @@ def update_series_days(token, calendar_id, event_id, version, series_version, da
     return _patch_series(token, calendar_id, info["series_id"], series_version, body)
 
 
-def update_series_time(token, calendar_id, event_id, version, series_version, wall_time, minutes):
+def update_series_time(token, calendar_id, event_id, version, series_version, wall_time, minutes, *, start_date=None):
     from intelliplan.services.event_edit_times import new_series_times
     info = series_details(token, calendar_id, event_id, version)
     if info['version'] != series_version:
@@ -408,11 +432,30 @@ def update_series_time(token, calendar_id, event_id, version, series_version, wa
     if not times:
         raise UnsupportedEvent('This series time needs to be edited in its calendar.')
     start, _end, zone, name = times
+    new_date = None
+    if start_date is not None:
+        if not _can_change_series_date(info, zone):
+            raise UnsupportedEvent('Change the first date for this series in Outlook.')
+        new_date = future_series_date(start_date, zone)
     try:
-        first, last = new_series_times(start, zone, wall_time, minutes)
-    except ValueError:
-        raise UnsupportedEvent('Choose a series time outside the clock change.') from None
+        first, last = new_series_times(start, zone, wall_time, minutes, start_date=new_date)
+    except (ValueError, OverflowError):
+        raise UnsupportedEvent('Choose a valid series date and time outside the clock change.') from None
     body = {"start": _local_boundary(first, name), "end": _local_boundary(last, name)}
+    if new_date and new_date.isoformat() != info['anchor_date']:
+        current_pattern = info['recurrence']['pattern']
+        current_range = info['recurrence']['range']
+        # Graph returns defaulted fields that are irrelevant to these pattern and range types.
+        pattern = {key: current_pattern[key] for key in ('type', 'interval')}
+        if pattern['type'] == 'weekly':
+            pattern.update(daysOfWeek=[WEEKDAYS[new_date.weekday()]],
+                           firstDayOfWeek=current_pattern.get('firstDayOfWeek', 'sunday'))
+        bounds = {'type': current_range['type'], 'startDate': new_date.isoformat()}
+        if bounds['type'] == 'numbered':
+            bounds['numberOfOccurrences'] = current_range['numberOfOccurrences']
+        if current_range.get('recurrenceTimeZone'):
+            bounds['recurrenceTimeZone'] = current_range['recurrenceTimeZone']
+        body['recurrence'] = {'pattern': pattern, 'range': bounds}
     return _patch_series(token, calendar_id, info["series_id"], series_version, body)
 
 

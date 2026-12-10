@@ -902,9 +902,10 @@ def test_scheduler_calendar_uses_saved_plan_and_availability(client, monkeypatch
     save_plan(uid, [exam])
     monkeypatch.setattr(App, "_calendar_busy_by_date",
                         lambda *a, **k: {MONDAY: [(18 * 60, 19 * 60)]})
-    response = client.get(f"/api/scheduler/calendar?date={MONDAY}&duration=60")
+    response = client.get(f"/api/scheduler/calendar?date={MONDAY}&duration=60&tz=America/Los_Angeles")
     assert response.status_code == 200
     body = response.get_json()
+    assert body["calendar_timezone_label"] == "America/Los_Angeles"
     assert [item["kind"] for item in body["items"]] == ["class", "study", "commitment", "busy"]
     assert body["opening"] == {"start": "19:00", "end": "20:00"}
     assert body["exams"] == [{"title": "Mock geometry exam", "review": [MONDAY.isoformat(), "16:00"],

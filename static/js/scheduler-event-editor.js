@@ -43,6 +43,8 @@
   const seriesTimeFields = document.getElementById('eventSeriesTimeFields');
   const seriesTimeUnavailable = document.getElementById('eventSeriesTimeUnavailable');
   const seriesTimeZone = document.getElementById('eventSeriesTimeZone');
+  const seriesDateLabel = document.getElementById('eventSeriesDateLabel');
+  const seriesDate = document.getElementById('eventSeriesDate');
   const seriesStart = document.getElementById('eventSeriesStart');
   const seriesDuration = document.getElementById('eventSeriesDuration');
   const seriesTimeReview = document.getElementById('eventSeriesTimeReview');
@@ -89,6 +91,8 @@
     repeatSave.hidden = true;
     repeatPreview.hidden = true;
     seriesTimeFields.hidden = true;
+    seriesDateLabel.hidden = true;
+    seriesDate.value = '';
     seriesTimeUnavailable.hidden = true;
     seriesTimeSave.hidden = seriesTimePreview.hidden = true;
     seriesDayFields.hidden = true;
@@ -168,6 +172,7 @@
     repeatEndMode.disabled = lockSeries;
     repeatEndDate.disabled = lockSeries || repeatEndMode.value !== 'on';
     repeatEndCount.disabled = lockSeries || repeatEndMode.value !== 'count';
+    seriesDate.disabled = lockSeries || seriesDateLabel.hidden;
     seriesStart.disabled = seriesDuration.disabled = seriesTimeReview.disabled = seriesTimeSave.disabled = lockSeries;
     seriesDays.disabled = seriesDaysReview.disabled = seriesDaysSave.disabled = lockSeries;
     weekdayInputs.forEach(input => { input.disabled = lockSeries; });
@@ -521,7 +526,7 @@
       'Changing the first day keeps the same length. Dates use the event’s calendar time zone.' :
       'Changing the start keeps the same length. Times use your device’s time zone.';
     repeatLoad.hidden = false;
-    repeatLoad.textContent = item.series_id ? 'Change how often this repeats' : 'Make this repeat';
+    repeatLoad.textContent = item.series_id ? 'Edit recurring series' : 'Make this repeat';
     status.textContent = item.series_id ? 'This changes only the selected occurrence.' : '';
     setBusy(false);
   }
@@ -823,11 +828,15 @@
       seriesTimeUnavailable.hidden = !!series.time_edit || !!series.day_edit || !!series.is_new;
       if (series.day_edit) seriesDays.value = String(series.day_edit.duration_days);
       if (series.time_edit) {
+        seriesDateLabel.hidden = !series.time_edit.min_start_date;
+        seriesDate.min = series.time_edit.min_start_date || '';
+        seriesDate.value = seriesDateLabel.hidden ? '' : series.anchor_date;
         seriesStart.value = series.time_edit.wall_time;
         seriesDuration.value = String(series.time_edit.duration_minutes);
         seriesTimeZone.textContent = 'Times use the series time zone: ' + series.time_edit.zone + '.';
       }
       repeatFields.hidden = false;
+      setBusy(busy);
       status.textContent = '';
     } catch (error) { if (request === seriesGeneration) status.textContent = error.message; }
   });
@@ -929,7 +938,7 @@
     saveChange('series/interval', repeatDraft, 'Saving the repeat change…',
       series && series.is_new ? 'Repeating series created.' : 'Repeat interval updated.', 'Series');
   });
-  [seriesStart, seriesDuration].forEach(input => input.addEventListener('input', () => {
+  [seriesDate, seriesStart, seriesDuration].forEach(input => input.addEventListener('input', () => {
     seriesTimeDraft = null;
     seriesTimeSave.hidden = seriesTimePreview.hidden = true;
   }));
@@ -944,11 +953,36 @@
     }
     repeatDraft = null;
     repeatSave.hidden = repeatPreview.hidden = true;
+    let firstDate = series.anchor_date;
+    if (!seriesDateLabel.hidden) {
+      try {
+        firstDate = shiftDate(seriesDate.value, 0);
+        if (firstDate < seriesDate.min) throw new Error('Choose a first date after today in the series time zone.');
+      } catch (error) {
+        status.textContent = error.message;
+        return;
+      }
+    }
+    const movingDate = firstDate !== series.anchor_date;
     seriesTimeDraft = { ...selection(), series_version: series.version, wall_time: seriesStart.value,
       duration_minutes: minutes, confirm: true };
+    let schedule = ' The first date is ' + firstDate + '.';
+    if (movingDate) {
+      seriesTimeDraft.start_date = firstDate;
+      schedule = ' The first date changes from ' + series.anchor_date + ' to ' + firstDate + '.';
+      if (series.frequency === 'weekly') {
+        const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: 'UTC' });
+        const previous = weekday.format(new Date(series.anchor_date + 'T00:00:00Z'));
+        const next = weekday.format(new Date(firstDate + 'T00:00:00Z'));
+        schedule += next === previous ? ' The series still repeats on ' + next + '.' :
+          ' The repeat weekday changes from ' + previous + ' to ' + next + '.';
+      }
+      schedule += ' Upcoming occurrences will move.';
+    }
     seriesTimePreview.textContent = 'Change the whole series to ' + seriesStart.value + ' for ' + minutes +
-      ' minutes in ' + series.time_edit.zone + ', starting from the series date ' + series.anchor_date +
-      '. Occurrences may move or disappear; exceptions and extra dates may stay at their old times or change. Clock changes can affect local duration. Attendees may be notified.';
+      ' minutes in ' + series.time_edit.zone + '.' + schedule +
+      (movingDate ? '' : ' Occurrences may move or disappear. Your calendar may handle exceptions and extra dates differently.') +
+      ' Clock changes can affect local duration. Attendees may be notified.';
     seriesTimePreview.hidden = seriesTimeSave.hidden = false;
     status.textContent = 'Review the series time, then confirm.';
     seriesTimeSave.focus();

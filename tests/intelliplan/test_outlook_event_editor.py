@@ -261,6 +261,55 @@ def test_series_edit_does_not_write_after_master_changes(monkeypatch):
         editor.update_interval({"access_token": "synthetic"}, "cal", "occurrence", 'W/"v1"', 'W/"old"', 2)
 
 
+@pytest.mark.parametrize("pattern, expected_days", [
+    ({"type": "weekly", "interval": 2, "firstDayOfWeek": "monday", "daysOfWeek": ["sunday"]}, ["tuesday"]),
+    ({"type": "daily", "interval": 2}, None),
+])
+def test_future_outlook_series_date_preserves_count_and_validates_anchor(
+        monkeypatch, outlook_all_day_series, pattern, expected_days):
+    from datetime import date
+    from intelliplan.services import event_edit_times
+
+    monkeypatch.setattr(event_edit_times, 'earliest_series_date', lambda zone: date(2026, 3, 8))
+    occurrence, master = outlook_all_day_series
+    master["isAllDay"] = False
+    master["start"]["dateTime"] = "2026-03-08T17:00:00"
+    master["end"]["dateTime"] = "2026-03-08T18:00:00"
+    master["recurrence"]["pattern"] = pattern
+    calls = []
+    monkeypatch.setattr(editor.requests, "patch", lambda url, **kwargs: (
+        calls.append(kwargs) or SimpleNamespace(status_code=200, raise_for_status=lambda: None,
+                                                json=lambda: {"id": "series"})))
+    args = ({"access_token": "synthetic"}, "cal", "occurrence", 'W/"v1"', 'W/"s1"')
+    info = editor.series_details(*args[:4])
+    assert editor.series_time_preview(info)["min_start_date"] == "2026-03-08"
+
+    bounds = master["recurrence"]["range"]
+    bounds["startDate"] = "2026-03-09"
+    mismatch = editor.series_details(*args[:4])
+    assert editor.series_time_preview(mismatch) is None
+    with pytest.raises(editor.UnsupportedEvent):
+        editor.update_series_time(*args, "10:30", 45, start_date="2026-03-10")
+    bounds["startDate"] = "2026-03-08"
+
+    master["cancelledOccurrences"] = ["cancelled"]
+    with pytest.raises(editor.UnsupportedEvent, match="changed or cancelled"):
+        editor.update_series_time(*args, "10:30", 45, start_date="2026-03-10")
+    master["cancelledOccurrences"] = []
+    assert not calls
+
+    editor.update_series_time(*args, "10:30", 45, start_date="2026-03-10")
+    write, = calls
+    assert write["headers"]["If-Match"] == 'W/"s1"'
+    assert write["json"] == {
+        "start": {"dateTime": "2026-03-10T10:30:00", "timeZone": "Pacific Standard Time"},
+        "end": {"dateTime": "2026-03-10T11:15:00", "timeZone": "Pacific Standard Time"},
+        "recurrence": {"pattern": {**pattern, **({"daysOfWeek": expected_days} if expected_days else {})},
+                       "range": {**bounds, "startDate": "2026-03-10"}},
+    }
+    assert bounds["startDate"] == "2026-03-08"
+
+
 def test_series_time_uses_master_zone_and_conditional_version(monkeypatch):
     master = {'id': 'series', '@odata.etag': 'W/"s1"', 'type': 'seriesMaster', 'isAllDay': False,
               'cancelledOccurrences': [], 'exceptionOccurrences': [],

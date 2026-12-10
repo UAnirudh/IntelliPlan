@@ -181,7 +181,8 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
 }
 #agenda-items strong { overflow-wrap: anywhere; font-weight: 630; }
 #agenda-items span { color: var(--muted); font-size: .86rem; }
-.agenda-review {
+.agenda-review,
+.agenda-calendar-edit {
   grid-column: 1 / -1;
   justify-self: start;
   min-height: 28px;

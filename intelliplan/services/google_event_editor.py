@@ -279,12 +279,37 @@ def _series_master_time(info):
 
 
 def series_time_preview(info):
+    from intelliplan.services.event_edit_times import earliest_series_date
+
     times = _series_master_time(info)
     if not times:
         return None
     first, last, zone, name = times
-    return {'wall_time': first.astimezone(zone).strftime('%H:%M'),
-            'duration_minutes': int((last - first).total_seconds() // 60), 'zone': name}
+    result = {'wall_time': first.astimezone(zone).strftime('%H:%M'),
+              'duration_minutes': int((last - first).total_seconds() // 60), 'zone': name}
+    if _can_change_series_date(info, first, zone):
+        result['min_start_date'] = earliest_series_date(zone).isoformat()
+    return result
+
+
+def _can_change_series_date(info, start, zone):
+    from intelliplan.services.event_edit_times import future_series_date
+
+    rule = info['_rule']
+    if len(info['recurrence']) != 1 or set(rule) - {'FREQ', 'INTERVAL', 'COUNT', 'WKST', 'BYDAY'}:
+        return False
+    if 'COUNT' in rule and (not rule['COUNT'].isascii() or not rule['COUNT'].isdecimal()
+                            or not rule['COUNT'].strip('0')):
+        return False
+    try:
+        anchor = future_series_date(info['anchor_date'], zone)
+    except ValueError:
+        return False
+    if start.astimezone(zone).date() != anchor:
+        return False
+    weekday = ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU')[anchor.weekday()]
+    return ((rule['FREQ'] == 'DAILY' and 'BYDAY' not in rule)
+            or (rule['FREQ'] == 'WEEKLY' and rule.get('BYDAY', weekday) == weekday))
 
 
 def _can_change_series_wall_time(info, zone):
@@ -337,8 +362,8 @@ def _require_no_detached_exceptions(service, calendar_id, series_id):
             "Google Calendar could not verify the series' occurrences. Edit the series in Google Calendar.") from None
 
 
-def update_series_time(service, calendar_id, event_id, version, series_version, wall_time, minutes):
-    from intelliplan.services.event_edit_times import new_series_times
+def update_series_time(service, calendar_id, event_id, version, series_version, wall_time, minutes, *, start_date=None):
+    from intelliplan.services.event_edit_times import future_series_date, new_series_times
     info = series_details(service, calendar_id, event_id, version)
     if info['version'] != series_version:
         raise EventChanged('This series changed. Refresh and review it again.')
@@ -346,10 +371,15 @@ def update_series_time(service, calendar_id, event_id, version, series_version, 
     if not times:
         raise UnsupportedEvent('This series time needs to be edited in its calendar.')
     start, _end, zone, name = times
+    new_date = None
+    if start_date is not None:
+        if not _can_change_series_date(info, start, zone):
+            raise UnsupportedEvent('Change the first date for this series in Google Calendar.')
+        new_date = future_series_date(start_date, zone)
     try:
-        first, last = new_series_times(start, zone, wall_time, minutes)
-    except ValueError:
-        raise UnsupportedEvent('Choose a series time outside the clock change.') from None
+        first, last = new_series_times(start, zone, wall_time, minutes, start_date=new_date)
+    except (ValueError, OverflowError):
+        raise UnsupportedEvent('Choose a valid series date and time outside the clock change.') from None
     body = {'end': {'dateTime': last.astimezone(zone).isoformat(), 'timeZone': name}}
     if first != start:
         if not _can_change_series_wall_time(info, zone):
@@ -358,6 +388,10 @@ def update_series_time(service, calendar_id, event_id, version, series_version, 
         # precondition for an exception added independently after this check.
         _require_no_detached_exceptions(service, calendar_id, info['series_id'])
         body['start'] = {'dateTime': first.astimezone(zone).isoformat(), 'timeZone': name}
+        if (new_date and info['frequency'] == 'weekly'
+                and new_date.weekday() != start.astimezone(zone).weekday()):
+            rule = {**info['_rule'], 'BYDAY': ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU')[new_date.weekday()]}
+            body['recurrence'] = ['RRULE:' + ';'.join(f'{key}={value}' for key, value in rule.items())]
     request = service.events().patch(
         calendarId=calendar_id, eventId=info['series_id'], sendUpdates='all', body=body)
     request.headers['If-Match'] = series_version

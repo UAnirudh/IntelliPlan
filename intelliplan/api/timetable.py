@@ -650,10 +650,12 @@ def scheduler_calendar():
         payload = calendar_agenda(uid, day, now, days=days, duration=duration, study_review=True)
     except CalendarUnavailable:
         return _fail("Calendar availability couldn't be checked. Try again before adding an activity.", 503)
+    if days == 1:
+        payload["calendar_timezone_label"] = _move_timezone_label(*clock_timezone)
     if day == now.date() and days == 1 and payload.get("plan_revision"):
         payload["supports_reviewed_move"] = True
         payload["supports_reviewed_reschedule"] = True
-        payload["move_timezone_label"] = _move_timezone_label(*clock_timezone)
+        payload["move_timezone_label"] = payload["calendar_timezone_label"]
     return _app()._no_store(jsonify(payload))
 
 

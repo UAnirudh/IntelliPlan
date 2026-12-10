@@ -37,8 +37,21 @@ function safeRecentMessages(data) {
   ).slice(-16).map(message => ({ role: message.role, content: message.content }));
 }
 
+function localCalendarZone(label) {
+  if (typeof label !== 'string' || !label || label.length > 64) return null;
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  try {
+    const calendarZone = label === 'UTC+00:00' ? 'UTC' : label;
+    return new Intl.DateTimeFormat('en', { timeZone: calendarZone }).resolvedOptions().timeZone === zone
+      ? zone : null;
+  } catch {
+    return null;
+  }
+}
+
 function makeStudyAssistant({
-  origin, userAgent, openActive, openTutor, openLogin, openPlanner = () => {}, openApp = () => {}, hideBar = () => {},
+  origin, userAgent, openActive, openTutor, openLogin, openCalendar,
+  openPlanner = () => {}, openApp = () => {}, hideBar = () => {},
 }) {
   let panel;
   let barEnabled = false;
@@ -103,7 +116,8 @@ function makeStudyAssistant({
     const lifecycle = new AbortController();
     Object.assign(state, { mode, displayId, lifecycle, layout: 'compact', audioUntil: 0, answerPending: false,
       voicePending: false, conversationId: null, startOffer: null, agendaRequest: null,
-      agendaReviews: new Map(), reviewedOffer: null, sources: [], selectedSource: null, screenUntil: 0 });
+      agendaReviews: new Map(), calendarIntervals: new Map(), reviewedOffer: null, sources: [],
+      selectedSource: null, screenUntil: 0 });
     const { window } = state;
     window.hide();
     window.setBounds(bounds(mode, displayId, state.anchorX, state.layout));
@@ -374,7 +388,7 @@ function makeStudyAssistant({
       canStart: Boolean(state.startOffer) };
   });
 
-  async function readAgenda(state, reviews) {
+  async function readAgenda(state, reviews, calendarIntervals) {
     const { signal } = state.lifecycle;
     const data = await api(state, '/api/scheduler/calendar');
     if (signal.aborted || data.error) return data;
@@ -383,6 +397,7 @@ function makeStudyAssistant({
     }
     const moveZone = data.supports_reviewed_move === true ? text(data.move_timezone_label, 64).trim() : '';
     const canChangeDateDuration = Boolean(moveZone) && data.supports_reviewed_reschedule === true;
+    const zone = openCalendar && localCalendarZone(data.calendar_timezone_label);
     const items = [];
     for (const item of data.items) {
       const fallback = agendaTitles.get(item?.kind);
@@ -398,6 +413,13 @@ function makeStudyAssistant({
         reviews.set(row.review, { block: item.id, date: data.date, revision: data.plan_revision,
           moveZone, canChangeDateDuration });
       }
+      if (zone && items.length < AGENDA_LIMIT && item.kind === 'busy') {
+        const { start_minute: start, end_minute: end } = item;
+        if (Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start < end && end <= 1440) {
+          row.calendarInterval = randomUUID();
+          calendarIntervals.set(row.calendarInterval, { date: data.date, start, end, zone });
+        }
+      }
       items.push(row);
       if (items.length > AGENDA_LIMIT) break;
     }
@@ -409,7 +431,8 @@ function makeStudyAssistant({
     if (!state.agendaRequest) {
       state.reviewedOffer = null;
       state.agendaReviews = new Map();
-      state.agendaRequest = readAgenda(state, state.agendaReviews);
+      state.calendarIntervals = new Map();
+      state.agendaRequest = readAgenda(state, state.agendaReviews, state.calendarIntervals);
     }
     const pending = state.agendaRequest;
     try {
@@ -422,7 +445,20 @@ function makeStudyAssistant({
   localHandler('close-agenda', (state) => {
     state.reviewedOffer = null;
     state.agendaReviews = new Map();
+    state.calendarIntervals = new Map();
     state.agendaRequest = null;
+  });
+
+  localHandler('find-calendar-event', (state, token) => {
+    const interval = state.calendarIntervals.get(token);
+    if (!interval || !state.window.isFocused() || localCalendarZone(interval.zone) !== interval.zone) {
+      return { error: 'Refresh Today to find this calendar event.' };
+    }
+    const fragment = new URLSearchParams({
+      busy_date: interval.date, busy_start: interval.start, busy_end: interval.end, busy_zone: interval.zone,
+    });
+    dismiss();
+    openCalendar('/scheduler?view=calendar#' + fragment);
   });
 
   localHandler('cancel-review', (state) => { state.reviewedOffer = null; });

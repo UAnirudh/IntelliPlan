@@ -64,6 +64,7 @@ const studyAssistant = makeStudyAssistant({
   openTutor: () => openPath('/tutor'),
   openPlanner: () => openPath('/command-center'),
   openLogin: () => openPath('/login'),
+  openCalendar: openPath,
   openApp: showWindow,
   hideBar: () => setStudyBar(false),
 });

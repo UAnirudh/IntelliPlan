@@ -29,15 +29,29 @@ def unique_local_instant(local, zone):
     return next(iter(candidates))
 
 
-def new_series_times(start_utc, zone, wall_time, minutes):
-    """Apply a wall time and elapsed duration to a series' original start day."""
+def earliest_series_date(zone):
+    return datetime.now(zone).date() + timedelta(days=1)
+
+
+def future_series_date(value, zone):
+    """Parse a strict date that begins after today in the series time zone."""
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        raise ValueError("Choose a valid first date for the series.")
+    first = date.fromisoformat(value)
+    if first < earliest_series_date(zone):
+        raise ValueError("Choose a first date after today in the series time zone.")
+    return first
+
+
+def new_series_times(start_utc, zone, wall_time, minutes, *, start_date=None):
+    """Apply a wall time and elapsed duration on the chosen series start day."""
     if type(minutes) is not int or not 1 <= minutes <= 10080:
         raise ValueError("Choose a duration between one minute and seven days.")
     if not isinstance(wall_time, str) or not re.fullmatch(r'\d{2}:\d{2}', wall_time):
         raise ValueError("Choose a valid series start time.")
     if not isinstance(start_utc, datetime) or start_utc.utcoffset() is None or not isinstance(zone, tzinfo):
         raise ValueError("The series time zone is unavailable.")
-    anchor = start_utc.astimezone(zone).date()
+    anchor = start_date if start_date is not None else start_utc.astimezone(zone).date()
     hour, minute = map(int, wall_time.split(':'))
     local = datetime(anchor.year, anchor.month, anchor.day, hour, minute)
     new_start = unique_local_instant(local, zone)
