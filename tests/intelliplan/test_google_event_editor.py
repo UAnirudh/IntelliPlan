@@ -219,6 +219,39 @@ def test_future_weekly_series_date_preserves_count_and_checks_exceptions(timed_s
     assert not events.calls
 
 
+@pytest.mark.parametrize('until,max_start_date', [
+    ('20261205T075959Z', '2026-12-04'),
+    ('20270314T065959Z', None),
+    ('20261205T180000Z', None),
+])
+def test_timed_series_date_preserves_local_end_of_day_cutoff(
+        monkeypatch, timed_series, until, max_start_date):
+    from datetime import date
+    from intelliplan.services import event_edit_times
+
+    monkeypatch.setattr(event_edit_times, 'earliest_series_date', lambda zone: date(2026, 12, 2))
+    events = timed_series
+    events.recurrence = [f'RRULE:FREQ=WEEKLY;BYDAY=WE;UNTIL={until}']
+    args = (SimpleNamespace(events=lambda: events), 'cal', 'occurrence', '"v1"', '"s1"')
+    preview = editor.series_time_preview(editor.series_details(*args[:4]))
+    assert preview.get('max_start_date') == max_start_date
+    if max_start_date is None:
+        assert 'min_start_date' not in preview
+        with pytest.raises(editor.UnsupportedEvent, match='first date'):
+            editor.update_series_time(*args, '09:00', 60, start_date='2026-12-05')
+        assert not events.calls
+        return
+
+    with pytest.raises(ValueError, match='on or before 2026-12-04'):
+        editor.update_series_time(*args, '09:00', 60, start_date='2026-12-05')
+    assert not events.calls
+    editor.update_series_time(*args, '09:00', 60, start_date=max_start_date)
+    (write,) = events.calls
+    assert write['body']['recurrence'] == [f'RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL={until}']
+    assert write['body']['start']['dateTime'] == '2026-12-04T09:00:00-08:00'
+    assert events.patch_request.headers['If-Match'] == '"s1"'
+
+
 def test_series_time_updates_only_master_with_reviewed_versions(timed_series):
     events = timed_series
     service = SimpleNamespace(events=lambda: events)
@@ -431,7 +464,10 @@ def test_all_day_move_requires_complete_exception_scan_and_preserves_rule(all_da
 
 
 @pytest.mark.parametrize('recurrence', [
-    ['RRULE:FREQ=DAILY;UNTIL=20280315'],
+    ['RRULE:FREQ=DAILY;UNTIL=20280227'],
+    ['RRULE:FREQ=DAILY;UNTIL=20280315T075959Z'],
+    ['RRULE:FREQ=DAILY;UNTIL=20280230'],
+    ['RRULE:FREQ=DAILY;COUNT=12;UNTIL=20280315'],
     ['RRULE:FREQ=DAILY;COUNT=0'],
     ['RRULE:FREQ=WEEKLY;BYDAY=MO,WE'],
     ['RRULE:FREQ=WEEKLY;BYDAY=WE'],
@@ -451,6 +487,28 @@ def test_all_day_move_refuses_unsafe_recurrence(all_day_series, monkeypatch, rec
     with pytest.raises(editor.UnsupportedEvent, match='first date'):
         editor.update_series_days(*args, start_date='2028-02-29')
     assert not events.calls
+
+
+def test_all_day_move_preserves_inclusive_date_cutoff(all_day_series, monkeypatch):
+    from datetime import date
+    from intelliplan.services import event_edit_times
+
+    monkeypatch.setattr(event_edit_times, 'earliest_series_date', lambda zone: date(2028, 2, 28))
+    events, service = all_day_series
+    events.master['recurrence'] = ['RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20280229']
+    args = (service, 'cal', 'occurrence', '"v1"', '"s1"', 2)
+    assert editor.series_day_preview(editor.series_details(*args[:4])) == {
+        'duration_days': 2, 'min_start_date': '2028-02-28', 'max_start_date': '2028-02-29',
+    }
+    with pytest.raises(ValueError, match='on or before 2028-02-29'):
+        editor.update_series_days(*args, start_date='2028-03-01')
+    assert not events.calls
+    editor.update_series_days(*args, start_date='2028-02-29')
+    (write,) = events.calls
+    assert write['body'] == {
+        'start': {'date': '2028-02-29'}, 'end': {'date': '2028-03-02'},
+        'recurrence': ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20280229'],
+    }
 
 
 @pytest.mark.parametrize(('days', 'end'), [(1, '2028-02-29'), (366, '2029-02-28')])

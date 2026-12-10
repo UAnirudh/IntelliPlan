@@ -1044,13 +1044,15 @@ def test_series_time_requires_review_and_confirm(browser_page, provider):
                       'wall_time': '10:30', 'duration_minutes': 30, 'confirm': True}]
 
 
-def test_review_reanchoring_weekly_series_before_provider_write(browser_page):
+@pytest.mark.parametrize('bounded', [False, True])
+def test_review_reanchoring_weekly_series_before_provider_write(browser_page, bounded):
     page, calls = browser_page
     page.route('**/api/calendar/editor/series/preview', lambda route: route.fulfill(json={'series': {
         'version': 's1', 'frequency': 'weekly', 'interval': 2, 'has_attendees': True,
         'frequencies': ['weekly'], 'anchor_date': '2026-12-02',
         'time_edit': {'wall_time': '14:00', 'duration_minutes': 60, 'zone': 'America/Los_Angeles',
-                      'min_start_date': '2026-12-02'}}}))
+                      'min_start_date': '2026-12-02',
+                      **({'max_start_date': '2026-12-04'} if bounded else {})}}}))
     page.locator('summary').click()
     page.locator('[name=event]').select_option('0')
     page.get_by_role('button', name='Edit recurring series').click()
@@ -1060,13 +1062,20 @@ def test_review_reanchoring_weekly_series_before_provider_write(browser_page):
     first.fill('2026-12-01')
     page.locator('#eventSeriesTimeReview').click()
     assert page.locator('#eventSeriesTimeSave').is_hidden()
-    assert 'after today' in page.locator('#eventEditorStatus').inner_text()
+    assert 'on or after 2026-12-02' in page.locator('#eventEditorStatus').inner_text()
+    if bounded:
+        assert first.get_attribute('max') == '2026-12-04'
+        first.fill('2026-12-05')
+        page.locator('#eventSeriesTimeReview').click()
+        assert page.locator('#eventSeriesTimeSave').is_hidden()
+        assert 'on or before 2026-12-04' in page.locator('#eventEditorStatus').inner_text()
     first.fill('2026-12-03')
     page.locator('#eventSeriesTimeReview').click()
     preview = page.locator('#eventSeriesTimePreview').inner_text()
     assert 'from 2026-12-02 to 2026-12-03' in preview
     assert 'from Wednesday to Thursday' in preview
-    assert 'Upcoming occurrences will move' in preview
+    expected_scope = 'Occurrences can still start through 2026-12-04' if bounded else 'Upcoming occurrences will move'
+    assert expected_scope in preview
     assert 'Attendees may be notified' in preview
     assert not calls
     first.fill('2026-12-04')
@@ -1114,7 +1123,8 @@ def test_all_day_series_length_requires_review_and_keeps_selected_identity(brows
     page.route('**/api/calendar/editor/series/preview', lambda route: route.fulfill(json={
         'series': {'version': 's1', 'frequency': 'weekly', 'interval': 1,
                    'has_attendees': True, 'frequencies': ['weekly'], 'anchor_date': '2026-12-02',
-                   'day_edit': {'duration_days': 2, **({'min_start_date': '2026-12-02'} if move_first_date else {})}}}))
+                   'day_edit': {'duration_days': 2, **({'min_start_date': '2026-12-02',
+                                                       'max_start_date': '2026-12-05'} if move_first_date else {})}}}))
     page.locator('summary').click()
     page.locator('[name=event]').select_option('0')
     page.locator('#eventRepeatLoad').click()
@@ -1123,6 +1133,12 @@ def test_all_day_series_length_requires_review_and_keeps_selected_identity(brows
     first_date = page.locator('#eventSeriesAllDayDate')
     if move_first_date:
         assert first_date.input_value() == '2026-12-02'
+        assert first_date.get_attribute('max') == '2026-12-05'
+        assert page.get_by_role('button', name='Review series dates').is_visible()
+        first_date.fill('2026-12-06')
+        page.locator('#eventSeriesDaysReview').click()
+        assert page.locator('#eventSeriesDaysSave').is_hidden()
+        assert 'on or before 2026-12-05' in page.locator('#eventEditorStatus').inner_text()
         first_date.fill('2026-12-01')
         page.locator('#eventSeriesDaysReview').click()
         assert page.locator('#eventSeriesDaysSave').is_hidden()
@@ -1137,6 +1153,7 @@ def test_all_day_series_length_requires_review_and_keeps_selected_identity(brows
         preview = page.locator('#eventSeriesDaysPreview').inner_text()
         assert 'from 2026-12-02 to 2026-12-04' in preview
         assert 'Wednesday to Friday' in preview
+        assert 'Occurrences can still start through 2026-12-05' in preview
         first_date.fill('2026-12-05')
         assert page.locator('#eventSeriesDaysSave').is_hidden()
     assert not calls

@@ -835,20 +835,24 @@
         const minDate = series.day_edit.min_start_date;
         seriesAllDayDateLabel.hidden = seriesAllDayDateHelp.hidden = !minDate;
         seriesAllDayDate.min = minDate || '';
+        seriesAllDayDate.max = series.day_edit.max_start_date || '';
         seriesAllDayDate.value = minDate ? series.anchor_date : '';
         seriesAllDayDateHelp.textContent = selection().provider === 'google'
           ? 'Choose a first date on or after ' + minDate + ' to keep the entire series in the future across calendar time zones.'
           : 'Choose a first date after today in the series time zone.';
-        seriesDaysReview.textContent = minDate ? 'Review all-day series change' : 'Review series length';
-        seriesDaysSave.textContent = minDate ? 'Confirm all-day series change' : 'Confirm series length';
+        if (seriesAllDayDate.max) seriesAllDayDateHelp.textContent += ' Occurrences can start through ' + seriesAllDayDate.max + '.';
+        seriesDaysReview.textContent = minDate ? 'Review series dates' : 'Review series length';
+        seriesDaysSave.textContent = minDate ? 'Confirm series dates' : 'Confirm series length';
       }
       if (series.time_edit) {
         seriesDateLabel.hidden = !series.time_edit.min_start_date;
         seriesDate.min = series.time_edit.min_start_date || '';
+        seriesDate.max = series.time_edit.max_start_date || '';
         seriesDate.value = seriesDateLabel.hidden ? '' : series.anchor_date;
         seriesStart.value = series.time_edit.wall_time;
         seriesDuration.value = String(series.time_edit.duration_minutes);
         seriesTimeZone.textContent = 'Times use the series time zone: ' + series.time_edit.zone + '.';
+        if (seriesDate.max) seriesTimeZone.textContent += ' Occurrences can start through ' + seriesDate.max + '.';
       }
       repeatFields.hidden = false;
       setBusy(busy);
@@ -957,7 +961,13 @@
     seriesTimeDraft = null;
     seriesTimeSave.hidden = seriesTimePreview.hidden = true;
   }));
-  function describeFirstDateMove(firstDate) {
+  function reviewedFirstDate(input) {
+    const firstDate = shiftDate(input.value, 0);
+    if (firstDate < input.min) throw new Error('Choose a first date on or after ' + input.min + '.');
+    if (input.max && firstDate > input.max) throw new Error('Choose a first date on or before ' + input.max + '.');
+    return firstDate;
+  }
+  function describeFirstDateMove(firstDate, lastDate) {
     let schedule = ' The first date changes from ' + series.anchor_date + ' to ' + firstDate + '.';
     if (series.frequency === 'weekly') {
       const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: 'UTC' });
@@ -966,7 +976,9 @@
       schedule += next === previous ? ' The series still repeats on ' + next + '.' :
         ' The repeat weekday changes from ' + previous + ' to ' + next + '.';
     }
-    return schedule + ' Upcoming occurrences will move.';
+    return schedule + (lastDate
+      ? ' Occurrences can still start through ' + lastDate + '. Upcoming occurrences may move, be added, or disappear.'
+      : ' Upcoming occurrences will move.');
   }
   seriesTimeReview.addEventListener('click', () => {
     if (!series || !series.time_edit || busy || requiresRefresh()) return;
@@ -982,8 +994,7 @@
     let firstDate = series.anchor_date;
     if (!seriesDateLabel.hidden) {
       try {
-        firstDate = shiftDate(seriesDate.value, 0);
-        if (firstDate < seriesDate.min) throw new Error('Choose a first date after today in the series time zone.');
+        firstDate = reviewedFirstDate(seriesDate);
       } catch (error) {
         status.textContent = error.message;
         return;
@@ -995,7 +1006,7 @@
     let schedule = ' The first date is ' + firstDate + '.';
     if (movingDate) {
       seriesTimeDraft.start_date = firstDate;
-      schedule = describeFirstDateMove(firstDate);
+      schedule = describeFirstDateMove(firstDate, seriesDate.max);
     }
     seriesTimePreview.textContent = 'Change the whole series to ' + seriesStart.value + ' for ' + minutes +
       ' minutes in ' + series.time_edit.zone + '.' + schedule +
@@ -1022,10 +1033,7 @@
     let firstDate = series.anchor_date;
     if (!seriesAllDayDateLabel.hidden) {
       try {
-        firstDate = shiftDate(seriesAllDayDate.value, 0);
-        if (firstDate < seriesAllDayDate.min) {
-          throw new Error('Choose a first date on or after ' + seriesAllDayDate.min + '.');
-        }
+        firstDate = reviewedFirstDate(seriesAllDayDate);
         shiftDate(firstDate, days);
       } catch (error) {
         status.textContent = error.message;
@@ -1040,7 +1048,7 @@
     if (movingDate) seriesDaysDraft.start_date = firstDate;
     seriesDaysPreview.textContent = 'Make each occurrence in the whole all-day series ' + days +
       (days === 1 ? ' day' : ' days') + ' long.' +
-      (movingDate ? describeFirstDateMove(firstDate) : ' The first date is ' + firstDate + '.') +
+      (movingDate ? describeFirstDateMove(firstDate, seriesAllDayDate.max) : ' The first date is ' + firstDate + '.') +
       (movingDate ? '' : ' Extra days may overlap other events. Exceptions may stay different or change.') +
       ' Attendees may be notified.';
     seriesDaysPreview.hidden = seriesDaysSave.hidden = false;

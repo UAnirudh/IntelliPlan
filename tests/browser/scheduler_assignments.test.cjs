@@ -155,6 +155,7 @@ test('weekly review previews only open work due next week and saves only after c
     ],
     customTasks: ['Manual input on another screen'],
     _progressSyncEnabled: false, _lastScheduleData: null, _clarifyAnswers: {},
+    _interactiveMovePending: false, _activeSavedScheduleId: null, _scheduleEditRevision: null,
     scheduleProgressPush() {},
     localStorage: {
       getItem() { return JSON.stringify(persisted); },
@@ -164,7 +165,9 @@ test('weekly review previews only open work due next week and saves only after c
       calls.push([url, JSON.parse(req.body)]);
       if (url === '/generate_schedule') return {json: async () => ({status: 'ok', data: generated})};
       assert.equal(url, '/schedule/save');
-      return {json: async () => ({status: saveSucceeds ? 'ok' : 'error'})};
+      return {json: async () => saveSucceeds
+        ? {status: 'ok', id: 42, revision: 1}
+        : {status: 'error'}};
     },
     hideGenError() {}, hideClarify() {}, showUsedPresets() {}, updateBadge() {},
     showGenError(message) { throw new Error(message); },
@@ -205,6 +208,8 @@ test('weekly review previews only open work due next week and saves only after c
   await Promise.all([context.saveSchedule(), context.saveSchedule()]);
   assert.equal(calls.length, 3);
   assert.deepEqual(calls[2][1].schedule_data, plan);
+  assert.equal(context._activeSavedScheduleId, 42);
+  assert.equal(context._scheduleEditRevision, 1);
   assert.equal(writes, 1);
   assert.deepEqual(persisted, {unrelated: {done: true}});
   assert.match(elements.get('reviewDraftStatus').textContent, /Saved as your active/);

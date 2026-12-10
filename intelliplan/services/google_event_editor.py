@@ -4,7 +4,7 @@ This adapter takes an already authorized service; account selection and policy
 are owned by the caller. It never converts free/busy intervals into events.
 """
 
-from datetime import timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from intelliplan.services.calendar_event_links import google_event_link
 
@@ -283,39 +283,71 @@ def _series_master_time(info):
 
 
 def series_time_preview(info):
-    from intelliplan.services.event_edit_times import earliest_series_date
-
     times = _series_master_time(info)
     if not times:
         return None
     first, last, zone, name = times
     result = {'wall_time': first.astimezone(zone).strftime('%H:%M'),
               'duration_minutes': int((last - first).total_seconds() // 60), 'zone': name}
-    if _can_change_series_date(info, first.astimezone(zone).date(), zone):
-        result['min_start_date'] = earliest_series_date(zone).isoformat()
+    result.update(_series_date_limits(info, first.astimezone(zone).date(), zone))
     return result
 
 
-def _can_change_series_date(info, first_date, zone):
-    from intelliplan.services.event_edit_times import future_series_date
+def _until_date(value, zone=None):
+    """Read a date-only cutoff or a UTC cutoff at local end of day."""
+    from intelliplan.services.event_edit_times import unique_local_instant
+
+    fmt = '%Y%m%d' if zone is None else '%Y%m%dT%H%M%SZ'
+    try:
+        parsed = datetime.strptime(value, fmt)
+        if parsed.strftime(fmt) != value:
+            return None
+        if zone is not None:
+            cutoff = parsed.replace(tzinfo=timezone.utc)
+            parsed = cutoff.astimezone(zone)
+            if (parsed.time() != time(23, 59, 59)
+                    or unique_local_instant(parsed.replace(tzinfo=None), zone) != cutoff):
+                return None
+        return parsed.date()
+    except (ValueError, OverflowError):
+        return None
+
+
+def _series_date_limits(info, first_date, zone):
+    from intelliplan.services.event_edit_times import earliest_series_date
 
     rule = info['_rule']
-    if len(info['recurrence']) != 1 or set(rule) - {'FREQ', 'INTERVAL', 'COUNT', 'WKST', 'BYDAY'}:
-        return False
-    if 'COUNT' in rule and (not rule['COUNT'].isascii() or not rule['COUNT'].isdecimal()
-                            or not rule['COUNT'].strip('0')):
-        return False
+    if len(info['recurrence']) != 1 or set(rule) - {'FREQ', 'INTERVAL', 'COUNT', 'UNTIL', 'WKST', 'BYDAY'}:
+        return {}
+    if 'COUNT' in rule and ('UNTIL' in rule or not rule['COUNT'].isascii()
+                            or not rule['COUNT'].isdecimal() or not rule['COUNT'].strip('0')):
+        return {}
     if 'WKST' in rule and rule['WKST'] not in _RRULE_WEEKDAYS:
-        return False
-    try:
-        anchor = future_series_date(info['anchor_date'], zone)
-    except ValueError:
-        return False
-    if first_date != anchor:
-        return False
-    weekday = _RRULE_WEEKDAYS[anchor.weekday()]
-    return ((rule['FREQ'] == 'DAILY' and 'BYDAY' not in rule)
-            or (rule['FREQ'] == 'WEEKLY' and rule.get('BYDAY', weekday) == weekday))
+        return {}
+    earliest = earliest_series_date(zone)
+    if first_date.isoformat() != info['anchor_date'] or first_date < earliest:
+        return {}
+    weekday = _RRULE_WEEKDAYS[first_date.weekday()]
+    if not ((rule['FREQ'] == 'DAILY' and 'BYDAY' not in rule)
+            or (rule['FREQ'] == 'WEEKLY' and rule.get('BYDAY', weekday) == weekday)):
+        return {}
+    limits = {'min_start_date': earliest.isoformat()}
+    if 'UNTIL' in rule:
+        last = _until_date(rule['UNTIL'], None if info['all_day'] else zone)
+        if last is None or last < first_date:
+            return {}
+        limits['max_start_date'] = last.isoformat()
+    return limits
+
+
+def _new_series_date(info, first, zone, value):
+    from intelliplan.services.event_edit_times import future_series_date
+
+    limits = _series_date_limits(info, first, zone)
+    if not limits:
+        raise UnsupportedEvent('Change the first date for this series in Google Calendar.')
+    last = limits.get('max_start_date')
+    return future_series_date(value, zone, last_date=date.fromisoformat(last) if last else None)
 
 
 def _reanchor_weekly_rule(info, first, new_first):
@@ -327,8 +359,6 @@ def _reanchor_weekly_rule(info, first, new_first):
 
 def _can_change_series_wall_time(info, zone):
     """Reject recurrence clauses that depend on the old clock time."""
-    from datetime import datetime, time, timezone
-
     rule = info['_rule']
     if len(info['recurrence']) != 1 or set(rule) - {
             'FREQ', 'INTERVAL', 'COUNT', 'UNTIL', 'WKST', 'BYDAY', 'BYMONTH',
@@ -338,13 +368,7 @@ def _can_change_series_wall_time(info, zone):
         return True
     if 'COUNT' in rule:
         return False
-    try:
-        until = rule['UNTIL']
-        fmt = '%Y%m%dT%H%M%SZ'
-        cutoff = datetime.strptime(until, fmt).replace(tzinfo=timezone.utc)
-        return cutoff.strftime(fmt) == until and cutoff.astimezone(zone).time() == time(23, 59, 59)
-    except (ValueError, OverflowError):
-        return False
+    return _until_date(rule['UNTIL'], zone) is not None
 
 
 def _require_no_detached_exceptions(service, calendar_id, series_id):
@@ -376,7 +400,7 @@ def _require_no_detached_exceptions(service, calendar_id, series_id):
 
 
 def update_series_time(service, calendar_id, event_id, version, series_version, wall_time, minutes, *, start_date=None):
-    from intelliplan.services.event_edit_times import future_series_date, new_series_times
+    from intelliplan.services.event_edit_times import new_series_times
     info = series_details(service, calendar_id, event_id, version)
     if info['version'] != series_version:
         raise EventChanged('This series changed. Refresh and review it again.')
@@ -386,9 +410,7 @@ def update_series_time(service, calendar_id, event_id, version, series_version, 
     start, _end, zone, name = times
     new_date = None
     if start_date is not None:
-        if not _can_change_series_date(info, start.astimezone(zone).date(), zone):
-            raise UnsupportedEvent('Change the first date for this series in Google Calendar.')
-        new_date = future_series_date(start_date, zone)
+        new_date = _new_series_date(info, start.astimezone(zone).date(), zone, start_date)
     try:
         first, last = new_series_times(start, zone, wall_time, minutes, start_date=new_date)
     except (ValueError, OverflowError):
@@ -432,8 +454,6 @@ def _series_master_dates(info):
 
 
 def series_day_preview(info):
-    from intelliplan.services.event_edit_times import earliest_series_date
-
     dates = _series_master_dates(info)
     if dates is None:
         return None
@@ -441,8 +461,7 @@ def series_day_preview(info):
     result = {'duration_days': (last - first).days}
     # Google date-only boundaries need no time zone. Requiring a date after
     # today at UTC+14 guarantees the first date is future in every calendar zone.
-    if _can_change_series_date(info, first, _ALL_DAY_FUTURE_CUTOFF_ZONE):
-        result['min_start_date'] = earliest_series_date(_ALL_DAY_FUTURE_CUTOFF_ZONE).isoformat()
+    result.update(_series_date_limits(info, first, _ALL_DAY_FUTURE_CUTOFF_ZONE))
     return result
 
 
@@ -461,9 +480,7 @@ def update_series_days(service, calendar_id, event_id, version, series_version, 
     first, _ = dates
     new_first = first
     if start_date is not None:
-        if not _can_change_series_date(info, first, _ALL_DAY_FUTURE_CUTOFF_ZONE):
-            raise UnsupportedEvent('Change the first date for this series in Google Calendar.')
-        new_first = future_series_date(start_date, _ALL_DAY_FUTURE_CUTOFF_ZONE)
+        new_first = _new_series_date(info, first, _ALL_DAY_FUTURE_CUTOFF_ZONE, start_date)
     try:
         last = new_first + timedelta(days=days)
     except OverflowError:

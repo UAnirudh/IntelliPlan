@@ -88,10 +88,49 @@ def test_all_day_move_preserves_numbered_recurrence(monkeypatch, outlook_all_day
         assert payload["recurrence"]["pattern"] == pattern
 
 
+@pytest.mark.parametrize("all_day", [True, False])
+def test_date_bounded_outlook_move_preserves_inclusive_end(monkeypatch, outlook_all_day_series, all_day):
+    from datetime import date
+    from intelliplan.services import event_edit_times
+
+    monkeypatch.setattr(event_edit_times, 'earliest_series_date', lambda zone: date(2026, 3, 8))
+    _, master = outlook_all_day_series
+    master["isAllDay"] = all_day
+    if not all_day:
+        master["start"]["dateTime"] = "2026-03-08T17:00:00"
+        master["end"]["dateTime"] = "2026-03-08T18:00:00"
+    bounds = {"type": "endDate", "startDate": "2026-03-08", "endDate": "2026-03-09",
+              "recurrenceTimeZone": "Pacific Standard Time"}
+    master["recurrence"]["range"] = bounds
+    calls = []
+    monkeypatch.setattr(editor.requests, "patch", lambda url, **kwargs: (
+        calls.append(kwargs) or SimpleNamespace(status_code=200, raise_for_status=lambda: None,
+                                                json=lambda: {"id": "series"})))
+    args = ({"access_token": "synthetic"}, "cal", "occurrence", 'W/"v1"', 'W/"s1"')
+    info = editor.series_details(*args[:4])
+    if all_day:
+        preview = editor.series_day_preview(info)
+        update, changes = editor.update_series_days, (2,)
+    else:
+        preview = editor.series_time_preview(info)
+        update, changes = editor.update_series_time, ("10:30", 45)
+    assert preview["min_start_date"] == "2026-03-08"
+    assert preview["max_start_date"] == "2026-03-09"
+    with pytest.raises(ValueError, match="on or before 2026-03-09"):
+        update(*args, *changes, start_date="2026-03-10")
+    assert not calls
+    update(*args, *changes, start_date="2026-03-09")
+    (write,) = calls
+    assert write["headers"]["If-Match"] == 'W/"s1"'
+    assert write["json"]["recurrence"]["range"] == {**bounds, "startDate": "2026-03-09"}
+    assert write["json"]["recurrence"]["pattern"]["daysOfWeek"] == ["monday"]
+
+
 @pytest.mark.parametrize("pattern_changes,range_changes", [
     ({"daysOfWeek": ["sunday", "monday"]}, {}),
     ({"firstDayOfWeek": "unknown"}, {}),
-    ({}, {"type": "endDate", "endDate": "2026-03-22"}),
+    ({}, {"type": "endDate", "endDate": "2026-03-07"}),
+    ({}, {"type": "endDate", "endDate": "20260322"}),
     ({}, {"numberOfOccurrences": True}),
     ({}, {"numberOfOccurrences": 0}),
 ])

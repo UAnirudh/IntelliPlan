@@ -341,34 +341,53 @@ def _series_master_time(info):
 
 
 def series_time_preview(info):
-    from intelliplan.services.event_edit_times import earliest_series_date
-
     times = _series_master_time(info)
     if not times:
         return None
     first, last, zone, name = times
     result = {'wall_time': first.astimezone(zone).strftime('%H:%M'),
               'duration_minutes': int((last - first).total_seconds() // 60), 'zone': name}
-    if _can_change_series_date(info, zone):
-        result['min_start_date'] = earliest_series_date(zone).isoformat()
+    result.update(_series_date_limits(info, zone))
     return result
 
 
-def _can_change_series_date(info, zone):
-    recurrence = info['recurrence']
-    pattern, bounds = recurrence['pattern'], recurrence['range']
-    if bounds.get('type') not in ('noEnd', 'numbered'):
-        return False
+def _series_date_limits(info, zone):
+    from intelliplan.services.event_edit_times import earliest_series_date
+
+    pattern, bounds = info['recurrence']['pattern'], info['recurrence']['range']
+    kind = bounds.get('type')
+    if kind not in ('noEnd', 'numbered', 'endDate'):
+        return {}
     count = bounds.get('numberOfOccurrences')
-    if bounds['type'] == 'numbered' and (type(count) is not int or count < 1):
-        return False
+    if kind == 'numbered' and (type(count) is not int or count < 1):
+        return {}
     try:
         anchor = future_series_date(info['anchor_date'], zone)
     except ValueError:
-        return False
-    return (pattern['type'] == 'daily' or
+        return {}
+    if not (pattern['type'] == 'daily' or
             (pattern['type'] == 'weekly' and pattern.get('daysOfWeek') == [WEEKDAYS[anchor.weekday()]]
-             and pattern.get('firstDayOfWeek', 'sunday') in WEEKDAYS))
+             and pattern.get('firstDayOfWeek', 'sunday') in WEEKDAYS)):
+        return {}
+    limits = {'min_start_date': earliest_series_date(zone).isoformat()}
+    if kind == 'endDate':
+        value = bounds.get('endDate')
+        try:
+            last = date.fromisoformat(value)
+        except (TypeError, ValueError):
+            return {}
+        if last.isoformat() != value or last < anchor:
+            return {}
+        limits['max_start_date'] = value
+    return limits
+
+
+def _new_series_date(info, zone, value):
+    limits = _series_date_limits(info, zone)
+    if not limits:
+        raise UnsupportedEvent('Change the first date for this series in Outlook.')
+    last = limits.get('max_start_date')
+    return future_series_date(value, zone, last_date=date.fromisoformat(last) if last else None)
 
 
 def _series_master_dates(info):
@@ -398,16 +417,13 @@ def _series_master_dates(info):
 
 
 def series_day_preview(info):
-    from intelliplan.services.event_edit_times import earliest_series_date
-
     dates = _series_master_dates(info)
     if not dates:
         return None
     _first, days, zone_name = dates
     result = {"duration_days": days}
     zone = graph._graph_zone(zone_name)
-    if _can_change_series_date(info, zone):
-        result["min_start_date"] = earliest_series_date(zone).isoformat()
+    result.update(_series_date_limits(info, zone))
     return result
 
 
@@ -424,9 +440,7 @@ def update_series_days(token, calendar_id, event_id, version, series_version, da
     zone = graph._graph_zone(zone_name)
     start = first
     if start_date is not None:
-        if not _can_change_series_date(info, zone):
-            raise UnsupportedEvent("Change the first date for this series in Outlook.")
-        start = future_series_date(start_date, zone)
+        start = _new_series_date(info, zone, start_date)
     try:
         end = start + timedelta(days=days)
         for boundary in (start, end):
@@ -451,9 +465,7 @@ def update_series_time(token, calendar_id, event_id, version, series_version, wa
     start, _end, zone, name = times
     new_date = None
     if start_date is not None:
-        if not _can_change_series_date(info, zone):
-            raise UnsupportedEvent('Change the first date for this series in Outlook.')
-        new_date = future_series_date(start_date, zone)
+        new_date = _new_series_date(info, zone, start_date)
     try:
         first, last = new_series_times(start, zone, wall_time, minutes, start_date=new_date)
     except (ValueError, OverflowError):
@@ -475,6 +487,8 @@ def _reanchored_recurrence(info, new_date):
     bounds = {'type': current_range['type'], 'startDate': new_date.isoformat()}
     if bounds['type'] == 'numbered':
         bounds['numberOfOccurrences'] = current_range['numberOfOccurrences']
+    if bounds['type'] == 'endDate':
+        bounds['endDate'] = current_range['endDate']
     if current_range.get('recurrenceTimeZone'):
         bounds['recurrenceTimeZone'] = current_range['recurrenceTimeZone']
     return {'pattern': pattern, 'range': bounds}
