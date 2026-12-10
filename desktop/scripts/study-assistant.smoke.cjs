@@ -463,13 +463,53 @@ async function main() {
     '; document.querySelector("#screen-source").dispatchEvent(new Event("change"));');
   await click(panel, '#capture');
   await until(() => script(panel, 'document.querySelector("#snapshot").naturalWidth > 0'), 'local screenshot');
-  assert.equal(received.length, 2, 'screenshot stays on device until Ask Plani');
+  const fullImage = await script(panel, 'document.querySelector("#snapshot").src');
+  await click(panel, '#begin-crop');
+  await until(() => shownControl(panel, 'crop-area'), 'keyboard crop selection');
+  assert.equal(await script(panel, 'document.activeElement.id'), 'crop-area');
+  assert.equal(await script(panel, 'document.querySelector("#send").disabled'), true);
+  panel.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Right' });
+  panel.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Up', modifiers: ['shift'] });
+  await until(() => script(panel, '!document.querySelector("#apply-crop").disabled'), 'keyboard crop ready');
+  await click(panel, '#apply-crop');
+  await until(() => script(panel, 'document.querySelector("#snapshot").src !== ' + JSON.stringify(fullImage) +
+    ' && !document.querySelector("#restore-snapshot").disabled'), 'locally cropped keyboard screenshot');
+  await click(panel, '#restore-snapshot');
+  await until(() => script(panel, 'document.querySelector("#snapshot").src === ' + JSON.stringify(fullImage) +
+    ' && !document.querySelector("#begin-crop").disabled'), 'full screenshot restored without uploading');
+  await click(panel, '#begin-crop');
+  await until(() => shownControl(panel, 'crop-area'), 'pointer crop selection');
+  const selection = await script(panel, '(() => { const area = document.querySelector("#crop-area");' +
+    'area.scrollIntoView({ block: "nearest" }); const r = area.getBoundingClientRect();' +
+    'return [0.25, 0.75].map(f => ({ x: Math.round(r.x + r.width * f), y: Math.round(r.y + r.height * f) })); })()');
+  const [start, end] = selection;
+  panel.webContents.sendInputEvent({ type: 'mouseMove', ...start });
+  panel.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...start });
+  panel.webContents.sendInputEvent({ type: 'mouseMove', ...end });
+  panel.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...end });
+  await until(() => script(panel, '!document.querySelector("#apply-crop").disabled'), 'pointer crop ready');
+  assert.match(await readText(panel, '#snapshot-dimensions'), /^Selected area: \d+ × \d+ px$/);
+  if (screenshots) await pause(150);
+  await captureForReview(panel, 'study-assistant-crop.png');
+  await click(panel, '#apply-crop');
+  const croppedImage = await until(async () => {
+    const src = await script(panel, 'document.querySelector("#snapshot").src');
+    return src !== fullImage && src;
+  }, 'locally cropped pointer screenshot');
+  assert.equal(received.length, 2, 'capture, crop and restore stay on device until Send');
   await click(panel, '#send');
   await until(() => received.some(call => call.route === 'vision'), 'vision request');
   const vision = received.find(call => call.route === 'vision').body;
   assert.equal(vision.source, 'tab_snapshot');
   assert.equal(vision.image_mime, 'image/jpeg');
   assert.match(vision.image_b64, /^\/9j\//);
+  assert.equal('data:image/jpeg;base64,' + vision.image_b64, croppedImage);
+  const fullSize = nativeImage.createFromDataURL(fullImage).getSize();
+  const uploadedSize = nativeImage.createFromDataURL(croppedImage).getSize();
+  assert.ok(uploadedSize.width >= fullSize.width * 0.45 && uploadedSize.width <= fullSize.width * 0.55,
+    'pointer crop uploads only the selected half of the source width');
+  assert.ok(uploadedSize.height >= fullSize.height * 0.45 && uploadedSize.height <= fullSize.height * 0.55,
+    'pointer crop uploads only the selected half of the source height');
   assert.equal(vision.conversation_id, 14);
   await until(async () => (await readText(panel, '#conversation')).includes('Start with rise over run.'), 'vision reply');
   console.log('PASS explicitly selected synthetic window, local screenshot review, and policy-tagged vision POST');

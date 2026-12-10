@@ -221,7 +221,18 @@ textarea:focus-visible { outline-offset: -1px; }
 #send { margin-left: auto; }
 #attachment { padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--inset); }
 #source-picker, #snapshot-preview, #voice-preview { display: grid; gap: 6px; }
-#snapshot { max-width: 100%; max-height: 106px; object-fit: contain; object-position: left center; }
+#snapshot-frame { position: relative; justify-self: start; max-width: 100%; }
+#snapshot { display: block; max-width: 100%; max-height: 180px; }
+#crop-area { position: absolute; inset: 0; cursor: crosshair; touch-action: none; }
+#crop-area:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#crop-area svg { display: block; width: 100%; height: 100%; pointer-events: none; }
+#crop-mask { fill: #141526b8; }
+#crop-box { fill: none; stroke: #fff; stroke-width: 2px; }
+#snapshot-dimensions, #crop-help { font-size: .88rem; }
+#composer:has(#crop-area:not([hidden])) > textarea,
+#composer:has(#crop-area:not([hidden])) > .composer-actions,
+#tutor-panel:has(#crop-area:not([hidden])) #conversation,
+body:has(#crop-area:not([hidden])) .send-shortcut { display: none; }
 #voice-clip { width: 100%; height: 34px; }
 #mic[aria-pressed="true"], #status[data-error="true"] { color: var(--alert); }
 #status { color: var(--muted); overflow-wrap: anywhere; }

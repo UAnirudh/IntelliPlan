@@ -109,10 +109,25 @@
           </div>
         </div>
         <div id="snapshot-preview" hidden>
-          <img id="snapshot" alt="Screenshot that will be sent with your question">
-          <div class="capture-actions">
-            <span class="muted">Check for private information before sending.</span>
+          <div id="snapshot-frame">
+            <img id="snapshot" alt="Screenshot preview" draggable="false">
+            <div id="crop-area" role="application" tabindex="0" aria-label="Screenshot crop" aria-describedby="crop-help" hidden>
+              <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <path id="crop-mask" fill-rule="evenodd"/>
+                <rect id="crop-box" vector-effect="non-scaling-stroke"/>
+              </svg>
+            </div>
+          </div>
+          <p id="crop-help" class="muted" hidden>Drag to select an area. Use arrow keys to move the top-left corner, or Shift + arrows to move the bottom-right corner.</p>
+          <p id="snapshot-dimensions" class="muted" role="status"></p>
+          <div class="capture-actions" id="snapshot-actions">
+            <button type="button" id="begin-crop" disabled>Crop screenshot</button>
+            <button type="button" class="quiet" id="restore-snapshot" hidden>Restore full image</button>
             <button type="button" class="quiet" id="remove-snapshot">Remove</button>
+          </div>
+          <div class="capture-actions" id="crop-actions" hidden>
+            <button type="button" id="apply-crop">Apply crop</button>
+            <button type="button" class="quiet" id="cancel-crop">Cancel</button>
           </div>
         </div>
         <div id="voice-preview" hidden>

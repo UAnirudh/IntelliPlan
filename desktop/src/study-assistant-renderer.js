@@ -3,6 +3,9 @@
 const assistant = window.studyAssistant;
 const $ = id => document.getElementById(id);
 const question = $('question');
+const snapshot = $('snapshot');
+const cropArea = $('crop-area');
+const jpegPrefix = 'data:image/jpeg;base64,';
 const conversation = $('conversation');
 const sourceSelect = $('screen-source');
 const studySection = document.querySelector('.session');
@@ -15,6 +18,9 @@ let busy = false;
 let recording = null;
 let clip = null;
 let screenshot = null;
+let fullScreenshot = null;
+let crop = null;
+let cropDrag = null;
 let layout = 'compact';
 let sessionView;
 let sessionBusy = false;
@@ -30,10 +36,10 @@ function feedback(message = '', error = false, signIn = false) {
 function updateControls() {
   $('open-planner').hidden = sessionView?.kind === 'done' || sessionView?.kind === 'empty' ||
     (!agenda.hidden && !$('agenda-planner').hidden);
-  $('send').disabled = busy || Boolean(recording) || !question.value.trim();
+  $('send').disabled = busy || Boolean(recording || crop) || !question.value.trim();
   $('resume-chat').disabled = busy || Boolean(recording);
   $('mic').disabled = busy || Boolean(clip) || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder;
-  $('screen').disabled = busy || Boolean(recording) || !navigator.mediaDevices?.getDisplayMedia;
+  $('screen').disabled = busy || Boolean(recording || crop) || !navigator.mediaDevices?.getDisplayMedia;
   $('mic').setAttribute('aria-pressed', String(Boolean(recording)));
   $('mic-label').textContent = recording ? 'Stop recording' : 'Record';
   $('capture').disabled = busy || !sourceSelect.value;
@@ -41,6 +47,8 @@ function updateControls() {
   $('cancel-source').disabled = busy;
   $('discard-voice').disabled = busy;
   $('remove-snapshot').disabled = busy;
+  $('begin-crop').disabled = busy || !snapshot.complete || !snapshot.naturalWidth;
+  $('restore-snapshot').disabled = busy || !snapshot.complete;
   sourceSelect.disabled = busy;
   $('attachment').hidden = ['source-picker', 'snapshot-preview', 'voice-preview'].every(id => $(id).hidden);
   const needsRoom = !$('attachment').hidden || $('empty-chat').hidden ||
@@ -233,12 +241,154 @@ async function studyAction(action) {
   if (refresh) await refreshPlan();
 }
 
-function removeScreenshot() {
-  screenshot = null;
-  $('snapshot').removeAttribute('src');
-  $('snapshot-preview').hidden = true;
+function showScreenshot(dataUrl) {
+  screenshot = dataUrl.slice(jpegPrefix.length);
+  snapshot.src = dataUrl;
+  $('snapshot-preview').hidden = false;
+  $('restore-snapshot').hidden = dataUrl === fullScreenshot;
+  $('snapshot-dimensions').textContent = '';
   updateControls();
 }
+
+function removeScreenshot() {
+  screenshot = null;
+  fullScreenshot = null;
+  snapshot.removeAttribute('src');
+  $('snapshot-preview').hidden = true;
+  $('snapshot-dimensions').textContent = '';
+  updateControls();
+}
+
+function showImageSize(width, height, selection = false) {
+  $('snapshot-dimensions').textContent = width && height
+    ? (selection ? 'Selected area: ' : 'Image: ') + width + ' × ' + height + ' px'
+    : 'Drag to select a larger area.';
+}
+
+function cropSize() {
+  const { naturalWidth: width, naturalHeight: height } = snapshot;
+  const x = Math.round(crop.left * width / 100);
+  const y = Math.round(crop.top * height / 100);
+  return {
+    x, y,
+    width: Math.round(crop.right * width / 100) - x,
+    height: Math.round(crop.bottom * height / 100) - y,
+  };
+}
+
+function updateCrop() {
+  const { left, top, right, bottom } = crop;
+  const box = $('crop-box');
+  box.setAttribute('x', left);
+  box.setAttribute('y', top);
+  box.setAttribute('width', right - left);
+  box.setAttribute('height', bottom - top);
+  $('crop-mask').setAttribute('d', 'M0 0H100V100H0Z M' + left + ' ' + top +
+    'H' + right + 'V' + bottom + 'H' + left + 'Z');
+  const { width, height } = cropSize();
+  $('apply-crop').disabled = width < 1 || height < 1 ||
+    (width === snapshot.naturalWidth && height === snapshot.naturalHeight);
+  showImageSize(width, height, true);
+}
+
+function setCropMode(enabled) {
+  crop = enabled ? { left: 0, top: 0, right: 100, bottom: 100 } : null;
+  cropDrag = null;
+  for (const id of ['crop-area', 'crop-help', 'crop-actions']) $(id).hidden = !enabled;
+  $('snapshot-actions').hidden = enabled;
+  if (enabled) updateCrop();
+  else showImageSize(snapshot.naturalWidth, snapshot.naturalHeight);
+  updateControls();
+}
+
+function positionInImage(event) {
+  const box = cropArea.getBoundingClientRect();
+  return {
+    x: Math.round(Math.max(0, Math.min(100, 100 * (event.clientX - box.left) / box.width))),
+    y: Math.round(Math.max(0, Math.min(100, 100 * (event.clientY - box.top) / box.height))),
+  };
+}
+
+snapshot.addEventListener('load', () => {
+  if (crop) updateCrop();
+  else showImageSize(snapshot.naturalWidth, snapshot.naturalHeight);
+  updateControls();
+});
+
+$('begin-crop').addEventListener('click', event => {
+  if (!event.isTrusted) return;
+  setCropMode(true);
+  feedback('Select the part of the screenshot you want to send.');
+  cropArea.focus({ preventScroll: true });
+});
+
+cropArea.addEventListener('pointerdown', event => {
+  if (!crop || !event.isPrimary || event.button !== 0) return;
+  cropDrag = { id: event.pointerId, start: positionInImage(event), previous: crop };
+  cropArea.setPointerCapture(event.pointerId);
+});
+cropArea.addEventListener('pointermove', event => {
+  if (event.pointerId !== cropDrag?.id) return;
+  const end = positionInImage(event);
+  const start = cropDrag.start;
+  crop = {
+    left: Math.min(start.x, end.x),
+    top: Math.min(start.y, end.y),
+    right: Math.max(start.x, end.x),
+    bottom: Math.max(start.y, end.y),
+  };
+  updateCrop();
+});
+cropArea.addEventListener('lostpointercapture', event => {
+  if (event.pointerId !== cropDrag?.id) return;
+  if (crop.left === crop.right || crop.top === crop.bottom) {
+    crop = cropDrag.previous;
+    updateCrop();
+  }
+  cropDrag = null;
+});
+cropArea.addEventListener('pointercancel', event => {
+  if (event.pointerId !== cropDrag?.id) return;
+  crop = cropDrag.previous;
+  updateCrop();
+});
+cropArea.addEventListener('keydown', event => {
+  const direction = { ArrowLeft: -2, ArrowRight: 2, ArrowUp: -2, ArrowDown: 2 }[event.key];
+  if (!crop || !direction) return;
+  event.preventDefault();
+  const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
+  const start = horizontal ? 'left' : 'top';
+  const end = horizontal ? 'right' : 'bottom';
+  if (event.shiftKey) crop[end] = Math.min(100, Math.max(crop[start] + 1, crop[end] + direction));
+  else crop[start] = Math.min(crop[end] - 1, Math.max(0, crop[start] + direction));
+  updateCrop();
+});
+
+$('apply-crop').addEventListener('click', event => {
+  if (!event.isTrusted || !crop) return;
+  const { x, y, width, height } = cropSize();
+  if (!width || !height) return;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext('2d').drawImage(snapshot, x, y, width, height, 0, 0, width, height);
+  setCropMode(false);
+  showScreenshot(canvas.toDataURL('image/jpeg', .82));
+  feedback('Crop applied. Review the screenshot before sending.');
+  question.focus();
+});
+
+$('cancel-crop').addEventListener('click', () => {
+  setCropMode(false);
+  feedback('Review the screenshot before sending.');
+  $('begin-crop').focus();
+});
+
+$('restore-snapshot').addEventListener('click', () => {
+  showScreenshot(fullScreenshot);
+  feedback('Full screenshot restored. Review it before sending.');
+  question.focus();
+});
 
 function discardClip() {
   clip = null;
@@ -380,10 +530,8 @@ $('capture').addEventListener('click', event => {
       canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
       canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
       canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-      const dataUrl = canvas.toDataURL('image/jpeg', .82);
-      screenshot = dataUrl.slice('data:image/jpeg;base64,'.length);
-      $('snapshot').src = dataUrl;
-      $('snapshot-preview').hidden = false;
+      fullScreenshot = canvas.toDataURL('image/jpeg', .82);
+      showScreenshot(fullScreenshot);
       $('source-picker').hidden = true;
       feedback('Review the screenshot, then add your question.');
       question.focus();
@@ -406,7 +554,7 @@ function sendQuestion(event) {
   if (!event.isTrusted) return;
   run(async () => {
     const draft = question.value.trim();
-    if (!draft || recording) return;
+    if (!draft || recording || crop) return;
     feedback('Waiting for Plani…');
     const result = await assistant.ask(draft, screenshot || undefined);
     if (result.error) {
