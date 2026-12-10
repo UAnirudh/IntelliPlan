@@ -483,13 +483,22 @@ def series_days():
             or not isinstance(body.get('series_version'), str) or not 0 < len(body['series_version']) <= 1024
             or type(body.get('duration_days')) is not int or not 1 <= body['duration_days'] <= 366):
         return _error('Review and confirm a series length from 1 to 366 days.', 400)
+    start_date = body.get('start_date')
+    if 'start_date' in body:
+        try:
+            if (not isinstance(start_date, str) or len(start_date) != 10
+                    or date.fromisoformat(start_date).isoformat() != start_date):
+                raise ValueError
+        except ValueError:
+            return _error('Choose a valid first date for the all-day series.', 400)
     write_possible = False
     try:
         provider, client, row, creds, token = _series_context(body)
         adapter = google_event_editor if provider == 'google' else outlook_event_editor
         write_possible = True
         adapter.update_series_days(client, body['calendar'], body['event'], body['version'],
-                                   body['series_version'], body['duration_days'])
+                                   body['series_version'], body['duration_days'],
+                                   **({'start_date': start_date} if start_date is not None else {}))
         refreshed = _persist_refresh(row, creds, token) if provider == 'google' else True
         return jsonify(status='ok', saved=True, reconnect_required=not refreshed)
     except Exception as exc:

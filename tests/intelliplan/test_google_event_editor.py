@@ -380,6 +380,10 @@ def all_day_series():
                 'recurrence': ['RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=12', 'EXDATE;VALUE=DATE:20280313'],
             }
             self.patch_request = Request({'id': 'series'})
+            self.scan_pages = {None: {'items': [{'id': 'series'}]}}
+
+        def list(self, **kwargs):
+            return Request(self.scan_pages[kwargs['pageToken']])
 
         def get(self, **kwargs):
             assert kwargs['calendarId'] == 'cal'
@@ -388,6 +392,65 @@ def all_day_series():
 
     events = SeriesEvents()
     return events, SimpleNamespace(events=lambda: events)
+
+
+@pytest.mark.parametrize('recurrence', [
+    ['RRULE:FREQ=DAILY;INTERVAL=2;COUNT=12'],
+    ['RRULE:FREQ=WEEKLY;BYDAY=MO;INTERVAL=2;COUNT=12;WKST=SU'],
+])
+def test_all_day_move_requires_complete_exception_scan_and_preserves_rule(all_day_series, monkeypatch, recurrence):
+    from datetime import date, timedelta
+    from intelliplan.services import event_edit_times
+
+    def minimum(zone):
+        assert zone.utcoffset(None) == timedelta(hours=14)
+        return date(2028, 2, 28)
+
+    monkeypatch.setattr(event_edit_times, 'earliest_series_date', minimum)
+    events, service = all_day_series
+    events.master['recurrence'] = recurrence
+    args = (service, 'cal', 'occurrence', '"v1"', '"s1"', 2)
+    info = editor.series_details(*args[:4], zone='Pacific/Honolulu')
+    assert editor.series_day_preview(info) == {'duration_days': 2, 'min_start_date': '2028-02-28'}
+    with pytest.raises(ValueError, match='after today'):
+        editor.update_series_days(*args, start_date='2028-02-27')
+    events.scan_pages[None]['nextPageToken'] = 'more'
+    events.scan_pages['more'] = {'items': [{'id': 'exception', 'recurringEventId': 'series'}]}
+    with pytest.raises(editor.UnsupportedEvent, match='changed or cancelled'):
+        editor.update_series_days(*args, start_date='2028-02-29')
+    events.scan_pages['more'] = {'items': [], 'nextPageToken': 'more'}
+    with pytest.raises(editor.UnsupportedEvent, match='could not verify'):
+        editor.update_series_days(*args, start_date='2028-02-29')
+    assert not events.calls
+    events.scan_pages['more'] = {'items': []}
+    editor.update_series_days(*args, start_date='2028-02-29')
+    expected = {'start': {'date': '2028-02-29'}, 'end': {'date': '2028-03-02'}}
+    if 'BYDAY=MO' in recurrence[0]:
+        expected['recurrence'] = [recurrence[0].replace('BYDAY=MO', 'BYDAY=TU')]
+    assert events.calls[0]['body'] == expected
+
+
+@pytest.mark.parametrize('recurrence', [
+    ['RRULE:FREQ=DAILY;UNTIL=20280315'],
+    ['RRULE:FREQ=DAILY;COUNT=0'],
+    ['RRULE:FREQ=WEEKLY;BYDAY=MO,WE'],
+    ['RRULE:FREQ=WEEKLY;BYDAY=WE'],
+    ['RRULE:FREQ=WEEKLY;WKST=WRONG'],
+    ['RRULE:FREQ=DAILY', 'EXDATE;VALUE=DATE:20280313'],
+    ['RRULE:FREQ=DAILY', 'RDATE;VALUE=DATE:20280313'],
+])
+def test_all_day_move_refuses_unsafe_recurrence(all_day_series, monkeypatch, recurrence):
+    from datetime import date
+    from intelliplan.services import event_edit_times
+
+    monkeypatch.setattr(event_edit_times, 'earliest_series_date', lambda zone: date(2028, 2, 28))
+    events, service = all_day_series
+    events.master['recurrence'] = recurrence
+    args = (service, 'cal', 'occurrence', '"v1"', '"s1"', 2)
+    assert 'min_start_date' not in editor.series_day_preview(editor.series_details(*args[:4]))
+    with pytest.raises(editor.UnsupportedEvent, match='first date'):
+        editor.update_series_days(*args, start_date='2028-02-29')
+    assert not events.calls
 
 
 @pytest.mark.parametrize(('days', 'end'), [(1, '2028-02-29'), (366, '2029-02-28')])

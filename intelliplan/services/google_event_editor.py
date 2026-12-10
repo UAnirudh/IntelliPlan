@@ -4,10 +4,14 @@ This adapter takes an already authorized service; account selection and policy
 are owned by the caller. It never converts free/busy intervals into events.
 """
 
+from datetime import timedelta, timezone
+
 from intelliplan.services.calendar_event_links import google_event_link
 
 MAX_PAGES = 10
 PAGE_SIZE = 250
+_ALL_DAY_FUTURE_CUTOFF_ZONE = timezone(timedelta(hours=14))
+_RRULE_WEEKDAYS = ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU')
 
 
 class CalendarIncomplete(RuntimeError):
@@ -287,12 +291,12 @@ def series_time_preview(info):
     first, last, zone, name = times
     result = {'wall_time': first.astimezone(zone).strftime('%H:%M'),
               'duration_minutes': int((last - first).total_seconds() // 60), 'zone': name}
-    if _can_change_series_date(info, first, zone):
+    if _can_change_series_date(info, first.astimezone(zone).date(), zone):
         result['min_start_date'] = earliest_series_date(zone).isoformat()
     return result
 
 
-def _can_change_series_date(info, start, zone):
+def _can_change_series_date(info, first_date, zone):
     from intelliplan.services.event_edit_times import future_series_date
 
     rule = info['_rule']
@@ -301,15 +305,24 @@ def _can_change_series_date(info, start, zone):
     if 'COUNT' in rule and (not rule['COUNT'].isascii() or not rule['COUNT'].isdecimal()
                             or not rule['COUNT'].strip('0')):
         return False
+    if 'WKST' in rule and rule['WKST'] not in _RRULE_WEEKDAYS:
+        return False
     try:
         anchor = future_series_date(info['anchor_date'], zone)
     except ValueError:
         return False
-    if start.astimezone(zone).date() != anchor:
+    if first_date != anchor:
         return False
-    weekday = ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU')[anchor.weekday()]
+    weekday = _RRULE_WEEKDAYS[anchor.weekday()]
     return ((rule['FREQ'] == 'DAILY' and 'BYDAY' not in rule)
             or (rule['FREQ'] == 'WEEKLY' and rule.get('BYDAY', weekday) == weekday))
+
+
+def _reanchor_weekly_rule(info, first, new_first):
+    if info['frequency'] != 'weekly' or first.weekday() == new_first.weekday():
+        return {}
+    rule = {**info['_rule'], 'BYDAY': _RRULE_WEEKDAYS[new_first.weekday()]}
+    return {'recurrence': ['RRULE:' + ';'.join(f'{key}={value}' for key, value in rule.items())]}
 
 
 def _can_change_series_wall_time(info, zone):
@@ -373,7 +386,7 @@ def update_series_time(service, calendar_id, event_id, version, series_version, 
     start, _end, zone, name = times
     new_date = None
     if start_date is not None:
-        if not _can_change_series_date(info, start, zone):
+        if not _can_change_series_date(info, start.astimezone(zone).date(), zone):
             raise UnsupportedEvent('Change the first date for this series in Google Calendar.')
         new_date = future_series_date(start_date, zone)
     try:
@@ -388,10 +401,8 @@ def update_series_time(service, calendar_id, event_id, version, series_version, 
         # precondition for an exception added independently after this check.
         _require_no_detached_exceptions(service, calendar_id, info['series_id'])
         body['start'] = {'dateTime': first.astimezone(zone).isoformat(), 'timeZone': name}
-        if (new_date and info['frequency'] == 'weekly'
-                and new_date.weekday() != start.astimezone(zone).weekday()):
-            rule = {**info['_rule'], 'BYDAY': ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU')[new_date.weekday()]}
-            body['recurrence'] = ['RRULE:' + ';'.join(f'{key}={value}' for key, value in rule.items())]
+        if new_date is not None:
+            body.update(_reanchor_weekly_rule(info, start.astimezone(zone).date(), new_date))
     request = service.events().patch(
         calendarId=calendar_id, eventId=info['series_id'], sendUpdates='all', body=body)
     request.headers['If-Match'] = series_version
@@ -421,16 +432,23 @@ def _series_master_dates(info):
 
 
 def series_day_preview(info):
+    from intelliplan.services.event_edit_times import earliest_series_date
+
     dates = _series_master_dates(info)
-    if dates is not None:
-        first, last = dates
-        return {'duration_days': (last - first).days}
-    return None
+    if dates is None:
+        return None
+    first, last = dates
+    result = {'duration_days': (last - first).days}
+    # Google date-only boundaries need no time zone. Requiring a date after
+    # today at UTC+14 guarantees the first date is future in every calendar zone.
+    if _can_change_series_date(info, first, _ALL_DAY_FUTURE_CUTOFF_ZONE):
+        result['min_start_date'] = earliest_series_date(_ALL_DAY_FUTURE_CUTOFF_ZONE).isoformat()
+    return result
 
 
-def update_series_days(service, calendar_id, event_id, version, series_version, days):
-    """Resize an all-day series while keeping its first day and recurrence."""
-    from datetime import timedelta
+def update_series_days(service, calendar_id, event_id, version, series_version, days, *, start_date=None):
+    """Resize an all-day series and optionally move a supported future pattern."""
+    from intelliplan.services.event_edit_times import future_series_date
 
     if type(days) is not int or not 1 <= days <= 366:
         raise ValueError('Choose a duration between 1 and 366 days.')
@@ -441,13 +459,24 @@ def update_series_days(service, calendar_id, event_id, version, series_version, 
     if dates is None:
         raise UnsupportedEvent('This series duration needs to be edited in its calendar.')
     first, _ = dates
+    new_first = first
+    if start_date is not None:
+        if not _can_change_series_date(info, first, _ALL_DAY_FUTURE_CUTOFF_ZONE):
+            raise UnsupportedEvent('Change the first date for this series in Google Calendar.')
+        new_first = future_series_date(start_date, _ALL_DAY_FUTURE_CUTOFF_ZONE)
     try:
-        last = first + timedelta(days=days)
+        last = new_first + timedelta(days=days)
     except OverflowError:
         raise ValueError('Choose a duration that ends on a valid date.') from None
+    body = {'end': {'date': last.isoformat()}}
+    if new_first != first:
+        # The master ETag cannot protect against exceptions added independently after the scan.
+        _require_no_detached_exceptions(service, calendar_id, info['series_id'])
+        body['start'] = {'date': new_first.isoformat()}
+        body.update(_reanchor_weekly_rule(info, first, new_first))
     request = service.events().patch(
         calendarId=calendar_id, eventId=info['series_id'], sendUpdates='all',
-        body={'end': {'date': last.isoformat()}})
+        body=body)
     request.headers['If-Match'] = series_version
     result = request.execute()
     if not isinstance(result, dict) or result.get('id') != info['series_id']:

@@ -6,6 +6,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/ip-enforce.css') }}?v={{ asset_v }}">
 <script src="{{ url_for('static', filename='js/ip-enforce.js') }}?v={{ asset_v }}" defer></script>
 <script src="/static/js/ip-reminders.js?v={{ asset_v }}" defer></script>
+<script defer src="{{ url_for('static', filename='js/calendar-subscription.js') }}?v={{ asset_v }}"></script>
 {% endblock %}
 {% block content %}
 <div class="settings-section" style="margin-bottom:1.25rem;">
@@ -866,18 +867,23 @@
         <span id="calFeedIssueText"></span> <a id="calFeedIssueLink" href="/scheduler">Open your schedule</a>
       </p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:0.75rem;">
-        <a class="btn-primary" id="calFeedApple" href="#" style="padding:9px 16px;text-decoration:none;">Add to Apple Calendar</a>
+        <a class="btn-primary" id="calFeedApple" hidden style="padding:9px 16px;text-decoration:none;">Add to Apple Calendar</a>
         <a class="btn-secondary" id="calFeedGoogle" href="#" target="_blank" rel="noopener noreferrer"
            style="padding:9px 16px;text-decoration:none;">Add to Google Calendar</a>
         <a class="btn-secondary" id="calFeedOutlook" href="#" target="_blank" rel="noopener noreferrer"
            style="padding:9px 16px;text-decoration:none;">Add to Outlook</a>
       </div>
-      <label class="form-label" for="calFeedUrl">Or paste this link into any calendar app</label>
+      <label class="form-label" for="calFeedUrl">Calendar subscription link</label>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:0.75rem;">
         <input type="text" id="calFeedUrl" class="form-input" readonly style="flex:1 1 260px;min-width:0;">
         <button type="button" class="btn-secondary" onclick="calFeedCopy()"
                 style="padding:8px 14px;cursor:pointer;font-size:0.84rem;">Copy</button>
       </div>
+      <p style="font-size:0.84rem;color:var(--text-secondary);margin:0 0 12px;">
+        To subscribe on another device, copy the link and open your calendar app on that device.
+        On iPhone or iPad, use <strong>Add Subscription Calendar</strong>. On Mac, use
+        <strong>File → New Calendar Subscription</strong>. Paste the link and choose iCloud to see it on your Apple devices.
+      </p>
       <label style="display:flex;align-items:flex-start;gap:10px;font-size:0.9rem;color:var(--text-primary);cursor:pointer;margin:0 0 0.75rem;">
         <input type="checkbox" id="calFeedPrivate" onchange="calFeedSetPrivate()"
                style="margin-top:3px;accent-color:var(--accent);width:16px;height:16px;flex-shrink:0;">
@@ -2032,7 +2038,10 @@ function calFeedRender(d) {
   on.hidden = !active;
   off.hidden = active;
   if (!active) return;
-  document.getElementById('calFeedApple').href = d.urls.webcal;
+  const apple = document.getElementById('calFeedApple');
+  apple.hidden = !isAppleCalendarDevice() || !d.urls.webcal?.startsWith('webcal://');
+  if (apple.hidden) apple.removeAttribute('href');
+  else apple.href = d.urls.webcal;
   document.getElementById('calFeedGoogle').href = d.urls.google;
   document.getElementById('calFeedOutlook').href = d.urls.outlook;
   document.getElementById('calFeedUrl').value = d.urls.https;
@@ -2114,11 +2123,15 @@ function calFeedCopy() {
   const input = document.getElementById('calFeedUrl');
   if (!input || !input.value) return;
   const done = () => calFeedSay('Copied.');
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(input.value).then(done).catch(() => { input.select(); });
-  } else {
+  const selectForCopy = () => {
+    input.focus();
     input.select();
-    try { document.execCommand('copy'); done(); } catch (e) { /* the text is selected for a manual copy */ }
+    calFeedSay('Link selected. Copy it using your device’s copy command.');
+  };
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(input.value).then(done, selectForCopy);
+  } else {
+    selectForCopy();
   }
 }
 document.addEventListener('DOMContentLoaded', calFeedLoad);

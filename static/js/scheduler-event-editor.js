@@ -51,6 +51,9 @@
   const seriesTimeSave = document.getElementById('eventSeriesTimeSave');
   const seriesTimePreview = document.getElementById('eventSeriesTimePreview');
   const seriesDayFields = document.getElementById('eventSeriesDayFields');
+  const seriesAllDayDateLabel = document.getElementById('eventSeriesAllDayDateLabel');
+  const seriesAllDayDate = document.getElementById('eventSeriesAllDayDate');
+  const seriesAllDayDateHelp = document.getElementById('eventSeriesAllDayDateHelp');
   const seriesDays = document.getElementById('eventSeriesDays');
   const seriesDaysReview = document.getElementById('eventSeriesDaysReview');
   const seriesDaysSave = document.getElementById('eventSeriesDaysSave');
@@ -175,6 +178,7 @@
     seriesDate.disabled = lockSeries || seriesDateLabel.hidden;
     seriesStart.disabled = seriesDuration.disabled = seriesTimeReview.disabled = seriesTimeSave.disabled = lockSeries;
     seriesDays.disabled = seriesDaysReview.disabled = seriesDaysSave.disabled = lockSeries;
+    seriesAllDayDate.disabled = lockSeries || seriesAllDayDateLabel.hidden;
     weekdayInputs.forEach(input => { input.disabled = lockSeries; });
     updateSeriesHandoff();
   }
@@ -826,7 +830,18 @@
       seriesDaysDraft = null;
       seriesDaysSave.hidden = seriesDaysPreview.hidden = true;
       seriesTimeUnavailable.hidden = !!series.time_edit || !!series.day_edit || !!series.is_new;
-      if (series.day_edit) seriesDays.value = String(series.day_edit.duration_days);
+      if (series.day_edit) {
+        seriesDays.value = String(series.day_edit.duration_days);
+        const minDate = series.day_edit.min_start_date;
+        seriesAllDayDateLabel.hidden = seriesAllDayDateHelp.hidden = !minDate;
+        seriesAllDayDate.min = minDate || '';
+        seriesAllDayDate.value = minDate ? series.anchor_date : '';
+        seriesAllDayDateHelp.textContent = selection().provider === 'google'
+          ? 'Choose a first date on or after ' + minDate + ' to keep the entire series in the future across calendar time zones.'
+          : 'Choose a first date after today in the series time zone.';
+        seriesDaysReview.textContent = minDate ? 'Review all-day series change' : 'Review series length';
+        seriesDaysSave.textContent = minDate ? 'Confirm all-day series change' : 'Confirm series length';
+      }
       if (series.time_edit) {
         seriesDateLabel.hidden = !series.time_edit.min_start_date;
         seriesDate.min = series.time_edit.min_start_date || '';
@@ -942,6 +957,17 @@
     seriesTimeDraft = null;
     seriesTimeSave.hidden = seriesTimePreview.hidden = true;
   }));
+  function describeFirstDateMove(firstDate) {
+    let schedule = ' The first date changes from ' + series.anchor_date + ' to ' + firstDate + '.';
+    if (series.frequency === 'weekly') {
+      const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: 'UTC' });
+      const previous = weekday.format(new Date(series.anchor_date + 'T00:00:00Z'));
+      const next = weekday.format(new Date(firstDate + 'T00:00:00Z'));
+      schedule += next === previous ? ' The series still repeats on ' + next + '.' :
+        ' The repeat weekday changes from ' + previous + ' to ' + next + '.';
+    }
+    return schedule + ' Upcoming occurrences will move.';
+  }
   seriesTimeReview.addEventListener('click', () => {
     if (!series || !series.time_edit || busy || requiresRefresh()) return;
     seriesDaysDraft = null;
@@ -969,15 +995,7 @@
     let schedule = ' The first date is ' + firstDate + '.';
     if (movingDate) {
       seriesTimeDraft.start_date = firstDate;
-      schedule = ' The first date changes from ' + series.anchor_date + ' to ' + firstDate + '.';
-      if (series.frequency === 'weekly') {
-        const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: 'UTC' });
-        const previous = weekday.format(new Date(series.anchor_date + 'T00:00:00Z'));
-        const next = weekday.format(new Date(firstDate + 'T00:00:00Z'));
-        schedule += next === previous ? ' The series still repeats on ' + next + '.' :
-          ' The repeat weekday changes from ' + previous + ' to ' + next + '.';
-      }
-      schedule += ' Upcoming occurrences will move.';
+      schedule = describeFirstDateMove(firstDate);
     }
     seriesTimePreview.textContent = 'Change the whole series to ' + seriesStart.value + ' for ' + minutes +
       ' minutes in ' + series.time_edit.zone + '.' + schedule +
@@ -990,10 +1008,10 @@
   seriesTimeSave.addEventListener('click', () => {
     saveChange('series/time', seriesTimeDraft, 'Saving the series time…', 'Series time updated.', 'Series');
   });
-  seriesDays.addEventListener('input', () => {
+  [seriesDays, seriesAllDayDate].forEach(input => input.addEventListener('input', () => {
     seriesDaysDraft = null;
     seriesDaysSave.hidden = seriesDaysPreview.hidden = true;
-  });
+  }));
   seriesDaysReview.addEventListener('click', () => {
     if (!series || !series.day_edit || busy || requiresRefresh()) return;
     const days = Number(seriesDays.value);
@@ -1001,19 +1019,38 @@
       status.textContent = 'Choose a length from 1 to 366 days.';
       return;
     }
+    let firstDate = series.anchor_date;
+    if (!seriesAllDayDateLabel.hidden) {
+      try {
+        firstDate = shiftDate(seriesAllDayDate.value, 0);
+        if (firstDate < seriesAllDayDate.min) {
+          throw new Error('Choose a first date on or after ' + seriesAllDayDate.min + '.');
+        }
+        shiftDate(firstDate, days);
+      } catch (error) {
+        status.textContent = error.message;
+        return;
+      }
+    }
+    const movingDate = firstDate !== series.anchor_date;
     repeatDraft = seriesTimeDraft = null;
     repeatSave.hidden = repeatPreview.hidden = true;
     seriesTimeSave.hidden = seriesTimePreview.hidden = true;
     seriesDaysDraft = { ...selection(), series_version: series.version, duration_days: days, confirm: true };
+    if (movingDate) seriesDaysDraft.start_date = firstDate;
     seriesDaysPreview.textContent = 'Make each occurrence in the whole all-day series ' + days +
-      (days === 1 ? ' day' : ' days') + ' long, starting with the series on ' + series.anchor_date +
-      (series.recurrence_zone ? ' in ' + series.recurrence_zone : '') +
-      '. Extra days may overlap other events. Exceptions may stay different or change; attendees may be notified.';
+      (days === 1 ? ' day' : ' days') + ' long.' +
+      (movingDate ? describeFirstDateMove(firstDate) : ' The first date is ' + firstDate + '.') +
+      (movingDate ? '' : ' Extra days may overlap other events. Exceptions may stay different or change.') +
+      ' Attendees may be notified.';
     seriesDaysPreview.hidden = seriesDaysSave.hidden = false;
-    status.textContent = 'Review the series length, then confirm.';
+    status.textContent = movingDate ? 'Review the series date and length, then confirm.' : 'Review the series length, then confirm.';
     seriesDaysSave.focus();
   });
   seriesDaysSave.addEventListener('click', () => {
-    saveChange('series/days', seriesDaysDraft, 'Saving the series length…', 'Series length updated.', 'Series');
+    const movingDate = seriesDaysDraft && seriesDaysDraft.start_date;
+    saveChange('series/days', seriesDaysDraft,
+      movingDate ? 'Saving the all-day series…' : 'Saving the series length…',
+      movingDate ? 'All-day series updated.' : 'Series length updated.', 'Series');
   });
 }());

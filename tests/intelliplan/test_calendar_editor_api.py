@@ -160,8 +160,12 @@ def test_series_days_refuses_a_changed_connection(fixture):
     assert response.status_code == 409
 
 
-def test_google_all_day_series_preview_and_write(fixture):
+@pytest.mark.parametrize('start_date', [None, '2026-03-11'])
+def test_google_all_day_series_preview_and_write(fixture, start_date):
     client, monkeypatch, row = fixture
+    from datetime import date
+    from intelliplan.services import event_edit_times
+    monkeypatch.setattr(event_edit_times, 'earliest_series_date', lambda zone: date(2026, 3, 8))
     class Request:
         def __init__(self, value):
             self.value, self.headers = value, {}
@@ -178,24 +182,43 @@ def test_google_all_day_series_preview_and_write(fixture):
         def patch(self, **kwargs):
             self.writes.append(kwargs)
             return self.patch_request
+        def list(self, **kwargs):
+            assert kwargs['singleEvents'] is False and kwargs['showDeleted'] is True
+            return Request({'items': [{'id': 'series'}]})
     events = Events()
     monkeypatch.setattr(api, '_google_service', lambda grant: (SimpleNamespace(events=lambda: events),
                         SimpleNamespace(token='synthetic'), json.loads(row.token_data)))
     selected = {'account': '7', 'calendar': 'primary', 'event': 'e', 'version': 'v1'}
     preview = client.post('/api/calendar/editor/series/preview', json=selected)
-    assert preview.status_code == 200 and preview.get_json()['series']['day_edit']['duration_days'] == 2
+    assert preview.status_code == 200
+    assert preview.get_json()['series']['day_edit'] == {'duration_days': 2, 'min_start_date': '2026-03-08'}
     change = {**selected, 'series_version': 's1', 'duration_days': 3, 'confirm': True}
+    if start_date:
+        path = '/api/calendar/editor/series/days'
+        assert client.post(path, json={**change, 'start_date': start_date, 'confirm': False}).status_code == 400
+        for invalid in (None, 20260311, '2026-02-30', '20260311', '2026-03-11T00:00:00'):
+            assert client.post(path, json={**change, 'start_date': invalid}).status_code == 400
+        change['start_date'] = start_date
+        assert client.post(path, json={**change, 'version': 'old'}).status_code == 409
     events.version = 's2'
     assert client.post('/api/calendar/editor/series/days', json=change).status_code == 409
     assert not events.writes
     events.version = 's1'
     assert client.post('/api/calendar/editor/series/days', json=change).get_json()['saved'] is True
-    assert events.writes[0]['body'] == {'end': {'date': '2026-03-11'}}
+    expected = {'end': {'date': '2026-03-11'}}
+    if start_date:
+        expected = {'start': {'date': '2026-03-11'}, 'end': {'date': '2026-03-14'},
+                    'recurrence': ['RRULE:FREQ=WEEKLY;BYDAY=WE']}
+    assert events.writes[0]['body'] == expected
     assert events.patch_request.headers['If-Match'] == 's1'
 
 
-def test_outlook_all_day_series_preview_and_write(fixture):
+@pytest.mark.parametrize('start_date', [None, '2027-03-13'])
+def test_outlook_all_day_series_preview_and_write(fixture, start_date):
     client, monkeypatch, _ = fixture
+    from datetime import date
+    from intelliplan.services import event_edit_times
+    monkeypatch.setattr(event_edit_times, 'earliest_series_date', lambda zone: date(2026, 3, 8))
     token = {'access_token': 'synthetic'}
     monkeypatch.setattr(api, '_outlook_token', lambda identity: (token, object()))
     monkeypatch.setattr(api, '_same_outlook_grant', lambda row: True)
@@ -216,8 +239,12 @@ def test_outlook_all_day_series_preview_and_write(fixture):
     monkeypatch.setattr(api.outlook_event_editor.requests, 'patch', patch)
     selected = {'provider': 'outlook', 'account': '7', 'calendar': 'cal', 'event': 'e', 'version': 'v1'}
     preview = client.post('/api/calendar/editor/series/preview', json=selected)
-    assert preview.status_code == 200 and preview.get_json()['series']['day_edit']['duration_days'] == 2
+    assert preview.status_code == 200
+    assert preview.get_json()['series']['day_edit'] == {'duration_days': 2, 'min_start_date': '2026-03-08'}
     change = {**selected, 'series_version': 's1', 'duration_days': 3, 'confirm': True}
+    if start_date:
+        change['start_date'] = start_date
+        assert client.post('/api/calendar/editor/series/days', json={**change, 'version': 'old'}).status_code == 409
     master['cancelledOccurrences'] = ['cancelled-instance']
     assert client.post('/api/calendar/editor/series/days', json=change).status_code == 422
     assert not writes
@@ -227,7 +254,15 @@ def test_outlook_all_day_series_preview_and_write(fixture):
     assert not writes
     master['@odata.etag'] = 's1'
     assert client.post('/api/calendar/editor/series/days', json=change).get_json()['saved'] is True
-    assert writes[0][1]['json']['end'] == {'dateTime': '2026-03-11T00:00:00', 'timeZone': 'Pacific Standard Time'}
+    payload = writes[0][1]['json']
+    assert payload['end'] == {'dateTime': ('2027-03-16' if start_date else '2026-03-11') + 'T00:00:00',
+                              'timeZone': 'Pacific Standard Time'}
+    if start_date:
+        assert payload['start'] == {'dateTime': '2027-03-13T00:00:00', 'timeZone': 'Pacific Standard Time'}
+        assert payload['recurrence'] == {
+            'pattern': {'type': 'weekly', 'interval': 1, 'daysOfWeek': ['saturday'], 'firstDayOfWeek': 'sunday'},
+            'range': {'type': 'noEnd', 'startDate': start_date, 'recurrenceTimeZone': 'Pacific Standard Time'},
+        }
     assert writes[0][1]['headers']['If-Match'] == 's1'
 
 

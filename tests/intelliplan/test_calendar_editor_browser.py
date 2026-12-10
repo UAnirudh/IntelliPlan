@@ -1054,7 +1054,7 @@ def test_review_reanchoring_weekly_series_before_provider_write(browser_page):
     page.locator('summary').click()
     page.locator('[name=event]').select_option('0')
     page.get_by_role('button', name='Edit recurring series').click()
-    first = page.get_by_label('First date')
+    first = page.locator('#eventSeriesTimeFields').get_by_label('First date')
     first.wait_for(state='visible')
     assert first.input_value() == '2026-12-02'
     first.fill('2026-12-01')
@@ -1102,7 +1102,8 @@ def test_unconfirmed_series_time_requires_refresh(browser_page):
 
 
 @pytest.mark.parametrize('provider', ['google', 'outlook'])
-def test_all_day_series_length_requires_review_and_keeps_selected_identity(browser_page, provider):
+@pytest.mark.parametrize('move_first_date', [False, True])
+def test_all_day_series_length_requires_review_and_keeps_selected_identity(browser_page, provider, move_first_date):
     page, calls = browser_page
     page.route('**/api/calendar/editor/accounts', lambda route: route.fulfill(json={
         'accounts': [{'id': '7', 'name': 'Example', 'provider': provider}]}))
@@ -1113,25 +1114,46 @@ def test_all_day_series_length_requires_review_and_keeps_selected_identity(brows
     page.route('**/api/calendar/editor/series/preview', lambda route: route.fulfill(json={
         'series': {'version': 's1', 'frequency': 'weekly', 'interval': 1,
                    'has_attendees': True, 'frequencies': ['weekly'], 'anchor_date': '2026-12-02',
-                   'day_edit': {'duration_days': 2}}}))
+                   'day_edit': {'duration_days': 2, **({'min_start_date': '2026-12-02'} if move_first_date else {})}}}))
     page.locator('summary').click()
     page.locator('[name=event]').select_option('0')
     page.locator('#eventRepeatLoad').click()
     page.locator('#eventSeriesDayFields').wait_for(state='visible')
     assert page.locator('#eventSeriesDays').input_value() == '2'
+    first_date = page.locator('#eventSeriesAllDayDate')
+    if move_first_date:
+        assert first_date.input_value() == '2026-12-02'
+        first_date.fill('2026-12-01')
+        page.locator('#eventSeriesDaysReview').click()
+        assert page.locator('#eventSeriesDaysSave').is_hidden()
+        assert 'on or after 2026-12-02' in page.locator('#eventEditorStatus').inner_text()
+        first_date.fill('2026-12-04')
+    else:
+        assert first_date.is_hidden()
     page.locator('#eventSeriesDays').fill('3')
     page.locator('#eventSeriesDaysReview').click()
     assert 'whole all-day series 3 days' in page.locator('#eventSeriesDaysPreview').inner_text()
+    if move_first_date:
+        preview = page.locator('#eventSeriesDaysPreview').inner_text()
+        assert 'from 2026-12-02 to 2026-12-04' in preview
+        assert 'Wednesday to Friday' in preview
+        first_date.fill('2026-12-05')
+        assert page.locator('#eventSeriesDaysSave').is_hidden()
     assert not calls
     page.locator('#eventSeriesDays').fill('4')
     assert page.locator('#eventSeriesDaysSave').is_hidden()
     page.locator('#eventSeriesDaysReview').click()
     page.locator('#eventSeriesDaysSave').click()
-    page.locator('#eventEditorStatus').get_by_text('Series length updated.').wait_for()
+    status = 'All-day series updated.' if move_first_date else 'Series length updated.'
+    page.locator('#eventEditorStatus').get_by_text(status).wait_for()
     assert len(calls) == 1
     assert calls[0]['provider'] == provider and calls[0]['event'] == 'occurrence'
     assert calls[0]['version'] == 'v1' and calls[0]['series_version'] == 's1'
     assert calls[0]['duration_days'] == 4 and calls[0]['confirm'] is True
+    if move_first_date:
+        assert calls[0]['start_date'] == '2026-12-05'
+    else:
+        assert 'start_date' not in calls[0]
 
 
 def test_unconfirmed_all_day_series_write_requires_refresh(browser_page):

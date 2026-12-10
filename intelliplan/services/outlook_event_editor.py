@@ -398,11 +398,20 @@ def _series_master_dates(info):
 
 
 def series_day_preview(info):
+    from intelliplan.services.event_edit_times import earliest_series_date
+
     dates = _series_master_dates(info)
-    return {"duration_days": dates[1]} if dates else None
+    if not dates:
+        return None
+    _first, days, zone_name = dates
+    result = {"duration_days": days}
+    zone = graph._graph_zone(zone_name)
+    if _can_change_series_date(info, zone):
+        result["min_start_date"] = earliest_series_date(zone).isoformat()
+    return result
 
 
-def update_series_days(token, calendar_id, event_id, version, series_version, days):
+def update_series_days(token, calendar_id, event_id, version, series_version, days, *, start_date=None):
     if type(days) is not int or not 1 <= days <= 366:
         raise ValueError("Choose a duration between 1 and 366 days.")
     info = series_details(token, calendar_id, event_id, version)
@@ -411,15 +420,23 @@ def update_series_days(token, calendar_id, event_id, version, series_version, da
     dates = _series_master_dates(info)
     if not dates:
         raise UnsupportedEvent("This all-day series needs to be edited in its calendar.")
-    start, _days, zone_name = dates
+    first, _days, zone_name = dates
+    zone = graph._graph_zone(zone_name)
+    start = first
+    if start_date is not None:
+        if not _can_change_series_date(info, zone):
+            raise UnsupportedEvent("Change the first date for this series in Outlook.")
+        start = future_series_date(start_date, zone)
     try:
         end = start + timedelta(days=days)
-        end_midnight = datetime.combine(end, datetime.min.time())
-        unique_local_instant(end_midnight, graph._graph_zone(zone_name))
+        for boundary in (start, end):
+            unique_local_instant(datetime.combine(boundary, datetime.min.time()), zone)
     except (ValueError, OverflowError):
-        raise UnsupportedEvent("Choose a duration with a valid end date in the series time zone.") from None
+        raise UnsupportedEvent("Choose valid series dates in the series time zone.") from None
     body = {"start": {"dateTime": start.isoformat() + "T00:00:00", "timeZone": zone_name},
-            "end": {"dateTime": end_midnight.isoformat(), "timeZone": zone_name}}
+            "end": {"dateTime": end.isoformat() + "T00:00:00", "timeZone": zone_name}}
+    if start != first:
+        body["recurrence"] = _reanchored_recurrence(info, start)
     return _patch_series(token, calendar_id, info["series_id"], series_version, body)
 
 
@@ -443,20 +460,24 @@ def update_series_time(token, calendar_id, event_id, version, series_version, wa
         raise UnsupportedEvent('Choose a valid series date and time outside the clock change.') from None
     body = {"start": _local_boundary(first, name), "end": _local_boundary(last, name)}
     if new_date and new_date.isoformat() != info['anchor_date']:
-        current_pattern = info['recurrence']['pattern']
-        current_range = info['recurrence']['range']
-        # Graph returns defaulted fields that are irrelevant to these pattern and range types.
-        pattern = {key: current_pattern[key] for key in ('type', 'interval')}
-        if pattern['type'] == 'weekly':
-            pattern.update(daysOfWeek=[WEEKDAYS[new_date.weekday()]],
-                           firstDayOfWeek=current_pattern.get('firstDayOfWeek', 'sunday'))
-        bounds = {'type': current_range['type'], 'startDate': new_date.isoformat()}
-        if bounds['type'] == 'numbered':
-            bounds['numberOfOccurrences'] = current_range['numberOfOccurrences']
-        if current_range.get('recurrenceTimeZone'):
-            bounds['recurrenceTimeZone'] = current_range['recurrenceTimeZone']
-        body['recurrence'] = {'pattern': pattern, 'range': bounds}
+        body['recurrence'] = _reanchored_recurrence(info, new_date)
     return _patch_series(token, calendar_id, info["series_id"], series_version, body)
+
+
+def _reanchored_recurrence(info, new_date):
+    current_pattern = info['recurrence']['pattern']
+    current_range = info['recurrence']['range']
+    # Graph returns defaulted fields that are irrelevant to these pattern and range types.
+    pattern = {key: current_pattern[key] for key in ('type', 'interval')}
+    if pattern['type'] == 'weekly':
+        pattern.update(daysOfWeek=[WEEKDAYS[new_date.weekday()]],
+                       firstDayOfWeek=current_pattern.get('firstDayOfWeek', 'sunday'))
+    bounds = {'type': current_range['type'], 'startDate': new_date.isoformat()}
+    if bounds['type'] == 'numbered':
+        bounds['numberOfOccurrences'] = current_range['numberOfOccurrences']
+    if current_range.get('recurrenceTimeZone'):
+        bounds['recurrenceTimeZone'] = current_range['recurrenceTimeZone']
+    return {'pattern': pattern, 'range': bounds}
 
 
 def _patch_series(token, calendar_id, series_id, version, body):

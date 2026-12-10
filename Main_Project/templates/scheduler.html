@@ -6,6 +6,9 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/scheduler-agenda.css') }}?v={{ asset_v }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/followthrough.css') }}?v={{ asset_v }}">
 {% if not review_week %}<script defer src="{{ url_for('static', filename='js/followthrough.js') }}?v={{ asset_v }}"></script>{% endif %}
+{% if not review_week and current_user.is_authenticated %}
+<script defer src="{{ url_for('static', filename='js/calendar-subscription.js') }}?v={{ asset_v }}"></script>
+{% endif %}
 <script src="{{ url_for('static', filename='js/plan-coverage.js') }}?v={{ asset_v }}"></script>
 <script defer src="{{ url_for('static', filename='js/planner-draft.js') }}?v={{ asset_v }}"></script>
 <script defer src="{{ url_for('static', filename='js/planner-capture.js') }}?v={{ asset_v }}"></script>
@@ -2181,6 +2184,7 @@ async function prepareAppleCalendar() {
   const host = document.getElementById('appleCalendarLink');
   if (button.disabled) return;
   button.disabled = true;
+  host.hidden = true;
   status.textContent = 'Preparing your calendar subscription…';
   try {
     const response = await fetch('/api/calendar/feed', {
@@ -2189,19 +2193,28 @@ async function prepareAppleCalendar() {
       body: JSON.stringify({detail: 'private', create_only: true}),
     });
     const data = await response.json();
-    const url = new URL(data.urls?.webcal);
-    if (!response.ok || !data.active || url.protocol !== 'webcal:') throw new Error('Subscription unavailable');
-    const link = document.createElement('a');
-    link.href = url.href;
-    link.className = 'exp-btn exp-gcal';
-    link.textContent = 'Open Apple Calendar to subscribe';
+    if (!response.ok || !data.active || !data.urls?.https) throw new Error('Subscription unavailable');
     const settings = document.createElement('a');
     settings.href = '/settings#calendarFeedCard';
-    settings.textContent = 'Manage or copy subscription link';
-    host.replaceChildren(link, settings);
+    settings.textContent = 'Copy link in Settings';
+    let primary = settings;
+    host.replaceChildren(settings);
+    if (isAppleCalendarDevice()) {
+      const url = new URL(data.urls.webcal);
+      if (url.protocol !== 'webcal:') throw new Error('Subscription unavailable');
+      const link = document.createElement('a');
+      link.href = url.href;
+      link.className = 'exp-btn exp-gcal';
+      link.textContent = 'Add to Apple Calendar';
+      host.prepend(link);
+      primary = link;
+      status.textContent = 'Choose iCloud when subscribing to see your study plan on your Apple devices. Keep the link private.';
+    } else {
+      settings.className = 'exp-btn exp-gcal';
+      status.textContent = 'To subscribe on an iPhone, iPad, or Mac, copy the link in Settings and paste it into Apple Calendar on that device. Keep the link private.';
+    }
     host.hidden = false;
-    status.textContent = 'Choose iCloud in Apple Calendar. Your study sessions update when Apple refreshes the subscription. Keep this link private.';
-    link.focus();
+    primary.focus();
   } catch (error) {
     status.textContent = 'Calendar sync is unavailable for this account right now.';
   } finally {

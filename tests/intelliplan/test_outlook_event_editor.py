@@ -53,6 +53,83 @@ def test_all_day_series_duration_uses_master_calendar_dates(monkeypatch, outlook
     }
 
 
+@pytest.mark.parametrize("pattern_type", ["daily", "weekly"])
+def test_all_day_move_preserves_numbered_recurrence(monkeypatch, outlook_all_day_series, pattern_type):
+    from datetime import date
+    from intelliplan.services import event_edit_times
+
+    monkeypatch.setattr(event_edit_times, "earliest_series_date", lambda zone: date(2026, 3, 8))
+    _, master = outlook_all_day_series
+    pattern = {"type": pattern_type, "interval": 2}
+    if pattern_type == "weekly":
+        pattern.update(daysOfWeek=["sunday"], firstDayOfWeek="monday")
+    master["recurrence"]["pattern"] = pattern
+    requests = []
+    def patch(url, **kwargs):
+        requests.append(kwargs)
+        return SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {"id": "series"})
+
+    monkeypatch.setattr(editor.requests, "patch", patch)
+    args = ({"access_token": "synthetic"}, "cal", "occurrence", 'W/"v1"', 'W/"s1"', 2)
+    with pytest.raises(ValueError, match="after today"):
+        editor.update_series_days(*args, start_date="2026-03-07")
+    assert not requests
+    editor.update_series_days(*args, start_date="2027-03-13")
+    payload = requests[0]["json"]
+    assert payload["start"] == {"dateTime": "2027-03-13T00:00:00", "timeZone": "Pacific Standard Time"}
+    assert payload["end"] == {"dateTime": "2027-03-15T00:00:00", "timeZone": "Pacific Standard Time"}
+    assert payload["recurrence"]["range"] == {
+        "type": "numbered", "startDate": "2027-03-13", "recurrenceTimeZone": "Pacific Standard Time",
+        "numberOfOccurrences": 5,
+    }
+    if pattern_type == "weekly":
+        assert payload["recurrence"]["pattern"] == {**pattern, "daysOfWeek": ["saturday"]}
+    else:
+        assert payload["recurrence"]["pattern"] == pattern
+
+
+@pytest.mark.parametrize("pattern_changes,range_changes", [
+    ({"daysOfWeek": ["sunday", "monday"]}, {}),
+    ({"firstDayOfWeek": "unknown"}, {}),
+    ({}, {"type": "endDate", "endDate": "2026-03-22"}),
+    ({}, {"numberOfOccurrences": True}),
+    ({}, {"numberOfOccurrences": 0}),
+])
+def test_all_day_move_refuses_unsupported_recurrence(
+        monkeypatch, outlook_all_day_series, pattern_changes, range_changes):
+    from datetime import date
+    from intelliplan.services import event_edit_times
+
+    monkeypatch.setattr(event_edit_times, "earliest_series_date", lambda zone: date(2026, 3, 8))
+    _, master = outlook_all_day_series
+    master["recurrence"]["pattern"].update(pattern_changes)
+    master["recurrence"]["range"].update(range_changes)
+    monkeypatch.setattr(editor.requests, "patch", lambda *a, **kw: pytest.fail("unexpected write"))
+    args = ({"access_token": "synthetic"}, "cal", "occurrence", 'W/"v1"', 'W/"s1"', 2)
+    assert editor.series_day_preview(editor.series_details(*args[:4])) == {"duration_days": 1}
+    with pytest.raises(editor.UnsupportedEvent, match="first date"):
+        editor.update_series_days(*args, start_date="2027-03-13")
+
+
+@pytest.mark.parametrize("start_date,days", [("2011-12-30", 1), ("2011-12-29", 1)])
+def test_all_day_move_rejects_nonexistent_midnight(monkeypatch, outlook_all_day_series, start_date, days):
+    from datetime import date
+    from intelliplan.services import event_edit_times
+
+    monkeypatch.setattr(event_edit_times, "earliest_series_date", lambda zone: date(2011, 12, 28))
+    _, master = outlook_all_day_series
+    master.update(originalStartTimeZone="Pacific/Apia", originalEndTimeZone="Pacific/Apia",
+                  start={"dateTime": "2011-12-28T10:00:00", "timeZone": "UTC"},
+                  end={"dateTime": "2011-12-29T10:00:00", "timeZone": "UTC"})
+    master["recurrence"]["pattern"] = {"type": "daily", "interval": 1}
+    master["recurrence"]["range"].update(startDate="2011-12-28", recurrenceTimeZone="Pacific/Apia")
+    monkeypatch.setattr(editor.requests, "patch", lambda *a, **kw: pytest.fail("unexpected write"))
+    args = ({"access_token": "synthetic"}, "cal", "occurrence", 'W/"v1"', 'W/"s1"')
+    assert "min_start_date" in editor.series_day_preview(editor.series_details(*args[:4]))
+    with pytest.raises(editor.UnsupportedEvent, match="valid series dates"):
+        editor.update_series_days(*args, days, start_date=start_date)
+
+
 @pytest.mark.parametrize("stale_event,stale_series", [(True, False), (False, True)])
 def test_all_day_series_duration_requires_both_current_versions(
         monkeypatch, outlook_all_day_series, stale_event, stale_series):

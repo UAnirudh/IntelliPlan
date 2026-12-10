@@ -107,7 +107,9 @@
           <p id="eventSeriesTimePreview" hidden></p>
         </div>
         <div id="eventSeriesDayFields" hidden>
-          <h3>Length for the whole all-day series</h3>
+          <h3>Dates for the whole all-day series</h3>
+          <label id="eventSeriesAllDayDateLabel" hidden>First date <input class="form-input" id="eventSeriesAllDayDate" type="date" disabled></label>
+          <p id="eventSeriesAllDayDateHelp" hidden></p>
           <label>Length in days <input class="form-input" id="eventSeriesDays" type="number" min="1" max="366" step="1"></label>
           <div class="agenda-actions">
             <button type="button" class="btn-secondary" id="eventSeriesDaysReview">Review series length</button>
