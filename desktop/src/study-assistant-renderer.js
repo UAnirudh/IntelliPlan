@@ -155,6 +155,7 @@ async function loadAgenda() {
 
 function showSession(plan) {
   sessionView = plan;
+  studySection.dataset.state = plan.signIn ? 'signed-out' : plan.error ? 'error' : plan.kind;
   const sessionStates = { running: 'In progress', paused: 'Paused', next: 'Up next' };
   const active = plan.kind === 'running' || plan.kind === 'paused';
   const needsPlan = plan.kind === 'done' || plan.kind === 'empty';

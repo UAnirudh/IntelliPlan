@@ -326,6 +326,8 @@ async function main() {
   const composerVisible = await script(panel, '(() => { const r = document.querySelector("#question").getBoundingClientRect();' +
     'return r.top >= 0 && r.bottom <= innerHeight; })()');
   assert.equal(composerVisible, true, 'the composer remains reachable on a small screen');
+  assert.equal(await script(panel, 'document.querySelector("#send").getBoundingClientRect().bottom <= innerHeight'),
+    true, 'Send fits in the small window alongside the question field');
   await captureForReview(panel, 'study-assistant-small.png');
   panel.setBounds(normalBounds);
   agendaState = 'unavailable';

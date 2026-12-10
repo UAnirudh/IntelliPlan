@@ -5,20 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'">
   <title>IntelliPlan Study Bar</title>
+  <link rel="stylesheet" href="study-assistant-theme.css">
   <link rel="stylesheet" href="study-assistant-bar.css">
   <script src="study-assistant-bar-renderer.js" defer></script>
 </head>
 <body>
   <span class="drag-handle" title="Drag Study Bar" aria-hidden="true"></span>
-  <button id="expand" type="button" aria-label="Open IntelliPlan Study Assistant">
+  <button id="expand" type="button" aria-label="Open Study Assistant from Study Bar">
     <svg class="mark" viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 2.8 13.9 8l5.3 1.7-5.3 1.9-1.9 5.2-1.9-5.2-5.3-1.9L10.1 8 12 2.8ZM19.1 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2ZM4.8 13.8l.8 2.5 2.5.8-2.5.8-.8 2.5-.8-2.5-2.5-.8 2.5-.8.8-2.5Z"/>
+      <path d="M12 5v15m0-15C9 3 6 3 3 4v15c3-1 6-1 9 1 3-2 6-2 9-1V4c-3-1-6-1-9 1Z" />
     </svg>
-    <span>Study Assistant</span>
+    <span>Study Bar</span>
     <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m5 6.5 3 3 3-3"/></svg>
   </button>
   <button id="open-app" type="button" aria-label="Open IntelliPlan app" title="Open IntelliPlan app">
-    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 3.6H3.6v8.8h8.8V9.8m-5 0 5-6.2m-3.2 0h3.2v3.2"/></svg>
+    <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9" rx="1.5"/><path d="M2.5 6.5h11m-7 0v6"/></svg>
   </button>
   <button id="hide" type="button" aria-label="Hide Study Bar" title="Hide Study Bar">
     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5 11.5 11.5m0-7-7 7"/></svg>

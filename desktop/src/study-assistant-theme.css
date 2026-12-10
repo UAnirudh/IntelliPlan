@@ -1,0 +1,66 @@
+:root {
+  color-scheme: light dark;
+  font: 13px/1.45 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --surface: #fcfcfe;
+  --shell: #fcfcfef5;
+  --inset: #f3f3f8;
+  --ink: #1c1e29;
+  --muted: #54596b;
+  --line: #e2e2eb;
+  --border: #c4c6d5;
+  --accent: #4948a3;
+  --accent-hover: #393881;
+  --on-accent: #fff;
+  --tint: #eeedf9;
+  --active: #147453;
+  --paused: #8a5705;
+  --alert: #a3283d;
+  --edge-shadow: 0 4px 14px #15162738;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #242531;
+    --shell: #191a23f5;
+    --inset: #232431;
+    --ink: #f5f5fb;
+    --muted: #b8bbcf;
+    --line: #363848;
+    --border: #53566c;
+    --accent: #c2bbff;
+    --accent-hover: #d8d3ff;
+    --on-accent: #24204a;
+    --tint: #333152;
+    --active: #8cdbbc;
+    --paused: #f3c782;
+    --alert: #ffb4c1;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root { --shell: var(--surface); }
+}
+
+@media (prefers-contrast: more) {
+  :root { --line: var(--border); }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+button {
+  -webkit-app-region: no-drag;
+  font: inherit;
+  color: inherit;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+button:enabled { cursor: pointer; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  button { transition: none; }
+}
+
+@media (forced-colors: active) {
+  button:focus-visible { outline-color: Highlight; }
+}

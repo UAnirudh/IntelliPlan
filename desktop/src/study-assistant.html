@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; media-src blob:; base-uri 'none'; form-action 'none'">
   <title>IntelliPlan Study Assistant</title>
+  <link rel="stylesheet" href="study-assistant-theme.css">
   <link rel="stylesheet" href="study-assistant.css">
   <script src="study-assistant-renderer.js" defer></script>
 </head>
@@ -12,7 +13,7 @@
   <header class="titlebar">
     <div class="app-title">
       <span class="app-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24"><path d="M12 2.8 13.9 8l5.3 1.7-5.3 1.9-1.9 5.2-1.9-5.2-5.3-1.9L10.1 8 12 2.8ZM19.1 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2ZM4.8 13.8l.8 2.5 2.5.8-2.5.8-.8 2.5-.8-2.5-2.5-.8 2.5-.8.8-2.5Z"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M12 5v15m0-15C9 3 6 3 3 4v15c3-1 6-1 9 1 3-2 6-2 9-1V4c-3-1-6-1-9 1Z" /></svg>
       </span>
       <div>
         <p>IntelliPlan</p>
@@ -20,14 +21,17 @@
       </div>
     </div>
     <div class="titlebar-actions">
-      <button id="show-agenda" type="button" class="quiet" aria-expanded="false" aria-controls="today-agenda">Today</button>
+      <button id="show-agenda" type="button" class="quiet text-button" aria-expanded="false" aria-controls="today-agenda">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 4v4m8-4v4M4 11h16"/></svg>
+        Today
+      </button>
       <button id="close" type="button" class="quiet icon-button" aria-label="Close study assistant">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
     </div>
   </header>
 
-  <section class="session" aria-labelledby="session-label" aria-busy="true">
+  <section class="session" aria-labelledby="session-label" aria-busy="true" data-state="loading">
     <div class="session-summary">
       <div class="session-copy" aria-live="polite" aria-atomic="true">
         <h2 id="session-label">Active Study</h2>
@@ -74,27 +78,27 @@
     </div>
   </section>
 
-  <main id="tutor-panel">
+  <main id="tutor-panel" aria-labelledby="tutor-heading">
     <div class="tutor-heading">
-      <h2>Ask Plani</h2>
+      <h2 id="tutor-heading">Ask Plani</h2>
       <button id="open-tutor" class="quiet text-button" type="button">Open full tutor
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg>
       </button>
     </div>
     <div id="conversation" role="log" aria-label="Tutor conversation" tabindex="0">
       <div id="empty-chat">
-        <h3>What are you studying?</h3>
-        <p class="muted">Type a question, record it, or attach a screenshot of your work.</p>
+        <h3>What are you working on?</h3>
+        <p class="muted">Ask about a problem or practice a concept.</p>
         <div class="conversation-starters">
           <button type="button" class="quiet" data-starter="Help me get started with ">Get a hint</button>
-          <button type="button" class="quiet" data-starter="Quiz me on ">Practice a concept</button>
-          <button type="button" class="quiet" id="resume-chat">Continue recent chat</button>
+          <button type="button" class="quiet" data-starter="Quiz me on ">Quiz me</button>
+          <button type="button" class="quiet" id="resume-chat">Recent chat</button>
         </div>
       </div>
     </div>
     <form id="composer">
       <label for="question" class="sr-only">Your question for Plani</label>
-      <textarea id="question" rows="2" maxlength="4000" placeholder="Ask a question…"></textarea>
+      <textarea id="question" rows="2" maxlength="4000" placeholder="Enter your question…"></textarea>
       <div id="attachment" hidden>
         <div id="source-picker" hidden>
           <label for="screen-source">Choose a window or display</label>
@@ -128,7 +132,9 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
           <span>Screenshot</span>
         </button>
-        <button id="send" class="primary" type="submit" disabled>Ask Plani</button>
+        <button id="send" class="primary text-button" type="submit" disabled>Send
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+        </button>
       </div>
       <div class="feedback">
         <p id="status" role="status"></p>
@@ -136,7 +142,7 @@
       </div>
     </form>
   </main>
-  <footer><span><kbd>Esc</kbd> Close</span><span><kbd id="send-key">Ctrl + Enter</kbd> Send</span>
+  <footer><span><kbd>Esc</kbd> Close</span><span class="send-shortcut"><kbd id="send-key">Ctrl + Enter</kbd> Send</span>
     <button id="open-planner" type="button" class="quiet">Open Planner
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg>
     </button>
