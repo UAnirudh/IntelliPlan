@@ -82,8 +82,17 @@
         <button id="cancel-study-review" type="button" class="quiet">Cancel</button>
       </div>
       <form id="study-move" hidden>
-        <label for="study-move-time">New start time today</label>
-        <input type="time" id="study-move-time" required aria-describedby="study-move-zone study-move-scope">
+        <div class="study-move-fields">
+          <label id="study-move-date-field" hidden>Day
+            <input type="date" id="study-move-date" required disabled aria-describedby="study-move-zone study-move-scope">
+          </label>
+          <label for="study-move-time">Start time
+            <input type="time" id="study-move-time" required aria-describedby="study-move-zone study-move-scope">
+          </label>
+          <label id="study-move-duration-field" hidden>Length in minutes
+            <input type="number" id="study-move-duration" min="5" max="300" step="1" inputmode="numeric" required disabled aria-describedby="study-move-scope">
+          </label>
+        </div>
         <p id="study-move-zone" class="muted"></p>
         <p id="study-move-scope" class="muted">Keeps the session length. Open Planner to choose another day.</p>
         <p id="study-move-status" role="status" hidden></p>

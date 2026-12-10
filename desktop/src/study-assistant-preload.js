@@ -12,7 +12,9 @@ contextBridge.exposeInMainWorld('studyAssistant', {
   closeAgenda: () => call('close-agenda'),
   reviewStudy: review => call('review-study', review),
   cancelReview: () => call('cancel-review'),
-  previewMove: (review, start) => call('preview-move', { review, start }),
+  previewMove: (review, start, options) => call('preview-move', {
+    review, start, destinationDate: options?.destinationDate, durationMinutes: options?.durationMinutes,
+  }),
   cancelMove: review => call('cancel-move', review),
   confirmMove: review => call('confirm-move', review),
   startReviewedStudy: review => call('start-reviewed-study', review),

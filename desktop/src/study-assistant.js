@@ -382,6 +382,7 @@ function makeStudyAssistant({
       return { error: 'IntelliPlan could not read today’s schedule.' };
     }
     const moveZone = data.supports_reviewed_move === true ? text(data.move_timezone_label, 64).trim() : '';
+    const canChangeDateDuration = Boolean(moveZone) && data.supports_reviewed_reschedule === true;
     const items = [];
     for (const item of data.items) {
       const fallback = agendaTitles.get(item?.kind);
@@ -395,7 +396,7 @@ function makeStudyAssistant({
           item.id.length <= 64 && typeof data.plan_revision === 'string' && /^[a-f0-9]{64}$/.test(data.plan_revision)) {
         row.review = randomUUID();
         reviews.set(row.review, { block: item.id, date: data.date, revision: data.plan_revision,
-          moveZone });
+          moveZone, canChangeDateDuration });
       }
       items.push(row);
       if (items.length > AGENDA_LIMIT) break;
@@ -447,9 +448,11 @@ function makeStudyAssistant({
 
     offer.canStart = current.supports_atomic_start === true && current.session === null;
     offer.moveZone = current.session === null ? selection.moveZone : '';
+    offer.minutes = next.planned_minutes;
+    offer.canChangeDateDuration = Boolean(offer.moveZone) && selection.canChangeDateDuration;
     return { review: { title: text(next.title, 512), course: text(next.course, 256),
-      minutes: next.planned_minutes, time: text(next.time_slot, 80),
-      canStart: offer.canStart, moveZone: offer.moveZone },
+      minutes: offer.minutes, time: text(next.time_slot, 80), date: selection.date,
+      canStart: offer.canStart, moveZone: offer.moveZone, canChangeDateDuration: offer.canChangeDateDuration },
     ...(current.session?.title ? { view: activeView(current.session) } : {}) };
   });
 
@@ -464,16 +467,53 @@ function makeStudyAssistant({
     });
   }
 
+  function validDestination(source, destination) {
+    if (typeof destination !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(destination)) return false;
+    const day = new Date(destination);
+    return Number.isFinite(+day) && day.toISOString().slice(0, 10) === destination &&
+      day >= new Date(source) && day - new Date(source) <= 366 * 86_400_000;
+  }
+
+  function reviewedRange(payload, offer) {
+    if (payload.destination_date === undefined && payload.duration_minutes === undefined) return null;
+    const date = payload.destination_date ?? offer.selection.date;
+    const minutes = payload.duration_minutes ?? offer.minutes;
+    const [hour, minute] = payload.start.split(':').map(Number);
+    const endMinute = hour * 60 + minute + minutes;
+    const end = [Math.floor(endMinute / 60), endMinute % 60].map(part => String(part).padStart(2, '0')).join(':');
+    return { date, minutes, end };
+  }
+
+  function exactMoveRange(block, range) {
+    return !range || (block?.date === range.date && block.duration_minutes === range.minutes && block.end === range.end);
+  }
+
   localHandler('preview-move', async (state, input) => {
     const offer = reviewedMoveOffer(state, input?.review);
     if (!offer || studyRequestPending) return { error: 'Review a study session in Today before moving it.' };
     const { block, date, revision } = offer.selection;
     offer.move = null;
+    offer.moveLookup = null;
     if (typeof input.start !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.start)) {
-      return { error: 'Choose a start time for today.' };
+      return { error: 'Choose a start time.' };
     }
     const payload = { block_id: block, date, start: input.start, expected_plan_revision: revision,
       expected_timezone_label: offer.moveZone };
+    const { destinationDate, durationMinutes } = input;
+    if (destinationDate !== undefined || durationMinutes !== undefined) {
+      if (!offer.canChangeDateDuration) return { error: 'This version can move sessions within Today.' };
+      if (destinationDate !== undefined) {
+        if (!validDestination(date, destinationDate)) return { error: 'Choose today or a date within one year.' };
+        payload.destination_date = destinationDate;
+      }
+      if (durationMinutes !== undefined) {
+        if (!Number.isInteger(durationMinutes) || durationMinutes < 5 || durationMinutes > 300) {
+          return { error: 'Choose a study session between 5 and 300 minutes.' };
+        }
+        payload.duration_minutes = durationMinutes;
+      }
+    }
+    const range = reviewedRange(payload, offer);
     const lookup = {};
     offer.moveLookup = lookup;
     const { signal } = state.lifecycle;
@@ -487,11 +527,13 @@ function makeStudyAssistant({
     if (result.allowed !== true) return { denied: summary };
     if (result.reviewed?.block_id !== block || result.reviewed.date !== date ||
         result.reviewed.plan_revision !== revision || result.reviewed.timezone_label !== offer.moveZone ||
-        result.block?.start !== input.start) {
+        result.block?.start !== input.start || !exactMoveRange(result.block, range) ||
+        (range && (result.reviewed.destination_date !== range.date || result.reviewed.duration_minutes !== range.minutes ||
+          !exactMoveRange(result.reviewed.details?.block, range) || result.reviewed.details.block.start !== input.start))) {
       return { error: 'Refresh IntelliPlan before moving this session.' };
     }
-    offer.move = { payload, reviewed: result.reviewed };
-    return { summary };
+    offer.move = { payload, reviewed: result.reviewed, range };
+    return { summary, ...(range ? { destinationDate: range.date, durationMinutes: range.minutes } : {}) };
   });
 
   localHandler('cancel-move', (state, review) => {
@@ -506,7 +548,7 @@ function makeStudyAssistant({
     if (!offer?.move || studyRequestPending) {
       return { error: 'Check the new time before moving this session.' };
     }
-    const { payload, reviewed } = offer.move;
+    const { payload, reviewed, range } = offer.move;
     state.reviewedOffer = null;
     state.startOffer = null;
     const reviews = state.agendaReviews;
@@ -527,11 +569,16 @@ function makeStudyAssistant({
       const result = await postMove(state, { ...payload, reviewed, preview: false });
       if (result.signIn || result.unsaved) return { ...result, refreshAgenda: true, refresh: true };
       const label = text(result.block?.label, 80);
-      if (result.saved !== true || result.block?.start !== payload.start || !label) {
+      if (result.saved !== true || result.block?.start !== payload.start || !label ||
+          !exactMoveRange(result.block, range) || (range && (result.placed?.date !== range.date ||
+            result.placed.duration_minutes !== range.minutes || result.placed.block_id !== payload.block_id))) {
         return { error: 'IntelliPlan could not confirm the move. Check the refreshed schedule before trying again.',
           refreshAgenda: true, refresh: true };
       }
-      return { notice: 'Session moved to ' + label + '.', refreshAgenda: true, refresh: true };
+      const day = range && range.date !== payload.date ? ' on ' + new Intl.DateTimeFormat(undefined, {
+        timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
+      }).format(new Date(range.date)) : '';
+      return { notice: 'Session moved to ' + label + day + '.', refreshAgenda: true, refresh: true };
     } finally {
       studyRequestPending = false;
     }

@@ -21,6 +21,7 @@ The move endpoint follows the same contract as ``/api/schedule/adjust``:
 ``preview: true`` prices the move and saves nothing; the commit recomputes
 the price against the plan as it is now (a preview is a claim the browser
 made) and refuses a move into a class or another block.
+Reviewed agenda moves can also supply destination_date and duration_minutes.
 
 Feature flag ``timetable`` is a kill switch (default on). Off, every route
 404s and the scheduler no longer sees class time.
@@ -651,6 +652,7 @@ def scheduler_calendar():
         return _fail("Calendar availability couldn't be checked. Try again before adding an activity.", 503)
     if day == now.date() and days == 1 and payload.get("plan_revision"):
         payload["supports_reviewed_move"] = True
+        payload["supports_reviewed_reschedule"] = True
         payload["move_timezone_label"] = _move_timezone_label(*clock_timezone)
     return _app()._no_store(jsonify(payload))
 
@@ -727,6 +729,22 @@ def today_timeline():
     return jsonify({"status": "ok", **_timeline_payload(uid, day, _client_now(day))})
 
 
+def _deadline_warning(block, destination, end_minute, clock_timezone):
+    from intelliplan.intelligence.deadlines import local_deadline
+
+    end = datetime.combine(destination, datetime.min.time()) + timedelta(minutes=end_minute)
+    deadline = local_deadline(block.get("deadline_at"), *clock_timezone)
+    if deadline is not None:
+        if end > deadline:
+            return {"kind": "deadline", "title": "Assignment deadline", "date": deadline.date().isoformat(),
+                    "time": deadline.strftime("%H:%M")}
+        return None
+    due = _parse_date(block.get("due_date"))
+    if due is not None and destination > due:
+        return {"kind": "deadline", "title": "Assignment due date", "date": due.isoformat()}
+    return None
+
+
 @bp.route("/api/today/timeline/move", methods=["POST"])
 def today_timeline_move():
     uid, err = _guard()
@@ -745,6 +763,20 @@ def today_timeline_move():
     if start is None:
         return _fail("start must be a time like 16:30.")
     preview = bool(body.get("preview"))
+    expanded = "destination_date" in body or "duration_minutes" in body
+    destination = day
+    duration = None
+    if expanded:
+        if "expected_plan_revision" not in body:
+            return _fail("Review a scheduled study block before changing its day or length.")
+        if "destination_date" in body:
+            destination = _parse_date(body["destination_date"])
+            if destination is None or body["destination_date"] != destination.isoformat():
+                return _fail("destination_date must be YYYY-MM-DD.")
+        if "duration_minutes" in body:
+            duration = body["duration_minutes"]
+            if type(duration) is not int or not 5 <= duration <= 300:
+                return _fail("Choose a study session between 5 and 300 minutes.", 422, saved=False)
 
     row, data, progress = _active_plan(uid)
     if row is None or not data:
@@ -768,38 +800,52 @@ def today_timeline_move():
         if day != now.date():
             return _fail("Today changed. Review the updated schedule before moving a session.",
                          409, error_code="move_review_changed", saved=False)
-        if start <= now.hour * 60 + now.minute:
+        if not 0 <= (destination - day).days <= 366:
+            return _fail("Choose today or a date within one year.", 422, saved=False)
+        if destination == day and start <= now.hour * 60 + now.minute:
             return _fail("Choose a time later today.", 422, saved=False)
         # Include positional keys when checking collisions because the existing
         # move writer uses them as a fallback for older saved plans.
         entries = [entry for entry in data.get("schedule") or [] if isinstance(entry, Mapping)]
         day_entries = [entry for entry in entries if str(entry.get("date") or "")[:10] == day.isoformat()]
+        destination_entries = [entry for entry in entries
+                               if str(entry.get("date") or "")[:10] == destination.isoformat()]
         matches = [
             (entry.get("date"), index, block)
             for entry in entries
             for index, block in enumerate(b for b in entry.get("blocks") or [] if isinstance(b, Mapping))
             if timeline_service.block_key(block, index) == block_id
         ]
-        if (expected_revision != plan_revision(row) or len(day_entries) != 1 or len(matches) != 1
+        if (expected_revision != plan_revision(row) or len(day_entries) != 1 or len(destination_entries) > 1
+                or len(matches) != 1
                 or matches[0][0] != day.isoformat()
                 or timeline_service.stable_block_id(matches[0][2]) != block_id
                 or matches[0][2].get("unplaced") or matches[0][2].get("is_break")
                 or timeline_service.block_completed(matches[0][2], progress, matches[0][1])):
             return _fail("This study block changed. Review the updated schedule.",
                          409, error_code="move_review_changed", saved=False)
+        if expanded:
+            touched = [day] if destination == day else [day, destination]
+            if (any(not isinstance(entry.get("blocks", []), list) for entry in day_entries + destination_entries)
+                    or any(timeline_service.stable_block_id(block) is None
+                           for current in touched
+                           for block in timeline_service.day_blocks(data, current))):
+                return _fail("Some blocks on these days have no stable ID. Refresh the plan before rescheduling.",
+                             409, error_code="move_review_changed", saved=False)
         zone_name = clock_timezone[0]
     rotation, bell = _rotation(uid)
     meetings = [r.to_meeting() for r in _class_rows(uid)]
     from scheduler_engine import DAY_ABBR
     try:
-        calendar_busy = _app()._calendar_busy_by_date(1, start=day, require_complete=True) or {}
+        calendar_busy = _app()._calendar_busy_by_date(1, start=destination, require_complete=True) or {}
     except CalendarUnavailable:
         return _fail("Calendar availability couldn't be checked. Try again before moving this session.",
                      503, error_code="calendar_unavailable", saved=False)
-    busy = list(calendar_busy.get(day, ())) + _weekly_commitments(uid).get(DAY_ABBR[day.weekday()], [])
+    busy = list(calendar_busy.get(destination, ())) + _weekly_commitments(uid).get(DAY_ABBR[destination.weekday()], [])
     check = timeline_service.check_move(
         day, block_id, start, schedule_data=data, meetings=meetings,
-        rotation=rotation, bell=bell, busy=busy,
+        rotation=rotation, bell=bell, busy=busy, destination_day=destination if expanded else None,
+        duration_minutes=duration,
     )
     if not check.found:
         return _fail(check.summary, 404)
@@ -810,7 +856,7 @@ def today_timeline_move():
             if not isinstance(zone_name, str) or len(zone_name) > 128:
                 raise ValueError
             zone = ZoneInfo(zone_name)
-            midnight = datetime.combine(day, datetime.min.time())
+            midnight = datetime.combine(destination, datetime.min.time())
             first = unique_local_instant(midnight + timedelta(minutes=check.start_minute), zone)
             last = unique_local_instant(midnight + timedelta(minutes=check.end_minute), zone)
             if last - first != timedelta(minutes=check.end_minute - check.start_minute):
@@ -818,10 +864,15 @@ def today_timeline_move():
         except (ValueError, TypeError, KeyError, OverflowError):
             return _fail("This time crosses a clock change or is ambiguous. Choose another time.",
                          422, error_code="invalid_local_time", saved=False)
-    details = check.to_dict()
-    result = {"status": "ok", "preview": preview, **details}
+    details = check.to_dict(destination if expanded else None)
     original = next((block for index, block in enumerate(timeline_service.day_blocks(data, day))
                      if timeline_service.block_key(block, index) == block_id), {})
+    if expanded and check.allowed:
+        due = _deadline_warning(original, destination, check.end_minute, clock_timezone)
+        if due is not None:
+            details["warnings"].append(due)
+            details["summary"] += " This session would finish after the assignment deadline."
+    result = {"status": "ok", "preview": preview, **details}
     source = {key: str(original.get(key) or "") for key in
               ("task_id", "assignment", "start_iso", "end_iso", "time_slot", "duration_minutes")}
     source["unplaced"] = bool(original.get("unplaced"))
@@ -833,6 +884,8 @@ def today_timeline_move():
                 "require_unplaced": require_unplaced, "details": details, "source": source}
     if expected_revision is not None:
         reviewed.update(plan_revision=expected_revision, timezone_label=timezone_label)
+    if expanded:
+        reviewed.update(destination_date=destination.isoformat(), duration_minutes=details["block"]["duration_minutes"])
     if preview:
         return jsonify({**result, "saved": False, "reviewed": reviewed})
     if not check.allowed:
@@ -844,12 +897,18 @@ def today_timeline_move():
     if expected_revision is not None:
         from active_glue import _get_repository
 
+        if timezone_for(uid) != clock_timezone:
+            return _fail("Your plan's time zone changed. Review the updated schedule.",
+                         409, error_code="move_review_changed", saved=False)
         repo = _get_repository()
         if repo.active(user_id=uid, guest_id=None) is not None:
             return _fail("Finish Active Study before moving a study session.", 409, saved=False)
 
-    timeline_service.apply_move(data, day, block_id, check)
     try:
+        if expanded:
+            timeline_service.apply_reschedule(data, day, destination, block_id, check)
+        else:
+            timeline_service.apply_move(data, day, block_id, check)
         serialized = dumps_exact(data)
         if not plans().replace(uid, row, serialized):
             return _fail("Your plan changed while moving that block. Refresh and try again.", 409, saved=False)
@@ -857,10 +916,12 @@ def today_timeline_move():
         logger.warning("timeline move save failed: %s", type(exc).__name__)
         return _fail("Couldn't save that move. Refresh your plan before trying again.", 500)
     _after_change(uid)
-    placed = next((block for index, block in enumerate(timeline_service.day_blocks(data, day))
+    placed = next((block for index, block in enumerate(timeline_service.day_blocks(data, destination))
                    if timeline_service.block_key(block, index) == block_id), None)
     placed_fields = {key: placed[key] for key in ("block_id", "start_iso", "end_iso", "time_slot", "duration_minutes")
                      if placed is not None and key in placed}
+    if expanded:
+        placed_fields.update(block_id=block_id, date=destination.isoformat())
     return jsonify({**result, "saved": True, "placed": placed_fields,
                     "schedule_id": row.id, "revision": _app()._schedule_edit_revision(serialized),
-                    "timeline": _timeline_payload(uid, day, _client_now(day))})
+                    "timeline": _timeline_payload(uid, destination, _client_now(destination))})

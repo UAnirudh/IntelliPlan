@@ -36,6 +36,8 @@ let active;
 let concurrentStart = false;
 let supportsAtomicStart = true;
 let supportsReviewedMove = false;
+let supportsReviewedReschedule = false;
+let selectedMovedAway = false;
 let moveOutcome = 'warning';
 let planState = 'next';
 let finishResponse = 'confirmed';
@@ -92,7 +94,9 @@ const server = http.createServer(async (req, res) => {
     if (agendaState === 'signed-out') return send(401, { error: 'sign_in_required' });
     return send(200, { status: 'ok', date: '2026-12-06', plan_revision: currentAgendaRevision,
       supports_reviewed_move: supportsReviewedMove, move_timezone_label: 'America/Los_Angeles',
-      calendar_unavailable: agendaState === 'partial', items: agendaState === 'empty' ? [] : agendaItems,
+      supports_reviewed_reschedule: supportsReviewedReschedule,
+      calendar_unavailable: agendaState === 'partial', items: agendaState === 'empty' ? [] :
+        agendaItems.filter(item => !selectedMovedAway || item.id !== selectedStudy.block_id),
       exams: [{ title: 'Synthetic unused exam' }] });
   }
   if (req.url === '/api/active/current') {
@@ -151,14 +155,32 @@ const server = http.createServer(async (req, res) => {
     const block = { start: body.start, label: '3:00 PM – 3:25 PM' };
     const reviewed = { block_id: selectedStudy.block_id, date: selectedStudy.date,
       plan_revision: currentAgendaRevision, timezone_label: 'America/Los_Angeles', marker: 'server-owned-review-payload' };
+    const expanded = body.destination_date !== undefined || body.duration_minutes !== undefined;
+    if (expanded) {
+      const duration = body.duration_minutes ?? selectedStudy.planned_minutes;
+      const [hour, minute] = body.start.split(':').map(Number);
+      const endMinute = hour * 60 + minute + duration;
+      const end = [Math.floor(endMinute / 60), endMinute % 60].map(part => String(part).padStart(2, '0')).join(':');
+      Object.assign(block, { date: body.destination_date ?? selectedStudy.date, duration_minutes: duration,
+        end, label: '3:00 PM – 3:' + String(endMinute % 60).padStart(2, '0') + ' PM' });
+      Object.assign(reviewed, { destination_date: block.date, duration_minutes: duration, details: { block } });
+      if (moveOutcome === 'mismatched') reviewed.destination_date = selectedStudy.date;
+    }
     if (body.preview === true) {
       const allowed = moveOutcome !== 'denied';
       return send(200, { preview: true, saved: false, allowed, reviewed, block,
-        summary: allowed ? 'Moves to 3:00 PM – 3:25 PM. It overlaps a busy time on your calendar.' :
+        summary: allowed ? 'Moves to ' + block.label + (expanded ? ' on ' + block.date : '') +
+          '. It overlaps a busy time on your calendar.' :
           'That would overlap another study block.' });
     }
     if (moveOutcome === 'uncertain') {
       return send(500, { message: 'Synthetic response lost' });
+    }
+    if (expanded) {
+      selectedMovedAway = block.date !== selectedStudy.date;
+      currentAgendaRevision = '5'.repeat(64);
+      return send(200, { saved: true, block, placed: { block_id: selectedStudy.block_id, date: block.date,
+        duration_minutes: block.duration_minutes } });
     }
     selectedStudy.time_slot = block.label;
     agendaItems[2].label = block.label;
@@ -292,6 +314,8 @@ async function checkOverlayMove(reviewPanel) {
   };
   await beginMove();
   assert.match(await readText(reviewPanel, '#study-move-scope'), /another day/);
+  assert.equal(await shownControl(reviewPanel, 'study-move-date-field'), false, 'older move server stays on Today');
+  assert.equal(await shownControl(reviewPanel, 'study-move-duration-field'), false, 'older move server keeps length');
   assert.match(await readText(reviewPanel, '#study-move-zone'), /America\/Los_Angeles/);
   await setMoveTime('15:00');
   await captureForReview(reviewPanel, 'study-move-time.png');
@@ -360,7 +384,54 @@ async function checkOverlayMove(reviewPanel) {
     preview: false,
   });
   assert.equal(studyWrites.length, priorWrites, 'rescheduling writes no timer state');
-  console.log('PASS same-day study move, capability gate, conflicts, calendar warning, cancel, and stale review');
+
+  supportsReviewedReschedule = true;
+  await reloadToday();
+  await beginMove();
+  assert.equal(await shownControl(reviewPanel, 'study-move-date-field'), true);
+  assert.equal(await shownControl(reviewPanel, 'study-move-duration-field'), true);
+  assert.equal(await script(reviewPanel, 'document.querySelector("#study-move-date").value'), selectedStudy.date);
+  assert.equal(await script(reviewPanel, 'document.querySelector("#study-move-duration").value'), '25');
+  const setField = async (id, value) => script(reviewPanel, '(() => { const input = document.getElementById(' +
+    JSON.stringify(id) + '); input.value = ' + JSON.stringify(value) +
+    '; input.dispatchEvent(new Event("input")); })()');
+  await setField('study-move-date', '2026-12-07');
+  await setField('study-move-duration', '40');
+  await setMoveTime('15:00');
+  assert.equal(await shownControl(reviewPanel, 'confirm-study-move'), false, 'no save before previewing the exact slot');
+  moveOutcome = 'mismatched';
+  await click(reviewPanel, '#preview-study-move');
+  await until(async () => /Refresh IntelliPlan/.test(await readText(reviewPanel, '#study-move-status')),
+    'server preview with a different date is rejected');
+  assert.equal(await shownControl(reviewPanel, 'confirm-study-move'), false);
+  moveOutcome = 'warning';
+  await click(reviewPanel, '#preview-study-move');
+  await until(() => shownControl(reviewPanel, 'confirm-study-move'), 'review date and length change');
+  assert.match(await readText(reviewPanel, '#study-move-status'), /3:40 PM.*2026-12-07/);
+  await setField('study-move-duration', '45');
+  assert.equal(await shownControl(reviewPanel, 'confirm-study-move'), false, 'editing the length invalidates review');
+  await click(reviewPanel, '#preview-study-move');
+  await until(() => shownControl(reviewPanel, 'confirm-study-move'), 'review changed length');
+  await setField('study-move-date', '2026-12-08');
+  assert.equal(await shownControl(reviewPanel, 'confirm-study-move'), false, 'editing the day invalidates review');
+  await click(reviewPanel, '#preview-study-move');
+  await until(() => shownControl(reviewPanel, 'confirm-study-move'), 'review changed day');
+  await captureForReview(reviewPanel, 'study-reschedule-preview.png');
+  await click(reviewPanel, '#confirm-study-move');
+  await until(async () => /Session moved to 3:00 PM.*3:45 PM.*Dec 8/.test(await readText(reviewPanel, '#study-status')) &&
+    !(await readText(reviewPanel, '#agenda-items')).includes('Synthetic moved'), 'rescheduled slot and refreshed Today');
+  const expanded = moveRequests.at(-1);
+  assert.equal(expanded.preview, false);
+  assert.equal(expanded.date, selectedStudy.date);
+  assert.equal(expanded.destination_date, '2026-12-08');
+  assert.equal(expanded.duration_minutes, 45);
+  assert.equal(expanded.reviewed.details.block.end, '15:45');
+  assert.equal(expanded.reviewed.marker, 'server-owned-review-payload');
+  assert.equal(studyWrites.length, priorWrites, 'cross-day reschedule writes no timer state');
+
+  selectedMovedAway = false;
+  await reloadToday();
+  console.log('PASS same-day fallback and exact reviewed date, start, and length changes');
 }
 
 async function main() {

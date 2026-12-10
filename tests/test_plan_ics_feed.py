@@ -551,21 +551,37 @@ def test_interactive_move_refuses_to_overwrite_a_concurrent_plan_edit(client, us
     assert client.get("/schedule/saved").get_json()["data"]["concurrent_edit"] is True
 
 
-def test_timeline_move_reaches_subscribed_feed_with_same_uid(client, user_id, monkeypatch):
+@pytest.mark.parametrize("reschedule,legacy_id", [(False, False), (True, False), (True, True)])
+def test_timeline_move_reaches_subscribed_feed_with_same_uid(client, user_id, monkeypatch, reschedule, legacy_id):
     import App
     import notifications_glue
+    from intelliplan import scheduler_clock
 
     # Keep this entirely synthetic: no linked external calendars are read.
     monkeypatch.setattr(App, '_calendar_busy_by_date', lambda *args, **kwargs: {})
     monkeypatch.setattr(notifications_glue, '_timezone_for', lambda uid: '')
     login(client, user_id)
+    if legacy_id:
+        with App.app.app_context():
+            row = App.SavedSchedule.query.filter_by(user_id=user_id, is_active=True).one()
+            data = json.loads(row.schedule_data)
+            block = data['schedule'][0]['blocks'][0]
+            block['id'] = block.pop('block_id')
+            row.schedule_data = json.dumps(data)
+            App.db.session.commit()
     path = feed_path(create(client, detail='private')['urls'])
     before = client.get(path)
     before_events = events(before.get_data(as_text=True))
     before_event = next(event for event in before_events if 'SUMMARY:Study block' in event)
     uid = re.search(r'^UID:(.*)\r$', before_event, re.M)[1]
-    day = date.today().isoformat()
-    payload = {'block_id': 'd1-b1', 'date': day, 'start': '18:00'}
+    today = date.today()
+    destination = today + timedelta(days=1) if reschedule else today
+    payload = {'block_id': 'd1-b1', 'date': today.isoformat(), 'start': '18:00'}
+    if reschedule:
+        monkeypatch.setattr(scheduler_clock, "utcnow", lambda: datetime.combine(today, datetime.min.time()))
+        agenda = client.get('/api/scheduler/calendar', headers={'X-Timezone': 'UTC'}).get_json()
+        payload.update(destination_date=destination.isoformat(), duration_minutes=45, timezone='UTC',
+                       expected_plan_revision=agenda['plan_revision'], expected_timezone_label=agenda['move_timezone_label'])
 
     preview = client.post('/api/today/timeline/move', json={**payload, 'preview': True})
     assert preview.status_code == 200 and preview.get_json()['saved'] is False
@@ -579,7 +595,9 @@ def test_timeline_move_reaches_subscribed_feed_with_same_uid(client, user_id, mo
     study_events = [event for event in after_events if 'SUMMARY:Study block' in event]
     assert len(study_events) == 1
     assert re.search(r'^UID:(.*)\r$', study_events[0], re.M)[1] == uid
-    assert f"DTSTART:{day.replace('-', '')}T180000" in study_events[0]
+    assert f"DTSTART:{destination:%Y%m%d}T180000" in study_events[0]
+    if reschedule:
+        assert f"DTEND:{destination:%Y%m%d}T184500" in study_events[0]
     assert client.get(path, headers={'If-None-Match': after.headers['ETag']}).status_code == 304
 
 

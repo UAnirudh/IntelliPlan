@@ -167,6 +167,15 @@ def _block_times(day: date, block: Mapping[str, Any]) -> tuple[datetime, datetim
     return start, end
 
 
+def preserve_legacy_uid(block: dict[str, Any], day: date) -> None:
+    """Keep the subscribed UID of a saved block that predates block_id."""
+    if block.get("block_id") or not block.get("id") or block.get("unplaced"):
+        return
+    times = _block_times(day, block)
+    if times is not None:
+        block.setdefault("calendar_feed_anchor", [day.isoformat(), times[0].time().isoformat()])
+
+
 def _label(title: Any, course: Any) -> str:
     title = str(title or "").strip() or "Study block"
     course = str(course or "").strip()
@@ -205,9 +214,13 @@ def _plan_events(schedule_data: Mapping[str, Any], zone, private: bool, link: st
                 identity = block.get("task_id") or block.get("parent_title") or block.get("assignment")
                 uid = _uid("block", calendar_id, block_id, identity, block.get("course"))
             else:
-                # Legacy entries without IDs cannot be followed across moves.
-                uid = _uid("legacy-block", calendar_id, day_date.isoformat(),
-                           block.get("assignment"), start.time().isoformat())
+                anchor = block.get("calendar_feed_anchor")
+                if (isinstance(anchor, list) and len(anchor) == 2
+                        and all(isinstance(value, str) for value in anchor)):
+                    anchor_day, anchor_time = anchor
+                else:
+                    anchor_day, anchor_time = day_date.isoformat(), start.time().isoformat()
+                uid = _uid("legacy-block", calendar_id, anchor_day, block.get("assignment"), anchor_time)
             desc = "Planned with IntelliPlan." + (f" Open your plan: {link}" if link else "")
             status = "CONFIRMED"
             if block.get("done"):

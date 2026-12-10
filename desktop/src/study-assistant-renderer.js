@@ -135,7 +135,10 @@ function updateStudyControls() {
     'study-move-time', 'cancel-study-move']) {
     $(id).disabled = sessionBusy;
   }
-  $('preview-study-move').disabled = sessionBusy || !$('study-move-time').validity.valid;
+  const extendedMove = Boolean(reviewSelection?.canChangeDateDuration);
+  $('study-move-date').disabled = $('study-move-duration').disabled = sessionBusy || !extendedMove;
+  $('preview-study-move').disabled = sessionBusy || !$('study-move-time').validity.valid ||
+    (extendedMove && (!$('study-move-date').validity.valid || !$('study-move-duration').validity.valid));
   $('confirm-study-move').disabled = sessionBusy || !moveReady;
   $('confirm-study-move').hidden = !moveReady;
   $('start-study').hidden = Boolean(reviewSelection) || !sessionView?.canStart;
@@ -175,13 +178,28 @@ async function reviewAgenda(item, trigger) {
   const generation = agendaGeneration;
   const result = await studyAction(() => assistant.reviewStudy(item.review));
   if (!result?.review || generation !== agendaGeneration) return;
-  const { title, course, minutes, time, canStart, moveZone } = result.review;
-  reviewSelection = { token: item.review, trigger };
+  const { title, course, minutes, time, canStart, moveZone, date, canChangeDateDuration } = result.review;
+  const extendedMove = canChangeDateDuration === true && /^\d{4}-\d{2}-\d{2}$/.test(date || '') &&
+    Number.isInteger(minutes);
+  reviewSelection = { token: item.review, trigger, canChangeDateDuration: extendedMove };
   $('study-review-title').textContent = title;
   $('study-review-info').textContent = [course, minutes + ' min', time].filter(Boolean).join(' · ');
   $('start-reviewed-study').hidden = !canStart;
   $('begin-study-move').hidden = !moveZone;
   $('study-move-zone').textContent = moveZone ? 'Planner time zone ' + moveZone : '';
+  $('study-move-date-field').hidden = $('study-move-duration-field').hidden = !extendedMove;
+  $('preview-study-move').textContent = extendedMove ? 'Review changes' : 'Check time';
+  $('study-move-scope').textContent = extendedMove ?
+    'Choose a day and a length from 5 to 300 minutes. Check the time before saving.' :
+    'Keeps the session length. Open Planner to choose another day.';
+  if (extendedMove) {
+    const limit = new Date(date + 'T00:00:00Z');
+    limit.setUTCDate(limit.getUTCDate() + 366);
+    $('study-move-date').min = date;
+    $('study-move-date').max = limit.toISOString().slice(0, 10);
+    $('study-move-date').value = date;
+    $('study-move-duration').value = String(minutes);
+  }
   $('agenda-items').hidden = true;
   $('study-review').hidden = false;
   updateStudyControls();
@@ -793,16 +811,22 @@ $('begin-study-move').addEventListener('click', event => {
   updateStudyControls();
   $('study-move-time').focus();
 });
-$('study-move-time').addEventListener('input', () => {
-  if (reviewSelection) assistant.cancelMove(reviewSelection.token);
-  moveStatus();
-});
+for (const id of ['study-move-time', 'study-move-date', 'study-move-duration']) {
+  $(id).addEventListener('input', () => {
+    if (reviewSelection) assistant.cancelMove(reviewSelection.token);
+    moveStatus();
+  });
+}
 $('study-move').addEventListener('submit', async event => {
   event.preventDefault();
   if (!event.isTrusted || !reviewSelection || sessionBusy) return;
   const selection = reviewSelection;
   moveStatus('Checking this time…');
-  const result = await studyAction(() => assistant.previewMove(selection.token, $('study-move-time').value));
+  const options = selection.canChangeDateDuration ? {
+    destinationDate: $('study-move-date').value,
+    durationMinutes: Number($('study-move-duration').value),
+  } : undefined;
+  const result = await studyAction(() => assistant.previewMove(selection.token, $('study-move-time').value, options));
   if (result?.refreshAgenda && !agenda.hidden) $('agenda-date').focus();
   if (selection !== reviewSelection) return;
   moveStatus(result?.summary || result?.denied || result?.error || 'Could not check this time.',

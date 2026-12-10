@@ -152,14 +152,17 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
 #study-review-heading { font-size: .9rem; }
 #study-review-info, #study-move-zone, #study-move-scope, #study-move-status { font-size: .88rem; }
 #study-move { display: grid; gap: 6px; justify-items: start; }
-#study-move-time {
+.study-move-fields { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+.study-move-fields label { display: grid; gap: 4px; min-width: 0; font-size: .88rem; color: var(--muted); }
+.study-move-fields input {
   background: var(--surface);
-  color: inherit;
+  color: var(--ink);
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 5px 8px;
   font: inherit;
 }
+#study-move-duration { width: 8.5rem; max-width: 100%; }
 #agenda-items {
   max-height: 20rem;
   margin: 0;

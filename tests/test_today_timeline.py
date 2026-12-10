@@ -394,9 +394,132 @@ def reviewed_move(client, monkeypatch, uid, *, day=MONDAY, local_now=None, block
     monkeypatch.setattr(scheduler_clock, "utcnow", lambda: local_now or datetime.combine(day, datetime.min.time()))
     agenda = client.get("/api/scheduler/calendar").get_json()
     assert agenda["date"] == day.isoformat() and agenda["supports_reviewed_move"] is True
+    assert agenda["supports_reviewed_reschedule"] is True
     return {"block_id": block_id, "date": agenda["date"], "start": "15:00",
             "expected_plan_revision": agenda["plan_revision"],
             "expected_timezone_label": agenda["move_timezone_label"]}
+
+
+def test_reschedule_creates_destination_day_preserves_metadata_and_revises_totals(client, monkeypatch):
+    uid = make_user()
+    work = block("b1", "Synthetic Essay", 960, 990)
+    tomorrow = MONDAY + timedelta(days=1)
+    later = MONDAY + timedelta(days=2)
+    work.update(deadline_at=f"{tomorrow}T15:20:00", window_slot="evening",
+                placed_label="Old slot", custom={"keep": True})
+    progress = {"b1": {"done": False, "percent": 25}, "b2": {"done": True}}
+    save_plan(uid, [work, block("b2", "Reading", 1050, 1090)], progress=progress)
+    with App.app.app_context():
+        row = SavedSchedule.query.filter_by(user_id=uid).first()
+        plan = json.loads(row.schedule_data)
+        plan["schedule"].append({"date": later.isoformat(), "blocks": [], "custom": "untouched"})
+        plan["total_study_time"] = "1 hours 10 minutes"
+        row.schedule_data = json.dumps(plan)
+        db.session.commit()
+
+    move = {**reviewed_move(client, monkeypatch, uid), "destination_date": tomorrow.isoformat(),
+            "duration_minutes": 45}
+    url = "/api/today/timeline/move"
+    preview = client.post(url, json={**move, "preview": True}).get_json()
+    assert preview["saved"] is False and preview["allowed"] is True
+    assert preview["block"]["date"] == tomorrow.isoformat()
+    assert preview["block"]["end"] == "15:45" and preview["block"]["duration_minutes"] == 45
+    assert preview["warnings"] == [{"kind": "deadline", "title": "Assignment deadline",
+                                    "date": tomorrow.isoformat(), "time": "15:20"}]
+    assert "deadline" in preview["summary"].lower()
+    assert [b["block_id"] for b in saved_blocks(uid)] == ["b1", "b2"]
+    for change in ({"duration_minutes": 40}, {"destination_date": later.isoformat()}, {"start": "15:15"}):
+        stale = client.post(url, json={**move, **change, "reviewed": preview["reviewed"]})
+        assert stale.status_code == 409 and stale.get_json()["saved"] is False
+    response = client.post(url, json={**move, "reviewed": preview["reviewed"]})
+    body = response.get_json()
+    assert response.status_code == 200 and body["saved"] is True
+    assert body["timeline"]["date"] == tomorrow.isoformat()
+    assert body["placed"]["date"] == tomorrow.isoformat() and body["placed"]["block_id"] == "b1"
+    with App.app.app_context():
+        row = SavedSchedule.query.filter_by(user_id=uid).first()
+        assert json.loads(row.progress_json) == progress
+        plan = json.loads(row.schedule_data)
+        source, destination, unmodified = plan["schedule"]
+        assert [b["block_id"] for b in source["blocks"]] == ["b2"] and source["total_minutes"] == 40
+        assert destination["date"] == tomorrow.isoformat() and destination["total_minutes"] == 45
+        assert unmodified == {"date": later.isoformat(), "blocks": [], "custom": "untouched"}
+        moved = destination["blocks"][0]
+        assert moved["start_iso"] == f"{tomorrow}T15:00:00" and moved["end_iso"] == f"{tomorrow}T15:45:00"
+        assert moved["block_id"] == "b1" and moved["custom"] == {"keep": True}
+        assert moved["window_slot"] == "afternoon" and moved["placed_label"].startswith("Tue ")
+        assert plan["total_study_time"] == "1 hours 25 minutes"
+
+
+@pytest.mark.parametrize("case", ["ambiguous", "duplicate_day", "overlap", "busy_changed", "cas"])
+def test_reschedule_rechecks_destination_and_concurrent_changes(client, monkeypatch, case):
+    uid = make_user()
+    work = block("b1", "Essay", 960, 990)
+    tomorrow = MONDAY + timedelta(days=1)
+    other = block("b2", "Reading", 920 if case == "overlap" else 1050, 1090, day=tomorrow)
+    save_plan(uid, [work])
+    with App.app.app_context():
+        row = SavedSchedule.query.filter_by(user_id=uid).first()
+        plan = json.loads(row.schedule_data)
+        if case == "ambiguous":
+            positional = block("unused", "Legacy", 1010, 1040)
+            del positional["block_id"]
+            plan["schedule"][0]["blocks"].insert(0, positional)
+            del other["block_id"]
+        plan["schedule"].append({"date": tomorrow.isoformat(), "blocks": [other]})
+        if case == "duplicate_day":
+            plan["schedule"].append({"date": f"{tomorrow}T00:00:00", "blocks": []})
+        row.schedule_data = json.dumps(plan)
+        db.session.commit()
+
+    move = {**reviewed_move(client, monkeypatch, uid), "destination_date": tomorrow.isoformat(),
+            "duration_minutes": 40}
+    url = "/api/today/timeline/move"
+    busy = {}
+    monkeypatch.setattr(App, "_calendar_busy_by_date", lambda *args, **kwargs: busy)
+    response = client.post(url, json={**move, "preview": True})
+    preview = response.get_json()
+    if case in ("ambiguous", "duplicate_day"):
+        assert response.status_code == 409 and preview["saved"] is False
+    elif case == "overlap":
+        assert preview["allowed"] is False and preview["conflicts"][0]["title"] == "Reading"
+    else:
+        assert preview["allowed"] and not preview["warnings"]
+        if case == "busy_changed":
+            busy[tomorrow] = [(910, 935)]
+        else:
+            apply = timetable_api.timeline_service.apply_reschedule
+
+            def concurrent_progress(*args):
+                apply(*args)
+                row = SavedSchedule.query.filter_by(user_id=uid).first()
+                row.progress_json = '{"b1":{"percent":50}}'
+                db.session.commit()
+
+            monkeypatch.setattr(timetable_api.timeline_service, "apply_reschedule", concurrent_progress)
+        rejected = client.post(url, json={**move, "reviewed": preview["reviewed"]})
+        assert rejected.status_code == 409 and rejected.get_json()["saved"] is False
+    assert any(item["start_iso"] == work["start_iso"] for item in saved_blocks(uid))
+
+
+def test_reschedule_uses_destination_zone_rules_and_rejects_unreviewed_extensions(client, monkeypatch):
+    uid = make_user()
+    with App.app.app_context():
+        db.session.add(App.UserStreak(user_id=uid, timezone="America/Nuuk"))
+        db.session.commit()
+    today = date(2023, 3, 24)
+    save_plan(uid, [block("b1", "Essay", 360, 480, day=today)], day=today)
+    move = reviewed_move(client, monkeypatch, uid, day=today, local_now=datetime(2023, 3, 24, 18))
+    url = "/api/today/timeline/move"
+    payload = {**move, "start": "21:30", "destination_date": "2023-03-25", "duration_minutes": 120, "preview": True}
+    result = client.post(url, json=payload)
+    assert result.status_code == 422 and result.get_json()["error_code"] == "invalid_local_time"
+    assert client.post(url, json={**payload, "destination_date": "2023-03-23"}).status_code == 422
+    assert client.post(url, json={**payload, "destination_date": "2025-03-25"}).status_code == 422
+    assert client.post(url, json={**payload, "duration_minutes": True}).status_code == 422
+    assert client.post(url, json={**payload, "duration_minutes": "30"}).status_code == 422
+    legacy = {key: value for key, value in payload.items() if not key.startswith("expected_")}
+    assert client.post(url, json=legacy).status_code == 400
 
 
 @pytest.mark.parametrize("change", ["none", "progress", "busy", "unavailable", "active"])
