@@ -31,11 +31,13 @@ from __future__ import annotations
 import base64
 import json
 import logging
+from collections import Counter
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 
 from flask import Blueprint, current_app, jsonify, request
 from intelliplan.persistence.timetable import TimetableError, timetable_repository, SETTINGS_FIELDS
-from intelliplan.persistence.schedule_plans import plans
+from intelliplan.persistence.schedule_plans import plan_revision, plans
 from intelliplan.persistence.json_values import loads_exact, dumps_exact
 from flask_login import current_user
 
@@ -635,18 +637,18 @@ def scheduler_calendar():
         return _fail("Choose an activity length between 15 minutes and 4 hours.")
 
     try:
-        payload = calendar_agenda(uid, day, now, days=days, duration=duration)
+        payload = calendar_agenda(uid, day, now, days=days, duration=duration, study_review=True)
     except CalendarUnavailable:
         return _fail("Calendar availability couldn't be checked. Try again before adding an activity.", 503)
     return _app()._no_store(jsonify(payload))
 
 
-def calendar_agenda(uid, day, now, *, days=1, duration=None):
+def calendar_agenda(uid, day, now, *, days=1, duration=None, study_review=False):
     """Shared scheduler agenda for a signed-in owner's validated date range."""
     from intelliplan.services.calendar_slots import first_opening
     from scheduler_engine import DAY_ABBR
 
-    _row, data, progress = _active_plan(uid)
+    row, data, progress = _active_plan(uid)
     rotation, bell = _rotation(uid)
     meetings = [r.to_meeting() for r in _class_rows(uid)]
     unavailable = False
@@ -659,6 +661,11 @@ def calendar_agenda(uid, day, now, *, days=1, duration=None):
         busy = _app()._calendar_busy_by_date(days, start=day) or {}
 
     weekly = _weekly_commitments(uid)
+    review_ids = Counter(
+        timeline_service.stable_block_id(block)
+        for entry in (data or {}).get("schedule") or [] if isinstance(entry, Mapping)
+        for block in entry.get("blocks") or [] if isinstance(block, Mapping)
+    ) if study_review and days == 1 else Counter()
     agendas = []
     for offset in range(days):
         current = day + timedelta(days=offset)
@@ -667,6 +674,14 @@ def calendar_agenda(uid, day, now, *, days=1, duration=None):
             rotation=rotation, bell=bell, busy=busy.get(current, ()),
             commitments=weekly.get(DAY_ABBR[current.weekday()], ()),
         )
+        if review_ids:
+            stable_ids = {timeline_service.stable_block_id(block) for block in timeline_service.day_blocks(data, current)}
+            visible_ids = Counter(item["id"] for item in agenda["items"])
+            for item in agenda["items"]:
+                key = item["id"]
+                if (item["kind"] == "study" and not item["done"] and key in stable_ids
+                        and review_ids[key] == 1 and visible_ids[key] == 1):
+                    item["reviewable"] = True
         agendas.append({
             "date": current.isoformat(),
             "items": agenda["items"],
@@ -678,6 +693,8 @@ def calendar_agenda(uid, day, now, *, days=1, duration=None):
         payload["days"] = agendas
     else:
         payload.update(agendas[0])
+        if study_review and data is not None:
+            payload["plan_revision"] = plan_revision(row)
     if duration is not None:
         earliest = now.hour * 60 + now.minute + 1 if day == now.date() else 0
         intervals = [(item["start_minute"], item["end_minute"]) for item in payload["items"]]

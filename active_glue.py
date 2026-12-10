@@ -23,7 +23,7 @@ from typing import Any
 from flask import g, jsonify, request
 from flask_login import current_user
 
-from intelliplan.api.active import ActiveDeps, create_active_blueprint
+from intelliplan.api.active import ActiveDeps, ActivePlan, create_active_blueprint
 from intelliplan.repositories.active_sessions import ActiveSessionRepository
 
 logger = logging.getLogger(__name__)
@@ -91,10 +91,10 @@ def _get_repository() -> ActiveSessionRepository:
 # ── plan access ───────────────────────────────────────────────────────
 
 
-def _get_plan() -> dict[str, Any] | None:
+def _get_plan() -> ActivePlan | None:
     """The student's current saved schedule, as ``schedule_data``."""
     from App import SavedSchedule, db
-    from intelliplan.persistence.schedule_plans import plans
+    from intelliplan.persistence.schedule_plans import plan_revision, plans
     from intelliplan.persistence.json_values import loads_exact
 
     uid = _current_user_id()
@@ -118,7 +118,7 @@ def _get_plan() -> dict[str, Any] | None:
         if not isinstance(progress, dict):
             raise ValueError('Invalid schedule progress')
         _mark_done_blocks(data, progress)
-        return data
+        return ActivePlan(data, plan_revision(row))
     except Exception as exc:
         logger.warning("plan lookup failed: %s", type(exc).__name__)
         try:

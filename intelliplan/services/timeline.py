@@ -69,6 +69,12 @@ def block_key(block: Mapping[str, Any], index: int) -> str:
     return str(block.get("block_id") or block.get("id") or f"idx-{index}")
 
 
+def stable_block_id(block: Mapping[str, Any]) -> str | None:
+    """Return a persisted ID that fits the Active Study session record."""
+    key = str(block.get("block_id") or block.get("id") or "")
+    return key if 0 < len(key) <= 64 and key.isprintable() and key.strip() == key else None
+
+
 def _block_minutes(block: Mapping[str, Any]) -> tuple[int, int] | None:
     """Clock range of a plan block. ISO times carry only a trustworthy clock:
     some writers stamp every day's ISO with *today's* date."""

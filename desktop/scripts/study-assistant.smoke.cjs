@@ -37,11 +37,13 @@ let supportsAtomicStart = true;
 let planState = 'next';
 let finishResponse = 'confirmed';
 let agendaState = 'partial';
+const agendaRevision = '1'.repeat(64);
 const agendaItems = [
   { kind: 'class', title: 'Synthetic chemistry', label: '9:00 AM – 10:00 AM',
     id: 'synthetic-class-id', teacher: 'Synthetic unused teacher' },
   { kind: 'busy', title: 'Synthetic unused event name', label: '10:00 AM – 10:30 AM' },
-  { kind: 'study', title: 'Synthetic moved <b>geometry</b>', label: '11:30 AM – 11:55 AM' },
+  { kind: 'study', title: 'Synthetic moved <b>geometry</b>', label: '11:30 AM – 11:55 AM',
+    id: 'selected & block', reviewable: true },
   { kind: 'study', title: 'Synthetic completed review', label: '12:00 PM – 12:25 PM', done: true },
   { kind: 'break', title: 'Break', label: '12:25 PM – 12:30 PM' },
   { kind: 'commitment', label: '2:00 PM – 4:00 PM' },
@@ -79,7 +81,7 @@ const server = http.createServer(async (req, res) => {
     agendaReads.push(req.method);
     if (agendaState === 'unavailable') return send(503, { message: 'Synthetic calendar unavailable.' });
     if (agendaState === 'signed-out') return send(401, { error: 'sign_in_required' });
-    return send(200, { status: 'ok', date: '2026-12-06',
+    return send(200, { status: 'ok', date: '2026-12-06', plan_revision: agendaRevision,
       calendar_unavailable: agendaState === 'partial', items: agendaState === 'empty' ? [] : agendaItems,
       exams: [{ title: 'Synthetic unused exam' }] });
   }
@@ -219,7 +221,7 @@ async function main() {
   const assistant = makeStudyAssistant({
     origin: () => origin,
     userAgent: () => 'IntelliPlanSyntheticDesktopTest',
-    openActive: () => opened.push('active'),
+    openActive: (_reload, selection) => opened.push(selection || 'active'),
     openTutor: () => opened.push('tutor'),
     openLogin: () => opened.push('login'),
     openApp: () => opened.push('app'),
@@ -648,6 +650,33 @@ async function main() {
   assert.ok(signedOut.isDestroyed());
   planState = 'next';
   console.log('PASS study plan retry, empty and completed states, and sign-in recovery');
+
+  agendaState = 'partial';
+  assistant.toggle();
+  const reviewPanel = await until(() => BrowserWindow.getAllWindows()
+    .find(window => window !== fixture && window.isVisible()), 'panel for selected study handoff');
+  const priorWrites = studyWrites.length;
+  assert.ok((await script(reviewPanel, 'window.studyAssistant.openActive("unissued")')).error,
+    'the bridge must verify that an offer was actually loaded before accepting the row');
+  await click(reviewPanel, '#show-agenda');
+  await until(() => shownControl(reviewPanel, 'agenda-items'), 'today available before review');
+  assert.deepEqual(await script(reviewPanel, 'Array.from(document.querySelectorAll(".agenda-review"), ' +
+    'button => button.getAttribute("aria-label"))'), ['Review session for Synthetic moved <b>geometry</b>']);
+  const reviewToken = (await script(reviewPanel, 'window.studyAssistant.agenda()')).items[2].review;
+  await click(reviewPanel, '#show-agenda');
+  await until(async () => !(await shownControl(reviewPanel, 'today-agenda')), 'initial Today review closes');
+  await click(reviewPanel, '#show-agenda');
+  await until(() => shownControl(reviewPanel, 'agenda-items'), 'Today review reloaded');
+  const staleOffer = await script(reviewPanel,
+    'window.studyAssistant.openActive(' + JSON.stringify(reviewToken) + ')');
+  assert.ok(staleOffer.error, 'an older row identifier cannot open a replacement offer');
+  assert.equal(studyWrites.length, priorWrites, 'viewing Today writes nothing');
+  await click(reviewPanel, '.agenda-review');
+  await until(() => opened.some(entry => entry.block), 'selected Active Study handoff');
+  assert.deepEqual(opened.find(entry => entry.block),
+    { block: 'selected & block', date: '2026-12-06', revision: agendaRevision });
+  assert.equal(studyWrites.length, priorWrites, 'review does not start or modify a session');
+  console.log('PASS exact-block review from Today without starting a timer');
 
   worker.start();
   await until(() => worker.isReady(), 'background reminder worker handshake');

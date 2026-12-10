@@ -26,6 +26,8 @@ and the whole surface is testable with fakes.
 from __future__ import annotations
 
 import logging
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Callable
@@ -33,6 +35,7 @@ from typing import Any, Callable
 from flask import Blueprint, abort, jsonify, render_template, request
 
 from intelliplan.repositories.active_sessions import ActiveSessionInProgress
+from intelliplan.services.timeline import stable_block_id
 from time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -51,6 +54,12 @@ MAX_HEARTBEAT_JUMP_SECONDS = 5 * 60
 
 
 @dataclass(frozen=True)
+class ActivePlan:
+    data: dict[str, Any]
+    revision: str
+
+
+@dataclass(frozen=True)
 class ActiveDeps:
     """Everything the blueprint needs, injected by the glue layer."""
 
@@ -59,7 +68,7 @@ class ActiveDeps:
     guest_session_id: Callable[[], str | None]
     feature_enabled: Callable[[str], bool] = field(default=lambda key: True)
     #: Returns the student's current plan as ``schedule_data``, or None.
-    get_plan: Callable[[], dict[str, Any] | None] = field(default=lambda: None)
+    get_plan: Callable[[], ActivePlan | None] = field(default=lambda: None)
     #: Called after a session closes so the scheduler can react.
     on_session_finished: Callable[[Any], str | None] = field(default=lambda row: None)
     emit_signal: Callable[..., Any] = field(default=lambda *a, **k: None)
@@ -186,6 +195,26 @@ def create_active_blueprint(deps: ActiveDeps, *, companion: bool = False) -> Blu
         if_no_active = body.get("if_no_active", False)
         if type(if_no_active) is not bool:
             return jsonify(error="invalid_if_no_active"), 400
+
+        if not companion and "reviewed_block" in body:
+            target = body["reviewed_block"]
+            if not isinstance(target, dict):
+                return jsonify(error="invalid_reviewed_block"), 400
+            block_id, date_text, revision = (target.get(key) for key in ("block_id", "date", "revision"))
+            if (not isinstance(block_id, str) or not 0 < len(block_id) <= 64
+                    or not isinstance(date_text, str) or len(date_text) != 10 or _parse_date(date_text) is None
+                    or not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{64}", revision)):
+                return jsonify(error="invalid_reviewed_block"), 400
+            try:
+                plan = deps.get_plan()
+            except Exception as exc:
+                logger.warning("Reviewed study plan unavailable: %s", type(exc).__name__)
+                return jsonify(error="plan_unavailable"), 503
+            block = _reviewed_offer(plan, block_id, date_text, revision)
+            if block is None:
+                return jsonify(error="study_block_changed"), 409
+            body = {**block, "focus_enabled": body.get("focus_enabled")}
+            if_no_active = True
 
         title = str(body.get("title") or "").strip()
         if not title:
@@ -393,7 +422,7 @@ def create_active_blueprint(deps: ActiveDeps, *, companion: bool = False) -> Blu
         """
         _require_flag()
         try:
-            plan = deps.get_plan() or {}
+            plan = deps.get_plan()
         except Exception as exc:
             logger.warning('Active plan unavailable: %s', type(exc).__name__)
             return jsonify(error='plan_unavailable'), 503, {'Cache-Control': 'no-store'}
@@ -405,7 +434,13 @@ def create_active_blueprint(deps: ActiveDeps, *, companion: bool = False) -> Blu
         from intelliplan.services.timeline import block_key
         requested = request.args.get("block_id", "").strip()[:128]
         requested_day = request.args.get("date", "").strip()[:10]
-        days = plan.get("schedule", []) or []
+        if requested and requested_day:
+            revision = request.args.get("revision")
+            offer = _reviewed_offer(plan, request.args["block_id"], request.args["date"], revision)
+            return jsonify(next=offer, has_plan=bool(plan and plan.data.get("schedule")), all_done=False,
+                           requested_block_missing=offer is None), 200, {"Cache-Control": "no-store"}
+
+        days = (plan.data.get("schedule") or []) if plan else []
         has_plan = bool(days)
         saw_workable_block = False
 
@@ -424,21 +459,7 @@ def create_active_blueprint(deps: ActiveDeps, *, companion: bool = False) -> Blu
                     {
                         "has_plan": True,
                         "all_done": False,
-                        "next": {
-                            "block_id": block.get("block_id") or block.get("id"),
-                            "task_id": block.get("task_id"),
-                            "title": block.get("parent_title") or block.get("assignment"),
-                            "label": block.get("assignment"),
-                            "course": block.get("course"),
-                            "kind": block.get("kind"),
-                            "difficulty": block.get("difficulty"),
-                            "planned_minutes": block.get("duration_minutes"),
-                            "due_date": block.get("due_date"),
-                            "reasons": block.get("reasons") or [],
-                            "time_slot": block.get("time_slot"),
-                            "date": day.get("date"),
-                            "start_iso": block.get("start_iso"),
-                        }
+                        "next": _block_offer(block, day.get("date")),
                     }
                 )
         return jsonify({
@@ -455,6 +476,46 @@ def create_active_blueprint(deps: ActiveDeps, *, companion: bool = False) -> Blu
         bp.add_url_rule(prefix + "/stats", view_func=stats)
         bp.add_url_rule(prefix + "/next", view_func=next_session)
     return bp
+
+
+def _block_offer(block: dict[str, Any], day: str | None) -> dict[str, Any]:
+    return {
+        "block_id": block.get("block_id") or block.get("id"),
+        "task_id": block.get("task_id"),
+        "title": block.get("parent_title") or block.get("assignment"),
+        "label": block.get("assignment"),
+        "course": block.get("course"),
+        "kind": block.get("kind"),
+        "difficulty": block.get("difficulty"),
+        "planned_minutes": block.get("duration_minutes"),
+        "due_date": block.get("due_date"),
+        "reasons": block.get("reasons") or [],
+        "time_slot": block.get("time_slot"),
+        "date": day,
+        "start_iso": block.get("start_iso"),
+    }
+
+
+def _reviewed_offer(
+    plan: ActivePlan | None, block_id: str, day: str, revision: str | None,
+) -> dict[str, Any] | None:
+    if not plan or (revision is not None and revision != plan.revision):
+        return None
+    matches = [
+        (entry.get("date"), block)
+        for entry in plan.data.get("schedule") or [] if isinstance(entry, Mapping)
+        for block in entry.get("blocks") or []
+        if isinstance(block, Mapping) and stable_block_id(block) == block_id
+    ]
+    if len(matches) != 1:
+        return None
+    scheduled_day, block = matches[0]
+    if scheduled_day != day or block.get("is_break") or block.get("unplaced") or block.get("done"):
+        return None
+    offer = _block_offer(block, day)
+    offer["block_id"] = block_id
+    offer["plan_revision"] = plan.revision
+    return offer
 
 
 # ── device detection ──────────────────────────────────────────────────

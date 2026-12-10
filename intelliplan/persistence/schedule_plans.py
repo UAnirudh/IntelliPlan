@@ -1,9 +1,11 @@
 """Saved-plan reads and conditional timeline writes across SQL and MongoDB."""
 from datetime import datetime
+from hashlib import sha256
 from types import SimpleNamespace
 
 from flask import current_app
 
+from intelliplan.persistence.json_values import dumps_exact
 from intelliplan.persistence.records import unpack_record
 
 
@@ -14,6 +16,14 @@ class Plan(SimpleNamespace):
         if isinstance(values.get('created_at'), str):
             values['created_at'] = datetime.fromisoformat(values['created_at'])
         super().__init__(**values)
+
+
+def plan_revision(row):
+    """Identify the exact active plan and progress used to render an offer."""
+    if row is None:
+        return None
+    payload = dumps_exact([row.id, row.schedule_data, row.progress_json])
+    return sha256(payload.encode("utf-8")).hexdigest()
 
 
 def plans():

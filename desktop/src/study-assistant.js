@@ -1,6 +1,7 @@
 'use strict';
 
 const { BrowserWindow, desktopCapturer, ipcMain, screen, session, systemPreferences } = require('electron');
+const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { studyClock, studyCounters, studyTransition } = require('./study-clock');
@@ -101,7 +102,7 @@ function makeStudyAssistant({
     const lifecycle = new AbortController();
     Object.assign(state, { mode, displayId, lifecycle, layout: 'compact', audioUntil: 0, answerPending: false,
       voicePending: false, conversationId: null, startOffer: null, agendaRequest: null,
-      sources: [], selectedSource: null, screenUntil: 0 });
+      agendaReviews: new Map(), sources: [], selectedSource: null, screenUntil: 0 });
     const { window } = state;
     window.hide();
     window.setBounds(bounds(mode, displayId, state.anchorX, state.layout));
@@ -350,27 +351,41 @@ function makeStudyAssistant({
   });
 
   async function readAgenda(state) {
+    const { signal } = state.lifecycle;
     const data = await api(state, '/api/scheduler/calendar');
-    if (data.error) return data;
+    if (signal.aborted || data.error) return data;
     if (data.status !== 'ok' || !/^\d{4}-\d{2}-\d{2}$/.test(data.date) || !Array.isArray(data.items)) {
       return { error: 'IntelliPlan could not read today’s schedule.' };
     }
     const items = [];
+    const reviews = new Map();
     for (const item of data.items) {
       const fallback = agendaTitles.get(item?.kind);
       const when = text(item?.label, 48).trim();
       if (!fallback || !when) continue;
       const named = item.kind === 'study' || item.kind === 'class';
-      items.push({ title: (named && text(item.title, 200).trim()) || fallback,
-        when, done: item.kind === 'study' && item.done === true });
+      const row = { title: (named && text(item.title, 200).trim()) || fallback,
+        when, done: item.kind === 'study' && item.done === true };
+      if (items.length < AGENDA_LIMIT && item.kind === 'study' && !row.done && item.reviewable === true &&
+          typeof item.id === 'string' && item.id.trim() === item.id && item.id.length > 0 &&
+          item.id.length <= 64 && typeof data.plan_revision === 'string' && /^[a-f0-9]{64}$/.test(data.plan_revision)) {
+        row.review = randomUUID();
+        reviews.set(row.review, { block: item.id, date: data.date, revision: data.plan_revision });
+      }
+      items.push(row);
       if (items.length > AGENDA_LIMIT) break;
     }
+    state.agendaReviews = reviews;
     return { date: data.date, items: items.slice(0, AGENDA_LIMIT), more: items.length > AGENDA_LIMIT,
       incomplete: data.calendar_unavailable === true };
   }
 
   localHandler('agenda', async (state) => {
-    const pending = state.agendaRequest ||= readAgenda(state);
+    if (!state.agendaRequest) {
+      state.agendaReviews.clear();
+      state.agendaRequest = readAgenda(state);
+    }
+    const pending = state.agendaRequest;
     try {
       return await pending;
     } finally {
@@ -524,11 +539,14 @@ function makeStudyAssistant({
       height: target.height });
   });
   localHandler('close', dismiss);
-  localHandler('active', async () => {
+  localHandler('active', async (state, review) => {
+    const selection = state.agendaReviews.get(review);
+    if (review !== undefined && !selection) return { error: 'Open Today again to review this session.' };
+    const { signal } = state.lifecycle;
     const result = await handoff();
-    if (result.error) return result;
+    if (result.error || signal.aborted) return result;
     dismiss();
-    openActive(result.managed);
+    openActive(result.managed, selection);
     return {};
   });
   localHandler('tutor', () => { dismiss(); openTutor(); });

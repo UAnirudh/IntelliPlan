@@ -59,6 +59,7 @@
         return res.json().catch(function () { return {}; }).then(function (body) {
           var err = new Error(body.error || ('Request failed (' + res.status + ')'));
           err.status = res.status;
+          if (body.error === "session_in_progress") err.session = body.session;
           throw err;
         });
       }
@@ -104,6 +105,7 @@
 
   function renderPlan(block) {
     IPA.plan = block;
+    IPA.reviewedBlock = null;
     $('ipaEmpty').hidden = true;
     $('ipaCard').hidden = false;
     paintCanvasTools();
@@ -335,7 +337,17 @@
     $('ipaStart').focus();
   }
 
-  function loadNext(blockId, blockDate, offerBreak) {
+  function showChangedReview() {
+    IPA.plan = null;
+    IPA.reviewedBlock = null;
+    $('ipaCard').hidden = true;
+    $('ipaEmpty').hidden = false;
+    $('ipaEmptyMsg').textContent = 'Your saved plan changed. Open Today again to review the current session.';
+    showAdhoc(false);
+    setControls('none');
+  }
+
+  function loadNext(blockId, blockDate, offerBreak, revision) {
     hideStudyBreak();
     var generation = ++assignmentGeneration;
     if ($('ipaAssignmentSelect')) {
@@ -347,13 +359,20 @@
       .then(function (data) {
         if (generation !== assignmentGeneration) return;
         syncMediaPermission(data);
-        if (data.session) return resume(data.session);
+        if (data.session) {
+          resume(data.session);
+          if (blockId && blockDate) status('A study session is already in progress.');
+          return;
+        }
         var params = new URLSearchParams();
         if (blockId) params.set('block_id', blockId);
         if (blockDate) params.set('date', blockDate);
+        if (revision !== null && revision !== undefined) params.set('revision', revision);
         var query = params.size ? '?' + params : '';
         return api('/api/active/next' + query).then(function (next) {
           if (generation !== assignmentGeneration) return;
+          if (revision !== null && revision !== undefined &&
+              (!next.next || next.next.plan_revision !== revision)) return showChangedReview();
           if (!next.next) {
             IPA.plan = null;
             $('ipaCard').hidden = true;
@@ -377,6 +396,9 @@
             return;
           }
           renderPlan(next.next);
+          if (blockId && blockDate && next.next.plan_revision) {
+            IPA.reviewedBlock = { block_id: blockId, date: blockDate, revision: next.next.plan_revision };
+          }
           var starts = Date.parse(next.next.start_iso || '');
           if (offerBreak && next.next.date === offerBreak && starts - Date.now() >= 5 * 60 * 1000) {
             showStudyBreak();
@@ -528,22 +550,28 @@
     if (!IPA.plan || $('ipaStart').disabled || IPA.session) return;
     if ($('ipaAssignmentSelect')) $('ipaAssignmentSelect').disabled = true;
     $('ipaStart').disabled = true;
+    var reviewedBlock = IPA.reviewedBlock;
+    var plan = IPA.plan;
+    var startData = reviewedBlock ? {
+      reviewed_block: reviewedBlock,
+      if_no_active: true,
+      focus_enabled: $('ipaFocusToggle').checked
+    } : {
+      title: plan.title,
+      planned_minutes: plan.planned_minutes,
+      block_id: plan.block_id,
+      task_id: plan.task_id,
+      course: plan.course,
+      kind: plan.kind,
+      difficulty: (plan.difficulty || 'medium').toLowerCase(),
+      due_date: plan.due_date,
+      focus_enabled: $('ipaFocusToggle').checked
+    };
     api('/api/active/start', {
       method: 'POST',
-      body: JSON.stringify({
-        title: IPA.plan.title,
-        planned_minutes: IPA.plan.planned_minutes,
-        block_id: IPA.plan.block_id,
-        task_id: IPA.plan.task_id,
-        course: IPA.plan.course,
-        kind: IPA.plan.kind,
-        difficulty: (IPA.plan.difficulty || 'medium').toLowerCase(),
-        due_date: IPA.plan.due_date,
-        focus_enabled: $('ipaFocusToggle').checked
-      })
+      body: JSON.stringify(startData)
     }).then(function (data) {
       if (!data.session) throw new Error('Could not start the session.');
-      var plan = IPA.plan;
       syncMediaPermission(data);
       resume(data.session);
       if (String(data.session.task_id || '') === String(plan.task_id || '') && data.session.title === plan.title) {
@@ -556,6 +584,14 @@
       }
       status('Session started.');
     }).catch(function (err) {
+      if (reviewedBlock && err.status === 409) {
+        if (err.session) {
+          resume(err.session);
+          status('A study session is already in progress.');
+          return;
+        }
+        if (err.message === 'study_block_changed') return showChangedReview();
+      }
       if ($('ipaAssignmentSelect')) $('ipaAssignmentSelect').disabled = false;
       status(err.message, true);
     }).then(function () {
@@ -1430,7 +1466,7 @@
 
     var params = new URLSearchParams(location.search);
     requestedStudyDate = params.get('date') || '';
-    loadNext(params.get('block'), requestedStudyDate);
+    loadNext(params.get('block'), requestedStudyDate, null, params.get('revision'));
   });
 
   /* ── Self-view ────────────────────────────────────────────────────────

@@ -120,6 +120,7 @@ function updateStudyControls() {
     'finish-study', 'complete-study', 'end-study', 'cancel-finish', 'study-sign-in', 'open-study-planner']) {
     $(id).disabled = sessionBusy;
   }
+  for (const review of $('agenda-items').querySelectorAll('button')) review.disabled = sessionBusy;
 }
 
 function displayTime(seconds) {
@@ -155,10 +156,20 @@ function showAgenda(result) {
     title.textContent = item.title;
     timing.textContent = item.when + (item.done ? ' · Completed' : '');
     row.append(title, timing);
+    if (typeof item.review === 'string') {
+      const review = document.createElement('button');
+      review.type = 'button';
+      review.className = 'quiet agenda-review';
+      review.textContent = 'Review session';
+      review.setAttribute('aria-label', 'Review session for ' + item.title);
+      review.addEventListener('click', () => studyAction(() => assistant.openActive(item.review)));
+      row.append(review);
+    }
     return row;
   });
   $('agenda-items').replaceChildren(...rows);
   $('agenda-items').hidden = !rows.length;
+  updateStudyControls();
   $('agenda-planner').hidden = !result.more;
   agendaStatus(result.incomplete ? 'Some connected calendars could not refresh.' :
     rows.length ? '' : 'Nothing scheduled for today.');

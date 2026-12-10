@@ -162,6 +162,13 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
 }
 #agenda-items strong { overflow-wrap: anywhere; font-weight: 630; }
 #agenda-items span { color: var(--muted); font-size: .86rem; }
+.agenda-review {
+  grid-column: 1 / -1;
+  justify-self: start;
+  min-height: 28px;
+  padding-inline: 0;
+  color: var(--accent);
+}
 .agenda-actions:not(:has(button:not([hidden]))) { display: none; }
 #agenda-planner { color: var(--accent); }
 

@@ -432,7 +432,11 @@ function openActive() {
   });
 }
 
-function returnToActive(reload = false) {
+function returnToActive(reload = false, selection) {
+  if (selection) {
+    openPath('/active?' + new URLSearchParams(selection));
+    return;
+  }
   const url = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.getURL() : '';
   if (!reload && url && new URL(url).origin === targetOrigin() && new URL(url).pathname === '/active') showWindow();
   else openPath('/active');

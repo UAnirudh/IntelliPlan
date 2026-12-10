@@ -16,6 +16,7 @@ from flask import Flask
 from intelliplan.api.active import (
     MAX_HEARTBEAT_JUMP_SECONDS,
     ActiveDeps,
+    ActivePlan,
     create_active_blueprint,
 )
 from time_utils import utcnow
@@ -154,7 +155,7 @@ def ctx():
                 current_user_id=lambda: 7,
                 guest_session_id=lambda: None,
                 feature_enabled=lambda key: True,
-                get_plan=lambda: plan,
+                get_plan=lambda: ActivePlan(plan, "a" * 64) if plan is not None else None,
                 on_session_finished=finished.append,
             )
         )

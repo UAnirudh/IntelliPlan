@@ -1,5 +1,5 @@
 """Timeline moves retain restored plan fields and refuse stale writes."""
-from datetime import date
+from datetime import date, datetime
 import json
 
 from flask import Flask
@@ -29,6 +29,8 @@ def environment(monkeypatch):
     login = LoginManager(app)
     login.user_loader(MongoAccounts(store).get)
     app.register_blueprint(api.bp)
+    from active_glue import active_bp
+    app.register_blueprint(active_bp)
     monkeypatch.setattr(api, '_after_change', lambda uid: None)
     monkeypatch.setattr(api, '_calendar_busy', lambda day: [])
     # Moving a block requires complete calendar availability; no calendar is
@@ -59,6 +61,23 @@ def test_active_plan_reads_owner_and_codec_fields(environment):
     assert json.loads(original.schedule_data)['unknown_metadata'] == 'x' * 20000
     assert repo.active(2) is None
     assert not repo.replace(2, original, '{}')
+
+
+def test_reviewed_start_rejects_a_changed_native_plan(environment, monkeypatch):
+    browser, store, repo = environment
+    seed(store)
+    from intelliplan import scheduler_clock
+    day = "2026-09-28"
+    monkeypatch.setattr(scheduler_clock, "now_for", lambda _uid: datetime.fromisoformat(day))
+    agenda = browser.get(f"/api/scheduler/calendar?date={day}").get_json()
+    target = {"block_id": "synthetic-block", "date": day, "revision": agenda["plan_revision"]}
+    offer = browser.get("/api/active/next", query_string=target)
+    assert offer.get_json()["next"]["title"] == "Math"
+    assert offer.get_json()["next"]["plan_revision"] == target["revision"]
+    assert repo.replace_progress(1, repo.active(1), '{"synthetic-block": {"done": true}}')
+    stale = browser.post("/api/active/start", json={"reviewed_block": target})
+    assert stale.status_code == 409
+    assert stale.get_json()["error"] == "study_block_changed"
 
 
 def test_plan_replace_rejects_stale_progress_inactive_and_deleted_owner(environment):

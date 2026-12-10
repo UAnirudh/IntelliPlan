@@ -44,8 +44,12 @@ def _clean():
     TimetableSettings.query.delete()
     SavedSchedule.query.filter(SavedSchedule.user_id.isnot(None)).delete(synchronize_session=False)
     FeatureFlag.query.filter_by(key="timetable").delete()
-    delete_identities_for(User.query.filter(User.email.like("tt+%")))
-    User.query.filter(User.email.like("tt+%")).delete(synchronize_session=False)
+    users = User.query.filter(User.email.like("tt+%"))
+    user_ids = [row.id for row in users]
+    for model in (App.StudentSignal, App.ActiveSession):
+        model.query.filter(model.user_id.in_(user_ids)).delete(synchronize_session=False)
+    delete_identities_for(users)
+    users.delete(synchronize_session=False)
     db.session.commit()
 
 
@@ -578,6 +582,64 @@ def test_flag_off_404s(client):
     assert client.get("/api/today/timeline").status_code == 404
     assert client.get("/api/timetable").status_code == 404
 
+
+
+@pytest.mark.parametrize("change", ["completed", "moved", "deleted", "duplicate"])
+def test_reviewed_start_refuses_a_changed_sql_plan(client, change):
+    uid = make_user()
+    login(client, uid)
+    save_plan(uid, [block("earlier", "Earlier", 840, 865), block("selected", "Selected", 900, 940)])
+    url = f"/api/scheduler/calendar?date={MONDAY}"
+    agenda = client.get(url).get_json()
+    selected = next(item for item in agenda["items"] if item["id"] == "selected")
+    assert selected["reviewable"]
+    target = {"block_id": "selected", "date": MONDAY.isoformat(), "revision": agenda["plan_revision"]}
+    lookup = client.get("/api/active/next", query_string=target).get_json()
+    assert lookup["next"]["title"] == "Selected"
+
+    with App.app.app_context():
+        row = SavedSchedule.query.filter_by(user_id=uid, is_active=True).one()
+        data = json.loads(row.schedule_data)
+        blocks = data["schedule"][0]["blocks"]
+        if change == "completed":
+            row.progress_json = json.dumps({"selected": {"done": True}})
+        elif change == "moved":
+            blocks[1] = block("selected", "Selected", 950, 990)
+        elif change == "deleted":
+            blocks.pop()
+        else:
+            blocks.append(block("selected", "Duplicate", 1000, 1040))
+        row.schedule_data = json.dumps(data)
+        db.session.commit()
+
+    result = client.post("/api/active/start", json={"reviewed_block": target})
+    assert result.status_code == 409 and result.get_json()["error"] == "study_block_changed"
+    assert client.get("/api/active/current").get_json()["session"] is None
+    refreshed = client.get(url).get_json()
+    assert refreshed["plan_revision"] != target["revision"]
+    if change == "duplicate":
+        assert all(not item.get("reviewable") for item in refreshed["items"] if item["id"] == "selected")
+        target["revision"] = refreshed["plan_revision"]
+        assert client.post("/api/active/start", json={"reviewed_block": target}).status_code == 409
+
+
+def test_reviewed_start_uses_only_the_selected_block_and_preserves_an_active_timer(client):
+    uid = make_user()
+    login(client, uid)
+    save_plan(uid, [block("earlier", "Earlier", 840, 865), block("selected", "Selected", 900, 940)])
+    day = MONDAY.isoformat()
+    revision = client.get(f"/api/scheduler/calendar?date={day}").get_json()["plan_revision"]
+    target = {"block_id": "selected", "date": day, "revision": revision}
+    payload = {"reviewed_block": target, "title": "Forged", "block_id": "earlier", "planned_minutes": 5}
+    active = client.post("/api/active/start", json=payload)
+    assert active.status_code == 201
+    session = active.get_json()["session"]
+    assert (session["title"], session["block_id"], session["planned_minutes"]) == ("Selected", "selected", 40)
+    other = {**target, "block_id": "earlier"}
+    conflict = client.post("/api/active/start", json={"reviewed_block": other, "if_no_active": False})
+    assert conflict.status_code == 409
+    assert conflict.get_json()["session"]["id"] == session["id"]
+    assert client.get("/api/active/current").get_json()["session"]["title"] == "Selected"
 
 
 def test_scheduler_calendar_uses_saved_plan_and_availability(client, monkeypatch):
