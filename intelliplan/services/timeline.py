@@ -181,7 +181,7 @@ def build_timeline(
             "end_minute": span[1],
             "label": f"{_fmt12(span[0])} – {_fmt12(span[1])}",
             "movable": not is_break,
-            "done": _completed(block, progress, index),
+            "done": block_completed(block, progress, index),
             "conflict": bool(block.get("conflict")),
         })
 
@@ -243,7 +243,7 @@ def build_timeline(
     return payload
 
 
-def _completed(block, progress, index):
+def block_completed(block, progress, index):
     state = (progress or {}).get(block_key(block, index))
     return bool(block.get("done") or state is True or (isinstance(state, Mapping) and state.get("done")))
 
@@ -258,7 +258,7 @@ def tomorrow_exams(day, schedule_data, progress):
             if block.get("kind") not in ("exam", "test") or block.get("due_date") != tomorrow:
                 continue
             span = _block_minutes(block)
-            if span is None or _completed(block, progress, index):
+            if span is None or block_completed(block, progress, index):
                 continue
             title = block.get("parent_title") or block.get("assignment") or "Exam"
             task_id = str(block.get("task_id") or title)

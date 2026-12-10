@@ -12,6 +12,7 @@ const PAGE_URL = pathToFileURL(PAGE_PATH).href;
 const BAR_PATH = path.join(__dirname, 'study-assistant-bar.html');
 const BAR_URL = pathToFileURL(BAR_PATH).href;
 const ACTIVE_API = '/api/active';
+const TIMELINE_MOVE_API = '/api/today/timeline/move';
 const HEARTBEAT_MS = 20_000;
 const AUDIO_LIMIT = 2 * 1024 * 1024;
 const IMAGE_LIMIT = 2 * 1024 * 1024;
@@ -56,8 +57,8 @@ function makeStudyAssistant({
     const { workArea } = display;
     const centerX = anchorX ?? workArea.x + workArea.width / 2;
     const compact = mode === 'bar';
-    const width = Math.min(compact ? 246 : 426, workArea.width);
-    const panelHeights = { compact: 536, session: 570, expanded: 650 };
+    const width = Math.min(compact ? 246 : 390, workArea.width);
+    const panelHeights = { compact: 510, session: 550, expanded: 620 };
     const height = Math.min(compact ? 40 : panelHeights[layout] || panelHeights.compact, workArea.height);
     return {
       x: Math.round(Math.min(workArea.x + workArea.width - width,
@@ -222,7 +223,10 @@ function makeStudyAssistant({
       }
       if (response.status === 401) return { error: 'Sign in to IntelliPlan and try again.', signIn: true };
       const error = text(data?.message || data?.reply, 450);
-      return { error: error || 'IntelliPlan could not complete that request. Try again.' };
+      return { error: error || 'IntelliPlan could not complete that request. Try again.',
+        ...(pathname === TIMELINE_MOVE_API && {
+          unsaved: data?.saved === false, stale: data?.error_code === 'move_review_changed',
+        }) };
     } catch {
       return { error: 'Could not reach IntelliPlan. Check your connection and try again.' };
     }
@@ -377,6 +381,7 @@ function makeStudyAssistant({
     if (data.status !== 'ok' || !/^\d{4}-\d{2}-\d{2}$/.test(data.date) || !Array.isArray(data.items)) {
       return { error: 'IntelliPlan could not read today’s schedule.' };
     }
+    const moveZone = data.supports_reviewed_move === true ? text(data.move_timezone_label, 64).trim() : '';
     const items = [];
     for (const item of data.items) {
       const fallback = agendaTitles.get(item?.kind);
@@ -389,7 +394,8 @@ function makeStudyAssistant({
           typeof item.id === 'string' && item.id.trim() === item.id && item.id.length > 0 &&
           item.id.length <= 64 && typeof data.plan_revision === 'string' && /^[a-f0-9]{64}$/.test(data.plan_revision)) {
         row.review = randomUUID();
-        reviews.set(row.review, { block: item.id, date: data.date, revision: data.plan_revision });
+        reviews.set(row.review, { block: item.id, date: data.date, revision: data.plan_revision,
+          moveZone });
       }
       items.push(row);
       if (items.length > AGENDA_LIMIT) break;
@@ -440,9 +446,95 @@ function makeStudyAssistant({
         !startData(next)) return changedStudyBlock();
 
     offer.canStart = current.supports_atomic_start === true && current.session === null;
+    offer.moveZone = current.session === null ? selection.moveZone : '';
     return { review: { title: text(next.title, 512), course: text(next.course, 256),
-      minutes: next.planned_minutes, time: text(next.time_slot, 80), canStart: offer.canStart },
+      minutes: next.planned_minutes, time: text(next.time_slot, 80),
+      canStart: offer.canStart, moveZone: offer.moveZone },
     ...(current.session?.title ? { view: activeView(current.session) } : {}) };
+  });
+
+  function reviewedMoveOffer(state, review) {
+    const offer = state.reviewedOffer;
+    return offer?.moveZone && offer.review === review && state.window.isFocused() ? offer : null;
+  }
+
+  function postMove(state, payload) {
+    return api(state, TIMELINE_MOVE_API, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+  }
+
+  localHandler('preview-move', async (state, input) => {
+    const offer = reviewedMoveOffer(state, input?.review);
+    if (!offer || studyRequestPending) return { error: 'Review a study session in Today before moving it.' };
+    const { block, date, revision } = offer.selection;
+    offer.move = null;
+    if (typeof input.start !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.start)) {
+      return { error: 'Choose a start time for today.' };
+    }
+    const payload = { block_id: block, date, start: input.start, expected_plan_revision: revision,
+      expected_timezone_label: offer.moveZone };
+    const lookup = {};
+    offer.moveLookup = lookup;
+    const { signal } = state.lifecycle;
+    const result = await postMove(state, { ...payload, preview: true });
+    if (signal.aborted || state.reviewedOffer !== offer || offer.moveLookup !== lookup) return {};
+    if (result.error) return { ...result, refreshAgenda: result.stale === true };
+    const summary = text(result.summary, 450);
+    if (result.preview !== true || result.saved !== false || !summary) {
+      return { error: 'IntelliPlan could not check this time.' };
+    }
+    if (result.allowed !== true) return { denied: summary };
+    if (result.reviewed?.block_id !== block || result.reviewed.date !== date ||
+        result.reviewed.plan_revision !== revision || result.reviewed.timezone_label !== offer.moveZone ||
+        result.block?.start !== input.start) {
+      return { error: 'Refresh IntelliPlan before moving this session.' };
+    }
+    offer.move = { payload, reviewed: result.reviewed };
+    return { summary };
+  });
+
+  localHandler('cancel-move', (state, review) => {
+    const offer = state.reviewedOffer;
+    if (offer?.review !== review) return;
+    offer.moveLookup = null;
+    offer.move = null;
+  });
+
+  localHandler('confirm-move', async (state, review) => {
+    const offer = reviewedMoveOffer(state, review);
+    if (!offer?.move || studyRequestPending) {
+      return { error: 'Check the new time before moving this session.' };
+    }
+    const { payload, reviewed } = offer.move;
+    state.reviewedOffer = null;
+    state.startOffer = null;
+    const reviews = state.agendaReviews;
+    reviews.clear();
+    studyRequestPending = true;
+    const { signal } = state.lifecycle;
+    try {
+      const current = await api(state, ACTIVE_API + '/current');
+      if (signal.aborted) return {};
+      if (current.error) return { ...current, refreshAgenda: true };
+      if (current.session !== null) {
+        return { error: 'An Active Study session started. Finish it before moving a study block.',
+          refreshAgenda: true, refresh: true };
+      }
+      if (state.agendaReviews !== reviews || !state.window.isFocused()) {
+        return { error: 'Open Today and review the new time again.', refreshAgenda: true };
+      }
+      const result = await postMove(state, { ...payload, reviewed, preview: false });
+      if (result.signIn || result.unsaved) return { ...result, refreshAgenda: true, refresh: true };
+      const label = text(result.block?.label, 80);
+      if (result.saved !== true || result.block?.start !== payload.start || !label) {
+        return { error: 'IntelliPlan could not confirm the move. Check the refreshed schedule before trying again.',
+          refreshAgenda: true, refresh: true };
+      }
+      return { notice: 'Session moved to ' + label + '.', refreshAgenda: true, refresh: true };
+    } finally {
+      studyRequestPending = false;
+    }
   });
 
   localHandler('start-reviewed-study', async (state, review) => {
@@ -610,8 +702,9 @@ function makeStudyAssistant({
     const { signal } = state.lifecycle;
     const result = await handoff();
     if (result.error || signal.aborted) return result;
+    const target = selection && { block: selection.block, date: selection.date, revision: selection.revision };
     dismiss();
-    openActive(result.managed, selection);
+    openActive(result.managed, target);
     return {};
   });
   localHandler('tutor', () => { dismiss(); openTutor(); });

@@ -68,8 +68,12 @@ def test_reviewed_start_rejects_a_changed_native_plan(environment, monkeypatch):
     seed(store)
     from intelliplan import scheduler_clock
     day = "2026-09-28"
-    monkeypatch.setattr(scheduler_clock, "now_for", lambda _uid: datetime.fromisoformat(day))
+    # This native-plan fixture has no SQL account settings. Stub the account
+    # clock's inputs so the agenda still uses the real request-local clock.
+    monkeypatch.setattr(scheduler_clock, "timezone_for", lambda _uid: ("UTC", 0))
+    monkeypatch.setattr(scheduler_clock, "utcnow", lambda: datetime.fromisoformat(day))
     agenda = browser.get(f"/api/scheduler/calendar?date={day}").get_json()
+    assert agenda["supports_reviewed_move"] is True and agenda["move_timezone_label"] == "UTC"
     target = {"block_id": "synthetic-block", "date": day, "revision": agenda["plan_revision"]}
     offer = browser.get("/api/active/next", query_string=target)
     assert offer.get_json()["next"]["title"] == "Math"

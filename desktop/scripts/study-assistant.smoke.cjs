@@ -22,6 +22,7 @@ const received = [];
 const studyWrites = [];
 const reminderReads = [];
 const agendaReads = [];
+const moveRequests = [];
 const guard = [
   'import json, sys',
   'from flask import Flask',
@@ -34,6 +35,8 @@ const guard = [
 let active;
 let concurrentStart = false;
 let supportsAtomicStart = true;
+let supportsReviewedMove = false;
+let moveOutcome = 'warning';
 let planState = 'next';
 let finishResponse = 'confirmed';
 let agendaState = 'partial';
@@ -88,6 +91,7 @@ const server = http.createServer(async (req, res) => {
     if (agendaState === 'unavailable') return send(503, { message: 'Synthetic calendar unavailable.' });
     if (agendaState === 'signed-out') return send(401, { error: 'sign_in_required' });
     return send(200, { status: 'ok', date: '2026-12-06', plan_revision: currentAgendaRevision,
+      supports_reviewed_move: supportsReviewedMove, move_timezone_label: 'America/Los_Angeles',
       calendar_unavailable: agendaState === 'partial', items: agendaState === 'empty' ? [] : agendaItems,
       exams: [{ title: 'Synthetic unused exam' }] });
   }
@@ -135,6 +139,32 @@ const server = http.createServer(async (req, res) => {
     return send(200, { text: 'Explain the synthetic parabola.' });
   }
   const body = JSON.parse(raw.toString('utf8'));
+  if (req.url === '/api/today/timeline/move') {
+    moveRequests.push(body);
+    if (body.expected_plan_revision !== currentAgendaRevision || moveOutcome === 'stale') {
+      return send(409, { message: 'This study block changed. Review the updated schedule.',
+        error_code: 'move_review_changed', saved: false });
+    }
+    if (moveOutcome === 'unavailable') {
+      return send(503, { message: 'Calendar availability could not be checked.', saved: false });
+    }
+    const block = { start: body.start, label: '3:00 PM – 3:25 PM' };
+    const reviewed = { block_id: selectedStudy.block_id, date: selectedStudy.date,
+      plan_revision: currentAgendaRevision, timezone_label: 'America/Los_Angeles', marker: 'server-owned-review-payload' };
+    if (body.preview === true) {
+      const allowed = moveOutcome !== 'denied';
+      return send(200, { preview: true, saved: false, allowed, reviewed, block,
+        summary: allowed ? 'Moves to 3:00 PM – 3:25 PM. It overlaps a busy time on your calendar.' :
+          'That would overlap another study block.' });
+    }
+    if (moveOutcome === 'uncertain') {
+      return send(500, { message: 'Synthetic response lost' });
+    }
+    selectedStudy.time_slot = block.label;
+    agendaItems[2].label = block.label;
+    currentAgendaRevision = '4'.repeat(64);
+    return send(200, { saved: true, block });
+  }
   if (req.url === '/api/active/start') {
     studyWrites.push({ route: 'start', body });
     if (body.reviewed_block && (body.reviewed_block.block_id !== selectedStudy.block_id ||
@@ -185,10 +215,15 @@ async function until(f, description) {
 async function click(window, selector) {
   window.focus();
   const contents = window.webContents;
-  const point = await contents.executeJavaScript(
-    '(function() { const target = document.querySelector(' + JSON.stringify(selector) + ');' +
-    'target.scrollIntoView({ block: "nearest" }); const r = target.getBoundingClientRect();' +
-    'return { x: Math.floor(r.x + r.width / 2), y: Math.floor(r.y + r.height / 2) }; })()');
+  const point = await until(() => contents.executeJavaScript(
+    '(async () => { const target = document.querySelector(' + JSON.stringify(selector) + ');' +
+    'if (!document.hasFocus() || !target || target.disabled || target.closest("[hidden]")) return null;' +
+    'target.scrollIntoView({ block: "nearest" });' +
+    'await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));' +
+    'const r = target.getBoundingClientRect();' +
+    'const x = Math.floor(r.x + r.width / 2); const y = Math.floor(r.y + r.height / 2);' +
+    'return target.contains(document.elementFromPoint(x, y)) ? { x, y } : null; })()'
+  ), 'a focused and hit-testable ' + selector);
   contents.sendInputEvent({ type: 'mouseMove', ...point });
   contents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point });
   contents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point });
@@ -226,6 +261,108 @@ function workingSet() {
   return Math.round(kilobytes / 1024) + ' MiB';
 }
 
+async function checkOverlayMove(reviewPanel) {
+  const initialRevision = currentAgendaRevision;
+  const priorWrites = studyWrites.length;
+  assert.ok((await script(reviewPanel, 'window.studyAssistant.previewMove("synthetic-class-id", "15:00")')).error);
+  assert.ok((await script(reviewPanel, 'window.studyAssistant.confirmMove("selected & block")')).error);
+  assert.equal(moveRequests.length, 0, 'raw calendar and plan identifiers cannot access the move API');
+  const reloadToday = async () => {
+    await click(reviewPanel, '#show-agenda');
+    await until(async () => !(await shownControl(reviewPanel, 'today-agenda')), 'close Today after move review');
+    await click(reviewPanel, '#show-agenda');
+    await until(() => shownControl(reviewPanel, 'agenda-items'), 'reopen Today for move review');
+  };
+  await click(reviewPanel, '.agenda-review');
+  await until(() => shownControl(reviewPanel, 'study-review'), 'review with older server');
+  assert.equal(await shownControl(reviewPanel, 'begin-study-move'), false, 'requires advertised reviewed-move support');
+  supportsReviewedMove = true;
+  await reloadToday();
+  const beginMove = async () => {
+    await click(reviewPanel, '.agenda-review');
+    await until(async () => (await shownControl(reviewPanel, 'study-review')) &&
+      (await shownControl(reviewPanel, 'begin-study-move')), 'Reschedule available');
+    await click(reviewPanel, '#begin-study-move');
+    await until(() => shownControl(reviewPanel, 'study-move'), 'same-day time entry');
+    assert.equal(await script(reviewPanel, 'document.activeElement.id'), 'study-move-time');
+  };
+  const setMoveTime = async time => {
+    await script(reviewPanel, '(() => { const input = document.querySelector("#study-move-time"); input.value = ' +
+      JSON.stringify(time) + '; input.dispatchEvent(new Event("input")); })()');
+  };
+  await beginMove();
+  assert.match(await readText(reviewPanel, '#study-move-scope'), /another day/);
+  assert.match(await readText(reviewPanel, '#study-move-zone'), /America\/Los_Angeles/);
+  await setMoveTime('15:00');
+  await captureForReview(reviewPanel, 'study-move-time.png');
+  moveOutcome = 'denied';
+  await click(reviewPanel, '#preview-study-move');
+  await until(async () => /overlap another study block/.test(await readText(reviewPanel, '#study-move-status')),
+    'hard conflict shown');
+  assert.equal(await shownControl(reviewPanel, 'confirm-study-move'), false);
+  moveOutcome = 'unavailable';
+  await click(reviewPanel, '#preview-study-move');
+  await until(async () => /Calendar availability/.test(await readText(reviewPanel, '#study-move-status')),
+    'provider unavailable');
+  assert.equal(await shownControl(reviewPanel, 'confirm-study-move'), false);
+
+  moveOutcome = 'warning';
+  await click(reviewPanel, '#preview-study-move');
+  await until(() => shownControl(reviewPanel, 'confirm-study-move'), 'warning can be reviewed');
+  assert.match(await readText(reviewPanel, '#study-move-status'), /overlaps a busy time/);
+  assert.equal(await script(reviewPanel, 'document.activeElement.id'), 'confirm-study-move');
+  await captureForReview(reviewPanel, 'study-move-preview.png');
+  await script(reviewPanel, 'document.getElementById("confirm-study-move").click()');
+  assert.ok(moveRequests.every(request => request.preview === true), 'review and synthetic click write nothing');
+  await setMoveTime('15:10');
+  assert.equal(await shownControl(reviewPanel, 'confirm-study-move'), false, 'editing the time cancels its review');
+  reviewPanel.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  await until(async () => !(await shownControl(reviewPanel, 'study-move')), 'Escape cancels time change');
+  assert.equal(await script(reviewPanel, 'document.activeElement.id'), 'begin-study-move');
+  await click(reviewPanel, '#cancel-study-review');
+  await until(() => shownControl(reviewPanel, 'agenda-items'), 'Today after canceling the review');
+
+  await beginMove();
+  await setMoveTime('15:00');
+  await click(reviewPanel, '#preview-study-move');
+  await until(() => shownControl(reviewPanel, 'confirm-study-move'), 'review before stale confirmation');
+  moveOutcome = 'stale';
+  await click(reviewPanel, '#confirm-study-move');
+  await until(async () => (await shownControl(reviewPanel, 'agenda-items')) &&
+    /block changed/.test(await readText(reviewPanel, '#study-status')), 'stale confirmation reloads Today');
+
+  moveOutcome = 'uncertain';
+  await beginMove();
+  await setMoveTime('15:00');
+  await click(reviewPanel, '#preview-study-move');
+  await until(() => shownControl(reviewPanel, 'confirm-study-move'), 'review before an uncertain confirmation');
+  await click(reviewPanel, '#confirm-study-move');
+  await until(async () => (await shownControl(reviewPanel, 'agenda-items')) &&
+    /could not confirm the move/.test(await readText(reviewPanel, '#study-status')), 'unknown outcome refreshes Today');
+
+  moveOutcome = 'warning';
+  await beginMove();
+  await setMoveTime('15:00');
+  await click(reviewPanel, '#preview-study-move');
+  await until(() => shownControl(reviewPanel, 'confirm-study-move'), 'review before successful confirmation');
+  await click(reviewPanel, '#confirm-study-move');
+  await until(async () => /Session moved to 3:00 PM/.test(await readText(reviewPanel, '#study-status')) &&
+    /3:00 PM/.test(await readText(reviewPanel, '#agenda-items')), 'confirmed time and refreshed Today');
+  await until(() => script(reviewPanel, 'document.activeElement.id === "agenda-date"'),
+    'focus returns to Today after confirming');
+  const confirms = moveRequests.filter(request => request.preview === false);
+  assert.equal(confirms.length, 3, 'one request for each explicit confirmation');
+  assert.deepEqual(confirms.at(-1), {
+    block_id: selectedStudy.block_id, date: selectedStudy.date, start: '15:00',
+    expected_plan_revision: initialRevision, expected_timezone_label: 'America/Los_Angeles',
+    reviewed: { block_id: selectedStudy.block_id, date: selectedStudy.date,
+      plan_revision: initialRevision, timezone_label: 'America/Los_Angeles', marker: 'server-owned-review-payload' },
+    preview: false,
+  });
+  assert.equal(studyWrites.length, priorWrites, 'rescheduling writes no timer state');
+  console.log('PASS same-day study move, capability gate, conflicts, calendar warning, cancel, and stale review');
+}
+
 async function main() {
   const origin = await new Promise(resolve => {
     server.listen(0, '127.0.0.1', () => resolve('http://127.0.0.1:' + server.address().port));
@@ -245,6 +382,17 @@ async function main() {
     openApp: () => opened.push('app'),
     hideBar: () => assistant.setBar(false),
   });
+  if (process.argv.includes('--study-move-only')) {
+    active = null;
+    agendaState = 'complete';
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'move panel');
+    await click(panel, '#show-agenda');
+    await until(() => shownControl(panel, 'agenda-items'), 'Today before move');
+    await checkOverlayMove(panel);
+    tray.destroy();
+    return;
+  }
   assert.equal(BrowserWindow.getAllWindows().length, 0, 'tray-only creates no renderer');
   await pause(750);
   console.log('MEMORY tray only: ' + workingSet());
@@ -313,6 +461,8 @@ async function main() {
   assert.equal(await shownControl(panel, 'start-study'), true);
   assert.equal(await script(panel, 'document.querySelector("#open-active").classList.contains("quiet")'), true);
   const normalBounds = panel.getBounds();
+  const readViewport = () => script(panel, '({ width: innerWidth, height: innerHeight })');
+  const normalViewport = await readViewport();
   assert.deepEqual(agendaReads, [], 'opening the panel does not fetch the agenda');
   await click(panel, '#show-agenda');
   await until(() => shownControl(panel, 'agenda-items'), 'Today agenda populated');
@@ -350,6 +500,10 @@ async function main() {
     true, 'Send fits in the small window alongside the question field');
   await captureForReview(panel, 'study-assistant-small.png');
   panel.setBounds(normalBounds);
+  await until(async () => {
+    const { width, height } = await readViewport();
+    return Math.abs(width - normalViewport.width) <= 2 && Math.abs(height - normalViewport.height) <= 2;
+  }, 'renderer restores normal viewport at native DPI');
   agendaState = 'unavailable';
   await click(panel, '#show-agenda');
   await until(() => shownControl(panel, 'agenda-retry'), 'Today agenda retry');
@@ -606,7 +760,11 @@ async function main() {
   }, 'locally cropped pointer screenshot');
   assert.equal(received.length, 2, 'capture, crop and restore stay on device until Send');
   await click(panel, '#send');
-  await until(() => received.some(call => call.route === 'vision'), 'vision request');
+  try {
+    await until(() => received.some(call => call.route === 'vision'), 'vision request');
+  } catch (error) {
+    throw new Error(error.message + ': ' + (await readText(panel, '#status') || 'the composer reported no status'));
+  }
   const vision = received.find(call => call.route === 'vision').body;
   assert.equal(vision.source, 'tab_snapshot');
   assert.equal(vision.image_mime, 'image/jpeg');
@@ -699,7 +857,7 @@ async function main() {
     await click(reviewPanel, '.agenda-review');
     await until(() => shownControl(reviewPanel, 'study-review'), 'selected study confirmation');
     assert.equal(await readText(reviewPanel, '#study-review-title'), selectedStudy.title);
-    assert.match(await readText(reviewPanel, '#study-review-info'), /25 min.*11:30 AM/);
+    assert.ok((await readText(reviewPanel, '#study-review-info')).includes('25 min · ' + selectedStudy.time_slot));
     assert.equal(await shownControl(reviewPanel, 'start-study'), false, 'the unrelated Start is hidden during review');
     assert.equal(await shownControl(reviewPanel, 'open-active'), false, 'review presents one Active Study handoff');
     assert.equal(await shownControl(reviewPanel, 'open-reviewed-study'), true);
@@ -708,6 +866,7 @@ async function main() {
   supportsAtomicStart = false;
   await reviewSelected();
   assert.equal(await shownControl(reviewPanel, 'start-reviewed-study'), false, 'unsupported server hides Start');
+  assert.equal(await shownControl(reviewPanel, 'begin-study-move'), false, 'unsupported server hides Reschedule');
   reviewPanel.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
   await until(async () => !(await shownControl(reviewPanel, 'study-review')), 'Escape cancels selected review');
   assert.equal(await script(reviewPanel, 'document.activeElement.classList.contains("agenda-review")'), true);
@@ -762,6 +921,8 @@ async function main() {
   await until(async () => !assistant.hasManagedSession() && (await shownControl(reviewPanel, 'agenda-items')),
     'finished selected session');
   assert.equal(opened.some(entry => entry.block), false);
+
+  await checkOverlayMove(reviewPanel);
 
   const handoffWrites = studyWrites.length;
   await reviewSelected();

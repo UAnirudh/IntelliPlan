@@ -28,10 +28,10 @@ def timezone_for(user_id=None):
     return zone, offset
 
 
-def now_for(user_id=None, *, utc: datetime | None = None):
+def now_for(user_id=None, *, utc: datetime | None = None, clock_timezone=None):
     if utc is None and has_request_context():
         if not hasattr(g, '_scheduler_utc_now'):
             g._scheduler_utc_now = utcnow()
         utc = g._scheduler_utc_now
-    zone, offset = timezone_for(user_id)
+    zone, offset = clock_timezone if clock_timezone is not None else timezone_for(user_id)
     return to_local(utc if utc is not None else utcnow(), zone, offset)

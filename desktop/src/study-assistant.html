@@ -68,18 +68,31 @@
   </section>
 
   <section class="agenda" id="today-agenda" aria-labelledby="agenda-date" hidden>
-    <h2 id="agenda-date">Today’s schedule</h2>
+    <h2 id="agenda-date" tabindex="-1">Today’s schedule</h2>
     <p id="agenda-status" role="status" hidden></p>
     <ul id="agenda-items" tabindex="0" aria-label="Scheduled items" hidden></ul>
     <section id="study-review" aria-labelledby="study-review-heading" hidden>
       <h3 id="study-review-heading" tabindex="-1">Review study session</h3>
       <strong id="study-review-title"></strong>
       <p id="study-review-info" class="muted"></p>
-      <div class="agenda-actions">
+      <div id="study-review-actions" class="agenda-actions">
         <button id="start-reviewed-study" type="button" class="primary" hidden>Start this session</button>
         <button id="open-reviewed-study" type="button">Open Active Study</button>
+        <button id="begin-study-move" type="button" hidden>Reschedule</button>
         <button id="cancel-study-review" type="button" class="quiet">Cancel</button>
       </div>
+      <form id="study-move" hidden>
+        <label for="study-move-time">New start time today</label>
+        <input type="time" id="study-move-time" required aria-describedby="study-move-zone study-move-scope">
+        <p id="study-move-zone" class="muted"></p>
+        <p id="study-move-scope" class="muted">Keeps the session length. Open Planner to choose another day.</p>
+        <p id="study-move-status" role="status" hidden></p>
+        <div class="agenda-actions">
+          <button id="preview-study-move" type="submit">Check time</button>
+          <button id="confirm-study-move" type="button" class="primary" hidden>Move session</button>
+          <button id="cancel-study-move" type="button" class="quiet">Back</button>
+        </div>
+      </form>
     </section>
     <div class="agenda-actions">
       <button id="agenda-retry" type="button" hidden>Try again</button>

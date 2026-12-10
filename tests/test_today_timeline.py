@@ -46,7 +46,7 @@ def _clean():
     FeatureFlag.query.filter_by(key="timetable").delete()
     users = User.query.filter(User.email.like("tt+%"))
     user_ids = [row.id for row in users]
-    for model in (App.StudentSignal, App.ActiveSession):
+    for model in (App.StudentSignal, App.ActiveSession, App.UserStreak):
         model.query.filter(model.user_id.in_(user_ids)).delete(synchronize_session=False)
     delete_identities_for(users)
     users.delete(synchronize_session=False)
@@ -385,6 +385,131 @@ def test_preview_then_commit(client):
     assert done["timeline"]["items"][0]["id"] == "b2"
 
 
+
+
+def reviewed_move(client, monkeypatch, uid, *, day=MONDAY, local_now=None, block_id="b1"):
+    from intelliplan import scheduler_clock
+
+    login(client, uid)
+    monkeypatch.setattr(scheduler_clock, "utcnow", lambda: local_now or datetime.combine(day, datetime.min.time()))
+    agenda = client.get("/api/scheduler/calendar").get_json()
+    assert agenda["date"] == day.isoformat() and agenda["supports_reviewed_move"] is True
+    return {"block_id": block_id, "date": agenda["date"], "start": "15:00",
+            "expected_plan_revision": agenda["plan_revision"],
+            "expected_timezone_label": agenda["move_timezone_label"]}
+
+
+@pytest.mark.parametrize("change", ["none", "progress", "busy", "unavailable", "active"])
+def test_reviewed_move_requires_confirmation_and_rechecks_state(client, monkeypatch, change):
+    uid = make_user()
+    save_plan(uid, [block("b1", "Essay", 960, 990), block("b2", "Reading", 1050, 1090)])
+    move = reviewed_move(client, monkeypatch, uid)
+    url = "/api/today/timeline/move"
+    add_class(client, start="14:30", end="15:00")
+    blocked = client.post(url, json={**move, "start": "14:45", "preview": True}).get_json()
+    assert blocked["allowed"] is False and blocked["conflicts"][0]["kind"] == "class"
+    monkeypatch.setattr(App, "_calendar_busy_by_date", lambda *a, **k: {MONDAY: [(900, 920)]})
+    preview = client.post(url, json={**move, "preview": True}).get_json()
+    assert preview["allowed"] is True and preview["saved"] is False
+    assert preview["warnings"][0]["kind"] == "busy"
+    assert preview["reviewed"]["plan_revision"] == move["expected_plan_revision"]
+    assert client.post(url, json=move).status_code == 409
+    assert client.post(url, json={**move, "start": "15:15", "reviewed": preview["reviewed"]}).status_code == 409
+    assert [_minute(item["start_iso"]) for item in saved_blocks(uid)] == [960, 1050]
+
+    if change == "progress":
+        with App.app.app_context():
+            row = SavedSchedule.query.filter_by(user_id=uid, is_active=True).first()
+            row.progress_json = json.dumps({"b1": {"done": True}})
+            db.session.commit()
+    elif change == "busy":
+        monkeypatch.setattr(App, "_calendar_busy_by_date", lambda *a, **k: {})
+    elif change == "unavailable":
+        def unavailable(*args, require_complete=False, **kwargs):
+            if require_complete:
+                raise App.CalendarUnavailable(("google",))
+            return {}
+        monkeypatch.setattr(App, "_calendar_busy_by_date", unavailable)
+    elif change == "active":
+        started = client.post("/api/active/start", json={
+            "title": "Synthetic Essay", "planned_minutes": 30, "block_id": "b1"})
+        assert started.status_code == 201
+
+    confirm = {**move, "reviewed": preview["reviewed"]}
+    result = client.post(url, json=confirm)
+    if change == "none":
+        assert result.status_code == 200 and result.get_json()["saved"] is True
+        assert [_minute(item["start_iso"]) for item in saved_blocks(uid)] == [900, 1050]
+        assert saved_blocks(uid)[0]["duration_minutes"] == 30
+        assert client.post(url, json=confirm).status_code == 409
+    else:
+        assert result.status_code == (503 if change == "unavailable" else 409)
+        assert result.get_json()["saved"] is False
+        assert [_minute(item["start_iso"]) for item in saved_blocks(uid)] == [960, 1050]
+
+
+@pytest.mark.parametrize("case", ["unplaced", "break", "completed", "fallback",
+                                  "duplicate", "duplicate_day", "unknown"])
+def test_reviewed_move_only_targets_a_unique_unfinished_scheduled_study_block(client, monkeypatch, case):
+    uid = make_user()
+    block_id = "idx-0" if case in ("fallback", "duplicate") else "b1"
+    work = block(block_id, "Essay", 960, 990)
+    if case == "unplaced":
+        work["unplaced"] = True
+    if case == "break":
+        work["is_break"] = True
+    if case in ("fallback", "duplicate"):
+        del work["block_id"]
+    blocks = [work, block(block_id, "Duplicate", 1050, 1090)] if case == "duplicate" else [work]
+    save_plan(uid, blocks, progress={"b1": True} if case == "completed" else None)
+    if case == "duplicate_day":
+        with App.app.app_context():
+            row = SavedSchedule.query.filter_by(user_id=uid, is_active=True).first()
+            plan = json.loads(row.schedule_data)
+            plan["schedule"].insert(0, {"date": f"{MONDAY}T00:00:00", "blocks": [None]})
+            row.schedule_data = json.dumps(plan)
+            db.session.commit()
+    move = reviewed_move(client, monkeypatch, uid, block_id="external-event" if case == "unknown" else block_id)
+    response = client.post("/api/today/timeline/move", json={**move, "preview": True})
+    assert response.status_code == 409 and response.get_json()["error_code"] == "move_review_changed"
+
+
+def test_reviewed_move_uses_same_account_day_as_agenda_and_rejects_past_time(client, monkeypatch):
+    uid = make_user()
+    with App.app.app_context():
+        db.session.add(App.UserStreak(user_id=uid, timezone="America/Los_Angeles"))
+        db.session.commit()
+    day = date(2026, 12, 6)
+    save_plan(uid, [block("b1", "Essay", 1430, 1435, day=day)], day=day)
+    # Monday 04:00 UTC is Sunday 20:00 in the account zone. Desktop sends no device zone.
+    move = reviewed_move(client, monkeypatch, uid, day=day, local_now=datetime(2026, 12, 7, 4))
+    url = "/api/today/timeline/move"
+    assert client.post(url, json={**move, "preview": True}).status_code == 422
+    move.update(start="22:00", preview=True)
+    preview = client.post(url, json=move).get_json()
+    assert move["expected_timezone_label"] == "America/Los_Angeles"
+    assert preview["reviewed"]["timezone"] == preview["reviewed"]["timezone_label"] == "America/Los_Angeles"
+    assert preview["allowed"] is True
+    utc_agenda = client.get("/api/scheduler/calendar", headers={"X-Timezone": "UTC"}).get_json()
+    assert utc_agenda["date"] == "2026-12-07" and utc_agenda["move_timezone_label"] == "UTC"
+    for zone in ("UTC", "America/Vancouver"):
+        rejected = client.post(url, json=move, headers={"X-Timezone": zone})
+        assert rejected.status_code == 409
+        assert "time zone changed" in rejected.get_json()["message"]
+
+
+def test_reviewed_move_rejects_a_dst_gap_in_account_zone(client, monkeypatch):
+    uid = make_user()
+    with App.app.app_context():
+        db.session.add(App.UserStreak(user_id=uid, timezone="America/Nuuk"))
+        db.session.commit()
+    # Nuuk skipped 22:00–23:00 local on this date. Both proposed endpoints
+    # are valid wall times, but the elapsed time is an hour shorter.
+    day = date(2023, 3, 25)
+    save_plan(uid, [block("b1", "Essay", 360, 480, day=day)], day=day)
+    move = reviewed_move(client, monkeypatch, uid, day=day, local_now=datetime(2023, 3, 25, 18))
+    result = client.post("/api/today/timeline/move", json={**move, "start": "21:30", "preview": True})
+    assert result.status_code == 422 and result.get_json()["error_code"] == "invalid_local_time"
 
 
 def test_assigning_time_to_unplaced_work_requires_review_and_marks_it_placed(client, monkeypatch):

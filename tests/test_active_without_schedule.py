@@ -337,7 +337,7 @@ def test_native_plan_reads_do_not_mutate_reused_schedule(client, student, monkey
     from types import SimpleNamespace
 
     plan = {'schedule': [{'date': '2026-11-28', 'blocks': [block(block_id='first')]}]}
-    row = SimpleNamespace(schedule_data=plan, progress_json={'first': {'done': True}})
+    row = SimpleNamespace(id=100, schedule_data=plan, progress_json={'first': {'done': True}})
     monkeypatch.setitem(App.app.extensions, 'schedule_plan_repository', SimpleNamespace(active=lambda uid: row))
     first = client.get('/api/active/next?date=2026-11-28').get_json()
     assert first['next'] is None

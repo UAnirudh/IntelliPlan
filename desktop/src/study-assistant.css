@@ -17,15 +17,15 @@ body {
 }
 
 p, h1, h2, h3 { margin: 0; }
-h1 { font-size: 1.31rem; font-weight: 670; line-height: 1.2; letter-spacing: -.025em; }
-h2 { font-size: 1.08rem; font-weight: 670; }
+h1 { font-size: .84rem; font-weight: 550; line-height: 1.2; color: var(--muted); }
+h2 { font-size: 1rem; font-weight: 650; }
 .muted { color: var(--muted); }
 
 button {
   min-height: 32px;
   padding: 4px 9px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--surface);
   font-weight: 620;
   text-align: left;
@@ -58,25 +58,29 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
   gap: 8px;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 15px;
+  min-height: 52px;
+  margin: 0 14px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--line);
   -webkit-app-region: drag;
 }
-.titlebar p { margin-bottom: 1px; color: var(--muted); font-size: .82rem; font-weight: 600; }
+.titlebar p { color: var(--ink); font-size: 1rem; font-weight: 660; }
 .titlebar-actions, .app-title { display: flex; align-items: center; gap: 6px; }
 .titlebar-actions { flex-shrink: 0; }
-.app-title { min-width: 0; gap: 9px; }
+.app-title { min-width: 0; gap: 8px; }
+.app-title > div { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; }
 .app-mark {
   display: grid;
-  width: 35px;
-  height: 35px;
+  width: 24px;
+  height: 24px;
   place-items: center;
   flex: 0 0 auto;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 7px;
   background: var(--tint);
-  color: var(--accent);
+  color: var(--active);
 }
-.app-mark svg { width: 20px; height: 20px; }
+.app-mark svg { width: 15px; height: 15px; }
 #show-agenda { border-color: var(--line); }
 #show-agenda[aria-expanded="true"] { border-color: var(--accent); background: var(--tint); color: var(--accent); }
 #close { color: var(--muted); }
@@ -84,7 +88,7 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
 .session, .agenda {
   display: grid;
   gap: 8px;
-  margin: 0 14px 10px;
+  margin: 10px 14px 4px;
   padding: 10px 11px;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -117,7 +121,7 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
-  font-size: 1.23rem;
+  font-size: 1.1rem;
   font-weight: 670;
   line-height: 1.25;
   letter-spacing: -.015em;
@@ -146,7 +150,16 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
 .agenda { background: var(--surface); }
 #study-review { display: grid; gap: 6px; overflow-wrap: anywhere; }
 #study-review-heading { font-size: .9rem; }
-#study-review-info { font-size: .88rem; }
+#study-review-info, #study-move-zone, #study-move-scope, #study-move-status { font-size: .88rem; }
+#study-move { display: grid; gap: 6px; justify-items: start; }
+#study-move-time {
+  background: var(--surface);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font: inherit;
+}
 #agenda-items {
   max-height: 20rem;
   margin: 0;
@@ -192,7 +205,7 @@ main { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0
   scrollbar-color: var(--border) transparent;
 }
 #empty-chat { display: grid; gap: 3px; align-content: center; min-height: 100%; }
-#empty-chat h3 { font-size: 1.16rem; font-weight: 650; letter-spacing: -.015em; }
+#empty-chat h3 { font-size: 1.04rem; font-weight: 650; letter-spacing: -.01em; }
 #empty-chat p { font-size: .92rem; }
 .conversation-starters { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
 .conversation-starters button {

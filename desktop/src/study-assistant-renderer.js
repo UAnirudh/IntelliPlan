@@ -28,6 +28,7 @@ let sessionBusy = false;
 let sessionClock;
 let agendaGeneration = 0;
 let reviewSelection;
+let moveReady = false;
 
 function feedback(message = '', error = false, signIn = false) {
   $('status').textContent = message;
@@ -37,12 +38,12 @@ function feedback(message = '', error = false, signIn = false) {
 
 function escapeAction() {
   if (recording) return 'recording';
-  if (reviewSelection && !sessionBusy) return 'review';
+  if (reviewSelection && !sessionBusy) return $('study-move').hidden ? 'review' : 'move';
   return 'close';
 }
 
 function updateEscapeHint() {
-  const labels = { recording: 'Cancel recording', review: 'Cancel review', close: 'Close' };
+  const labels = { recording: 'Cancel recording', review: 'Cancel review', move: 'Cancel move', close: 'Close' };
   $('escape-action').textContent = labels[escapeAction()];
 }
 
@@ -130,9 +131,13 @@ function updateStudyControls() {
   studySection.setAttribute('aria-busy', String(sessionBusy));
   for (const id of ['refresh-session', 'retry-session', 'start-study', 'open-active', 'pause-study',
     'finish-study', 'complete-study', 'end-study', 'cancel-finish', 'study-sign-in', 'open-study-planner',
-    'start-reviewed-study', 'open-reviewed-study', 'cancel-study-review']) {
+    'start-reviewed-study', 'open-reviewed-study', 'cancel-study-review', 'begin-study-move',
+    'study-move-time', 'cancel-study-move']) {
     $(id).disabled = sessionBusy;
   }
+  $('preview-study-move').disabled = sessionBusy || !$('study-move-time').validity.valid;
+  $('confirm-study-move').disabled = sessionBusy || !moveReady;
+  $('confirm-study-move').hidden = !moveReady;
   $('start-study').hidden = Boolean(reviewSelection) || !sessionView?.canStart;
   $('open-active').hidden = Boolean(reviewSelection) ||
     !['running', 'paused', 'next'].includes(sessionView?.kind);
@@ -161,6 +166,7 @@ function resetAgenda() {
 function resetStudyReview() {
   reviewSelection = null;
   $('study-review').hidden = true;
+  resetMove();
   $('agenda-items').hidden = !$('agenda-items').childElementCount;
   updateStudyControls();
 }
@@ -169,11 +175,13 @@ async function reviewAgenda(item, trigger) {
   const generation = agendaGeneration;
   const result = await studyAction(() => assistant.reviewStudy(item.review));
   if (!result?.review || generation !== agendaGeneration) return;
-  const { title, course, minutes, time, canStart } = result.review;
+  const { title, course, minutes, time, canStart, moveZone } = result.review;
   reviewSelection = { token: item.review, trigger };
   $('study-review-title').textContent = title;
   $('study-review-info').textContent = [course, minutes + ' min', time].filter(Boolean).join(' · ');
   $('start-reviewed-study').hidden = !canStart;
+  $('begin-study-move').hidden = !moveZone;
+  $('study-move-zone').textContent = moveZone ? 'Planner time zone ' + moveZone : '';
   $('agenda-items').hidden = true;
   $('study-review').hidden = false;
   updateStudyControls();
@@ -185,6 +193,27 @@ function cancelStudyReview() {
   assistant.cancelReview();
   resetStudyReview();
   trigger?.focus();
+}
+
+function moveStatus(message = '', confirmable = false) {
+  moveReady = confirmable;
+  $('study-move-status').textContent = message;
+  $('study-move-status').hidden = !message;
+  updateStudyControls();
+}
+
+function resetMove() {
+  $('study-move').hidden = true;
+  $('study-review-actions').hidden = false;
+  $('study-move-time').value = '';
+  moveStatus();
+}
+
+function cancelMove() {
+  if (!reviewSelection) return;
+  assistant.cancelMove(reviewSelection.token);
+  resetMove();
+  $('begin-study-move').focus();
 }
 
 function showAgenda(result) {
@@ -757,6 +786,36 @@ $('open-reviewed-study').addEventListener('click', event => {
   if (event.isTrusted && reviewSelection) studyAction(() => assistant.openActive(reviewSelection.token));
 });
 $('cancel-study-review').addEventListener('click', cancelStudyReview);
+$('begin-study-move').addEventListener('click', event => {
+  if (!event.isTrusted || !reviewSelection) return;
+  $('study-review-actions').hidden = true;
+  $('study-move').hidden = false;
+  updateStudyControls();
+  $('study-move-time').focus();
+});
+$('study-move-time').addEventListener('input', () => {
+  if (reviewSelection) assistant.cancelMove(reviewSelection.token);
+  moveStatus();
+});
+$('study-move').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!event.isTrusted || !reviewSelection || sessionBusy) return;
+  const selection = reviewSelection;
+  moveStatus('Checking this time…');
+  const result = await studyAction(() => assistant.previewMove(selection.token, $('study-move-time').value));
+  if (result?.refreshAgenda && !agenda.hidden) $('agenda-date').focus();
+  if (selection !== reviewSelection) return;
+  moveStatus(result?.summary || result?.denied || result?.error || 'Could not check this time.',
+    Boolean(result?.summary));
+  (result?.summary ? $('confirm-study-move') : $('study-move-time')).focus();
+});
+$('confirm-study-move').addEventListener('click', async event => {
+  if (!event.isTrusted || !reviewSelection || !moveReady || sessionBusy) return;
+  moveStatus('Moving this session…');
+  const result = await studyAction(() => assistant.confirmMove(reviewSelection.token));
+  if (!agenda.hidden && result?.refreshAgenda) $('agenda-date').focus();
+});
+$('cancel-study-move').addEventListener('click', cancelMove);
 $('show-agenda').addEventListener('click', () => {
   agenda.hidden = !agenda.hidden;
   $('tutor-panel').hidden = !agenda.hidden;
@@ -782,6 +841,8 @@ document.addEventListener('keydown', event => {
     if (action === 'recording') {
       discardRecording('Recording canceled.');
       question.focus();
+    } else if (action === 'move') {
+      cancelMove();
     } else if (action === 'review') {
       cancelStudyReview();
     } else {
