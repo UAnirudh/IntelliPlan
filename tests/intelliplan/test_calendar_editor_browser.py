@@ -83,15 +83,20 @@ def test_one_account_and_calendar_are_selected_but_not_an_event(browser_page):
     assert not calls
 
 
-@pytest.mark.parametrize(("zone", "start", "response_zone", "existing_page", "opens"), [
-    ("America/Los_Angeles", 840, "US/Pacific", False, True),
-    ("America/Los_Angeles", 840, "America/Los_Angeles", True, True),
-    ("America/New_York", 840, "America/Los_Angeles", False, False),
-    ("America/Los_Angeles", 840, "America/New_York", False, False),
-    ("America/Los_Angeles", 810, "America/Los_Angeles", False, False),
+@pytest.mark.parametrize(("zone", "start", "response_zone", "existing_page", "proof", "opens"), [
+    ("America/Los_Angeles", 840, "US/Pacific", False, None, True),
+    ("America/Los_Angeles", 840, "America/Los_Angeles", True, None, True),
+    ("America/New_York", 840, "America/Los_Angeles", False, None, False),
+    ("America/Los_Angeles", 840, "America/New_York", False, None, False),
+    ("America/Los_Angeles", 810, "America/Los_Angeles", False, None, False),
+    ("Asia/Tokyo", 990, "Asia/Tokyo", False, "a", True),
+    ("Asia/Tokyo", 990, "Asia/Tokyo", True, "a", True),
+    ("Asia/Tokyo", 990, "Asia/Tokyo", False, "b", False),
+    ("Asia/Tokyo", 990, "America/New_York", False, "a", False),
+    ("Asia/Tokyo", 990, "Asia/Tokyo", False, "c", False),
 ])
-def test_desktop_busy_handoff_requires_same_zone_and_current_interval(
-        browser_page, zone, start, response_zone, existing_page, opens):
+def test_desktop_busy_handoff_revalidates_account_clock_and_current_interval(
+        browser_page, zone, start, response_zone, existing_page, proof, opens):
     page, writes = browser_page
     markup = PARTIAL.read_text(encoding="utf-8").replace("{% if current_user.is_authenticated %}", "")
     html = f"""<!doctype html>
@@ -107,18 +112,39 @@ def test_desktop_busy_handoff_requires_same_zone_and_current_interval(
     <script defer src="/scheduler-event-editor.js"></script>"""
     loaded_dates = []
     account_reads = []
+    events_reads = []
     page.on("request", lambda request: account_reads.append(request.url)
             if request.url.endswith("/api/calendar/editor/accounts") else None)
 
     def agenda(route):
         loaded_dates.append(route.request.url)
         assert "busy_" not in route.request.url
+        # The provider results below are in the browser's local dates.
+        window = {} if proof is None else {"calendar_search_window": None if proof == "c" else {
+            "start": "2026-12-02T07:30:00+00:00", "end": "2026-12-02T08:30:00+00:00", "proof": "a" * 64,
+        }}
+        busy = {"kind": "busy", "title": "Busy", "start": "16:30" if proof else "14:00",
+                "end": "17:30" if proof else "15:00", "start_minute": 990 if proof else 840,
+                "end_minute": 1050 if proof else 900, **window}
         route.fulfill(json={"status": "ok", "date": "2026-12-02", "calendar_timezone_label": response_zone,
-                            "exams": [], "items": [
-            {"kind": "busy", "title": "Busy", "start": "14:00", "end": "15:00",
-             "label": "2:00 PM – 3:00 PM", "start_minute": 840, "end_minute": 900},
+                            "exams": [], "items": [busy,
             {"kind": "commitment", "title": "Weekly activity", "start": "13:30", "end": "15:00",
              "label": "1:30 PM – 3:00 PM", "start_minute": 810, "end_minute": 900},
+        ]})
+
+    def provider_events(route):
+        request = route.request.post_data_json
+        events_reads.append(request)
+        if request["calendar"] == "unavailable":
+            route.fulfill(status=502, json={"message": "Synthetic provider failure"})
+            return
+        route.fulfill(json={"events": [
+            {"id": "example", "version": '"v1"', "title": "Practice", "event_type": "default",
+             "start": {"dateTime": "2026-12-01T23:45:00-08:00"}, "end": {"dateTime": "2026-12-02T00:15:00-08:00"}},
+            {"id": "all-day", "version": '"v1"', "title": "All-day reminder", "event_type": "default", "all_day": True,
+             "start": {"date": "2026-12-01"}, "end": {"date": "2026-12-02"}},
+            {"id": "outside-window", "version": '"v1"', "title": "Unrelated event", "event_type": "default",
+             "start": {"dateTime": "2026-12-02T16:30:00-08:00"}, "end": {"dateTime": "2026-12-02T17:30:00-08:00"}},
         ]})
 
     page.route("**/scheduler?view=calendar", lambda route: route.fulfill(content_type="text/html", body=html))
@@ -126,7 +152,13 @@ def test_desktop_busy_handoff_requires_same_zone_and_current_interval(
     page.route("**/scheduler-event-editor.js", lambda route: route.fulfill(path=SOURCE))
     page.route("**/api/scheduler/calendar?**", agenda)
     url = "https://fixture.test/scheduler?view=calendar"
-    fragment = f"busy_date=2026-12-02&busy_start={start}&busy_end=900&busy_zone={zone}"
+    end = 1050 if proof else 900
+    fragment = f"busy_date=2026-12-02&busy_start={start}&busy_end={end}&busy_zone={zone}"
+    if proof:
+        fragment += "&busy_proof=" + proof * 64
+        page.route("**/api/calendar/editor/calendars?**", lambda route: route.fulfill(json={
+            "calendars": [{"id": "primary", "name": "Personal"}, {"id": "unavailable", "name": "Offline"}]}))
+        page.route("**/api/calendar/editor/events", provider_events)
     if existing_page:
         page.goto(url)
         page.get_by_text("Busy", exact=True).wait_for()
@@ -143,6 +175,30 @@ def test_desktop_busy_handoff_requires_same_zone_and_current_interval(
         assert "date=2026-12-02" in loaded_dates[-1]
         assert page.locator("[name=event]").input_value() == ""
         assert page.locator("#eventEditorAdjustment").is_hidden()
+        if proof:
+            assert "tz=" not in loaded_dates[-1]
+            assert len(events_reads) == 2
+            assert all((request["date"], request["days"], request["tz"]) ==
+                       ("2026-11-30", 4, "America/Los_Angeles") for request in events_reads)
+            assert page.get_by_role("option", name="All-day reminder", exact=False).count() == 1
+            assert page.get_by_role("option", name="Unrelated event", exact=False).count() == 0
+            assert page.get_by_text("Some calendars could not be searched.", exact=False).is_visible()
+            all_day = page.get_by_role("option", name="All-day reminder", exact=False).get_attribute("value")
+            page.locator("[name=event]").select_option(all_day)
+            assert page.locator("#eventEditorAllDayFields").is_visible()
+            practice = page.get_by_role("option", name="Practice", exact=False).get_attribute("value")
+            page.locator("[name=event]").select_option(practice)
+            assert page.locator("#eventEditorAdjustment").is_visible()
+            page.locator("#eventLonger").click()
+            page.locator("#eventEditorReview").click()
+            assert page.locator("#eventEditorSave").is_visible()
+            assert not writes
+            page.locator("#eventEditorSave").click()
+            page.wait_for_function("document.querySelector('#eventEditorStatus').textContent === 'Event updated.'")
+            assert len(writes) == 1
+            assert (writes[0]["provider"], writes[0]["account"], writes[0]["calendar"], writes[0]["event"],
+                    writes[0]["version"], writes[0]["confirm"]) == ("google", "7", "primary", "example", '"v1"', True)
+            return
     else:
         assert not account_reads
     assert not writes

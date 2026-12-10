@@ -30,12 +30,13 @@ Feature flag ``timetable`` is a kill switch (default on). Off, every route
 from __future__ import annotations
 
 import base64
+import hmac
 import json
 import logging
 import re
 from collections import Counter
 from collections.abc import Mapping
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from flask import Blueprint, current_app, jsonify, request
 from intelliplan.persistence.timetable import TimetableError, timetable_repository, SETTINGS_FIELDS
@@ -625,6 +626,35 @@ def _move_timezone_label(zone: str, offset: int) -> str:
     return f"UTC{'+' if offset >= 0 else '-'}{hours:02d}:{minutes:02d}"
 
 
+def _add_calendar_search_windows(uid, day, items, clock_timezone):
+    from intelliplan.services.event_edit_times import unique_local_instant
+    from time_utils import zone_for
+
+    name, offset = clock_timezone
+    zone = zone_for(name) or timezone(timedelta(minutes=offset))
+    midnight = datetime.combine(day, datetime.min.time())
+    secret = current_app.secret_key
+    if isinstance(secret, str):
+        secret = secret.encode()
+    for item in items:
+        if item["kind"] != "busy":
+            continue
+        item["calendar_search_window"] = None
+        start_minute, end_minute = item["start_minute"], item["end_minute"]
+        try:
+            start, end = (unique_local_instant(midnight + timedelta(minutes=minute), zone)
+                          for minute in (start_minute, end_minute))
+        except (ValueError, OverflowError):
+            continue
+        if end <= start or not secret:
+            continue
+        first, last = start.isoformat(), end.isoformat()
+        scope = json.dumps(["calendar-busy-handoff", uid, day.isoformat(), start_minute, end_minute,
+                            _move_timezone_label(name, offset), first, last]).encode()
+        item["calendar_search_window"] = {"start": first, "end": last,
+                                          "proof": hmac.digest(secret, scope, "sha256").hex()}
+
+
 @bp.route("/api/scheduler/calendar", methods=["GET"])
 def scheduler_calendar():
     from intelliplan.scheduler_clock import now_for, timezone_for
@@ -652,6 +682,7 @@ def scheduler_calendar():
         return _fail("Calendar availability couldn't be checked. Try again before adding an activity.", 503)
     if days == 1:
         payload["calendar_timezone_label"] = _move_timezone_label(*clock_timezone)
+        _add_calendar_search_windows(uid, day, payload["items"], clock_timezone)
     if day == now.date() and days == 1 and payload.get("plan_revision"):
         payload["supports_reviewed_move"] = True
         payload["supports_reviewed_reschedule"] = True

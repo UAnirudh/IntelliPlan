@@ -460,21 +460,25 @@ async function main() {
   if (process.argv.includes('--calendar-handoff-only')) {
     const localZone = calendarZone;
     calendarZone = localZone === 'UTC' ? 'America/Los_Angeles' : 'UTC';
+    agendaItems[1].calendar_search_window = null;
     assistant.toggle();
     const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'calendar panel');
     await click(panel, '#show-agenda');
-    await until(() => shownControl(panel, 'agenda-items'), 'Today with another time zone');
+    await until(() => shownControl(panel, 'agenda-items'), 'Today with an ambiguous busy time');
     const searchButton = 'button[aria-label^="Find a calendar event"]';
     assert.equal(await script(panel, `document.querySelector('${searchButton}') === null`), true);
     await click(panel, '#show-agenda');
-    calendarZone = localZone;
+    const proof = 'a'.repeat(64);
+    agendaItems[1].calendar_search_window = { start: '2026-12-06T10:00:00+00:00',
+      end: '2026-12-06T10:30:00+00:00', proof };
     await click(panel, '#show-agenda');
-    await until(() => shownControl(panel, 'agenda-items'), 'Today with local time zone');
+    await until(() => shownControl(panel, 'agenda-items'), 'Today in another time zone');
     const agenda = await script(panel, 'window.studyAssistant.agenda()');
     const interval = agenda.items[1].calendarInterval;
     assert.equal(typeof interval, 'string');
     assert.equal(agenda.items[1].title, 'Busy');
     assert.equal(Object.hasOwn(agenda.items[1], 'start_minute'), false);
+    assert.equal(Object.hasOwn(agenda.items[1], 'calendar_search_window'), false);
     const forged = await script(panel, 'window.studyAssistant.findCalendarEvent("/settings")');
     assert.match(forged.error, /Refresh Today/);
     await click(panel, '#show-agenda');
@@ -489,11 +493,11 @@ async function main() {
     assert.equal(target.pathname, '/scheduler');
     assert.equal(target.search, '?view=calendar');
     assert.deepEqual(Object.fromEntries(new URLSearchParams(target.hash.slice(1))), {
-      busy_date: '2026-12-06', busy_start: '600', busy_end: '630', busy_zone: localZone,
+      busy_date: '2026-12-06', busy_start: '600', busy_end: '630', busy_zone: calendarZone, busy_proof: proof,
     });
     assert.deepEqual(moveRequests, []);
     assert.deepEqual(studyWrites, []);
-    console.log('PASS read-only calendar handoff, stale token, forged path and timezone mismatch');
+    console.log('PASS reviewed cross-zone calendar handoff, ambiguous time, stale token and forged path');
     tray.destroy();
     return;
   }

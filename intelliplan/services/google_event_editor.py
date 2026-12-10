@@ -467,8 +467,6 @@ def series_day_preview(info):
 
 def update_series_days(service, calendar_id, event_id, version, series_version, days, *, start_date=None):
     """Resize an all-day series and optionally move a supported future pattern."""
-    from intelliplan.services.event_edit_times import future_series_date
-
     if type(days) is not int or not 1 <= days <= 366:
         raise ValueError('Choose a duration between 1 and 366 days.')
     info = series_details(service, calendar_id, event_id, version)

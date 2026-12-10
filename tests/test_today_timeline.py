@@ -926,6 +926,42 @@ def test_scheduler_calendar_withholds_suggestion_when_provider_fails(client, mon
     assert client.get("/api/scheduler/calendar?duration=not-a-number").status_code == 400
 
 
+@pytest.mark.parametrize(("day", "zone", "offset", "interval", "expected"), [
+    ("2026-12-02", "Asia/Tokyo", 0, (90, 150), ("2026-12-01T16:30:00+00:00", "2026-12-01T17:30:00+00:00")),
+    ("2026-12-02", "", 330, (1380, 1440), ("2026-12-02T17:30:00+00:00", "2026-12-02T18:30:00+00:00")),
+    ("2026-11-01", "America/Los_Angeles", 0, (0, 1440), ("2026-11-01T07:00:00+00:00", "2026-11-02T08:00:00+00:00")),
+    ("2026-11-01", "America/Los_Angeles", 0, (90, 180), None),
+    ("2026-03-08", "America/Los_Angeles", 0, (120, 240), None),
+])
+def test_calendar_search_window_is_anonymous_and_requires_unique_endpoints(
+        client, monkeypatch, day, zone, offset, interval, expected):
+    from intelliplan import scheduler_clock
+
+    current = date.fromisoformat(day)
+    monkeypatch.setattr(scheduler_clock, "now_for", lambda *a, **k: datetime.combine(current, datetime.min.time()))
+    monkeypatch.setattr(scheduler_clock, "timezone_for", lambda uid: (zone, offset))
+    monkeypatch.setattr(App, "_calendar_busy_by_date", lambda *a, **k: {current: [interval]})
+    login(client, make_user())
+
+    def search_window():
+        response = client.get(f"/api/scheduler/calendar?date={day}")
+        assert response.status_code == 200
+        item = response.get_json()["items"][0]
+        assert item["kind"] == "busy" and item["title"] == "Busy"
+        return item["calendar_search_window"]
+
+    first = search_window()
+    if expected is None:
+        assert first is None
+        return
+    assert (first["start"], first["end"]) == expected
+    assert set(first) == {"start", "end", "proof"}
+    assert len(first["proof"]) == 64
+    assert search_window() == first
+    login(client, make_user("tt+other@example.com"))
+    assert search_window()["proof"] != first["proof"]
+
+
 
 def test_scheduler_calendar_reads_a_month_in_one_calendar_query(client, monkeypatch):
     login(client, make_user())

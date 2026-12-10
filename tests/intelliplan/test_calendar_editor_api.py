@@ -176,7 +176,8 @@ def test_google_all_day_series_preview_and_write(fixture, start_date):
             self.version, self.writes, self.patch_request = 's1', [], Request({'id': 'series'})
         def get(self, **kwargs):
             if kwargs['eventId'] == 'series':
-                return Request({'id': 'series', 'etag': self.version, 'recurrence': ['RRULE:FREQ=WEEKLY'],
+                return Request({'id': 'series', 'etag': self.version,
+                                'recurrence': ['RRULE:FREQ=WEEKLY;UNTIL=20260315'],
                                 'start': {'date': '2026-03-08'}, 'end': {'date': '2026-03-10'}})
             return Request({'id': 'e', 'etag': 'v1', 'recurringEventId': 'series'})
         def patch(self, **kwargs):
@@ -191,8 +192,15 @@ def test_google_all_day_series_preview_and_write(fixture, start_date):
     selected = {'account': '7', 'calendar': 'primary', 'event': 'e', 'version': 'v1'}
     preview = client.post('/api/calendar/editor/series/preview', json=selected)
     assert preview.status_code == 200
-    assert preview.get_json()['series']['day_edit'] == {'duration_days': 2, 'min_start_date': '2026-03-08'}
+    assert preview.get_json()['series']['day_edit'] == {
+        'duration_days': 2, 'min_start_date': '2026-03-08', 'max_start_date': '2026-03-15'}
     change = {**selected, 'series_version': 's1', 'duration_days': 3, 'confirm': True}
+    for invalid_date, hint in [('2026-03-07', 'after today'), ('2026-03-16', 'on or before 2026-03-15')]:
+        response = client.post('/api/calendar/editor/series/days', json={**change, 'start_date': invalid_date})
+        assert response.status_code == 400
+        assert response.get_json()['error_code'] == 'invalid_series_start'
+        assert hint in response.get_json()['message']
+    assert not events.writes
     if start_date:
         path = '/api/calendar/editor/series/days'
         assert client.post(path, json={**change, 'start_date': start_date, 'confirm': False}).status_code == 400
@@ -208,7 +216,7 @@ def test_google_all_day_series_preview_and_write(fixture, start_date):
     expected = {'end': {'date': '2026-03-11'}}
     if start_date:
         expected = {'start': {'date': '2026-03-11'}, 'end': {'date': '2026-03-14'},
-                    'recurrence': ['RRULE:FREQ=WEEKLY;BYDAY=WE']}
+                    'recurrence': ['RRULE:FREQ=WEEKLY;UNTIL=20260315;BYDAY=WE']}
     assert events.writes[0]['body'] == expected
     assert events.patch_request.headers['If-Match'] == 's1'
 
@@ -407,6 +415,52 @@ def test_outlook_selected_event_uses_connected_grant(fixture):
     assert response.status_code == 200 and response.get_json()["saved"] is True
     assert calls[0][1:4] == ("outlook-cal", "e", "v")
     assert len(client.get("/api/calendar/editor/accounts").get_json()["accounts"]) == 2
+
+
+@pytest.mark.parametrize("all_day", [False, True])
+@pytest.mark.parametrize("provider_status,provider_code,status,error_code", [
+    (400, "ErrorOccurrenceCrossingBoundary", 422, "unsupported_event"),
+    (400, "OtherError", 502, "write_unconfirmed"),
+    (500, "ErrorOccurrenceCrossingBoundary", 502, "write_unconfirmed"),
+])
+def test_outlook_move_distinguishes_boundary_rejection(
+        fixture, all_day, provider_status, provider_code, status, error_code):
+    client, monkeypatch, _ = fixture
+    editor = api.outlook_event_editor
+    token = {"access_token": "synthetic"}
+    monkeypatch.setattr(api, "_outlook_token", lambda identity: (token, object()))
+    monkeypatch.setattr(api, "_same_outlook_grant", lambda row: True)
+    monkeypatch.setattr(editor, "list_calendars", lambda token: [{"id": "cal"}])
+    monkeypatch.setattr(editor.graph, "graph_get", lambda *args: {
+        "id": "e", "@odata.etag": "v", "type": "occurrence", "isAllDay": all_day,
+        "originalStartTimeZone": "UTC", "originalEndTimeZone": "UTC",
+        "start": {"dateTime": "2026-12-02T00:00:00", "timeZone": "UTC"},
+        "end": {"dateTime": "2026-12-03T00:00:00", "timeZone": "UTC"},
+    })
+    writes = []
+
+    def patch(url, **kwargs):
+        writes.append(url)
+        response = editor.requests.Response()
+        response.url = url
+        response.status_code = provider_status
+        response._content = json.dumps({"error": {"code": provider_code}}).encode()
+        return response
+
+    monkeypatch.setattr(editor.requests, "patch", patch)
+    day = {"start": "2026-12-03", "end": "2026-12-04"}
+    timed = {"start": "2026-12-03T14:00:00Z", "end": "2026-12-03T15:00:00Z", "tz": "UTC"}
+    response = client.post("/api/calendar/editor/move", json={
+        "provider": "outlook", "account": "4", "calendar": "cal", "event": "e",
+        "version": "v", "confirm": True, "all_day": all_day, **(day if all_day else timed),
+    })
+    assert response.status_code == status
+    result = response.get_json()
+    assert result["error_code"] == error_code
+    if status == 422:
+        assert "adjacent occurrence" in result["message"]
+    assert len(writes) == 1
+    assert writes[0].endswith("/me/calendars/cal/events/e")
 
 
 def test_outlook_reconnect_cannot_reuse_a_previous_grant_token(fixture):

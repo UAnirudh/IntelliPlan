@@ -216,7 +216,7 @@
   }
   function setBusyWindow(detail) {
     busyWindow = null;
-    const { day: date, startMinute, endMinute, label } = detail || {};
+    const { day: date, startMinute, endMinute, label, searchWindow } = detail || {};
     if (date === day.value && Number.isInteger(startMinute) && Number.isInteger(endMinute) &&
         startMinute >= 0 && startMinute < endMinute && endMinute <= 1440) {
       const boundary = minute => {
@@ -225,8 +225,16 @@
         return new Date(offsetTime(datePart + 'T' + hour + ':' + String(minute % 60).padStart(2, '0')));
       };
       try {
-        busyWindow = { date, start: boundary(startMinute), end: boundary(endMinute) };
-        windowLabel.textContent = 'Timed events overlapping ' + label + ' and nearby all-day events from writable Google and Outlook calendars.';
+        const start = searchWindow ? eventDate({ dateTime: searchWindow.start }) : boundary(startMinute);
+        const end = searchWindow ? eventDate({ dateTime: searchWindow.end }) : boundary(endMinute);
+        if (!start || !end || +end <= +start || end - start > 26 * 3600000) throw new Error('Invalid busy window.');
+        const firstDate = searchWindow ? localValue(start).slice(0, 10) : date;
+        const lastDate = searchWindow ? localValue(new Date(+end - 1)).slice(0, 10) : date;
+        const queryDate = shiftDate(firstDate, -1);
+        const queryDays = 3 + Math.round((Date.parse(lastDate) - Date.parse(firstDate)) / 86400000);
+        busyWindow = { date, start, end, queryDate, queryDays };
+        const when = searchWindow ? reviewTime(start) + ' to ' + reviewTime(end) + ' (' + zone + ')' : label;
+        windowLabel.textContent = 'Timed events overlapping ' + when + ' and nearby all-day events from writable Google and Outlook calendars.';
       } catch (_) {
         // Keep the full list if the agenda's wall time is ambiguous.
       }
@@ -379,6 +387,9 @@
   }
   async function loadBusyEvents(savedCalendar) {
     const request = ++generation, date = day.value;
+    // Include the days on both sides of the whole local interval for provider
+    // all-day dates, including when the account and browser dates differ.
+    const { queryDate, queryDays } = busyWindow;
     const controller = new AbortController(), { signal } = controller;
     busySearch = { date, controller };
     const deadline = setTimeout(() => controller.abort(), 30000);
@@ -405,9 +416,6 @@
     try {
       const { accounts: connected } = await read('accounts', { cache: 'no-store', signal });
       const results = connected.map(() => []);
-      // Include neighboring dates so the local-day filter can compare all-day
-      // dates from calendars in a different time zone.
-      const eventDay = shiftDate(date, -1);
       async function scanAccount() {
         while (accountIndex < connected.length && canReadCalendar()) {
           const index = accountIndex++;
@@ -418,7 +426,7 @@
               if (!canReadCalendar()) break;
               const identity = { account: item.id, provider: item.provider, calendar: calendar.id };
               try {
-                const rows = await eventRequest({ ...identity, date: eventDay, days: 3, tz: zone }, signal);
+                const rows = await eventRequest({ ...identity, date: queryDate, days: queryDays, tz: zone }, signal);
                 for (const event of rows) {
                   results[index].push({ ...event, ...identity, account_name: item.name, calendar_name: calendar.name });
                 }
@@ -681,7 +689,9 @@
     const previousWindow = busyWindow;
     setBusyWindow(event.detail);
     if (busyWindow) {
-      if (busySearch && busySearch.date === day.value) return;
+      // The in-flight results can be reused when the new filter scans the same dates.
+      if (busySearch && busySearch.date === day.value && previousWindow &&
+          previousWindow.queryDate === busyWindow.queryDate && previousWindow.queryDays === busyWindow.queryDays) return;
       cancelBusySearch();
       loadBusyEvents();
     } else if (previousWindow || !busy) {

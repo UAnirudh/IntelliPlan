@@ -9,6 +9,10 @@ class InvalidRepeatEnd(ValueError):
     pass
 
 
+class InvalidSeriesStart(ValueError):
+    pass
+
+
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
@@ -36,12 +40,15 @@ def earliest_series_date(zone):
 def future_series_date(value, zone, *, last_date=None):
     """Parse a strict date that begins after today in the series time zone."""
     if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
-        raise ValueError("Choose a valid first date for the series.")
-    first = date.fromisoformat(value)
+        raise InvalidSeriesStart("Choose a valid first date for the series.")
+    try:
+        first = date.fromisoformat(value)
+    except ValueError:
+        raise InvalidSeriesStart("Choose a valid first date for the series.") from None
     if first < earliest_series_date(zone):
-        raise ValueError("Choose a first date after today in the series time zone.")
+        raise InvalidSeriesStart("Choose a first date after today in the series time zone.")
     if last_date is not None and first > last_date:
-        raise ValueError(f"Choose a first date on or before {last_date.isoformat()}, the last allowed occurrence start.")
+        raise InvalidSeriesStart(f"Choose a first date on or before {last_date.isoformat()}, the last allowed occurrence start.")
     return first
 
 

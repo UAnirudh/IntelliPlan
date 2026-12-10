@@ -157,29 +157,41 @@ def _local_boundary(instant, zone_name):
     return {"dateTime": wall.isoformat(), "timeZone": zone_name}
 
 
+def _patch_event(token, path, event_id, version, body):
+    response = requests.patch(graph._graph_url(path), json=body,
+                              headers={**graph._headers(token), "If-Match": version},
+                              timeout=15, allow_redirects=False)
+    if 300 <= response.status_code < 400:
+        raise CalendarIncomplete("Calendar returned an unexpected redirect.")
+    if response.status_code == 400:
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None
+        error = payload.get("error") if isinstance(payload, dict) else None
+        if isinstance(error, dict) and error.get("code") == "ErrorOccurrenceCrossingBoundary":
+            raise UnsupportedEvent("Outlook could not move this occurrence across an adjacent occurrence. Choose a closer time or edit the series.")
+    response.raise_for_status()
+    result = response.json()
+    if not isinstance(result, dict) or result.get("id") != event_id:
+        raise CalendarIncomplete("Calendar did not confirm the update.")
+    return result
+
+
 def update_times(token, calendar_id, event_id, version, start, end, zone):
     if not all(isinstance(v, str) and 0 < len(v) <= 1024 for v in (event_id, version)):
         raise ValueError("Select an event and version.")
     start_utc, end_utc = validate_times(start, end, zone)
     path = _calendar_path(calendar_id) + "/events/" + quote(event_id, safe="")
-    url = graph._graph_url(path)
     current = graph.graph_get(token, path)
     if (not isinstance(current, dict) or current.get("id") != event_id
             or current.get("@odata.etag") != version or current.get("isCancelled")):
         raise EventChanged("This event changed. Refresh and review it again.")
     if current.get("isAllDay") or current.get("type") == "seriesMaster":
         raise UnsupportedEvent("This event needs to be edited in its calendar.")
-    headers = {**graph._headers(token), "If-Match": version}
     body = {"start": _local_boundary(start_utc, current.get("originalStartTimeZone")),
             "end": _local_boundary(end_utc, current.get("originalEndTimeZone"))}
-    response = requests.patch(url, json=body, headers=headers, timeout=15, allow_redirects=False)
-    if 300 <= response.status_code < 400:
-        raise CalendarIncomplete("Calendar returned an unexpected redirect.")
-    response.raise_for_status()
-    result = response.json()
-    if not isinstance(result, dict) or result.get("id") != event_id:
-        raise CalendarIncomplete("Calendar did not confirm the update.")
-    return result
+    return _patch_event(token, path, event_id, version, body)
 
 
 def update_dates(token, calendar_id, event_id, version, start, end):
@@ -188,7 +200,6 @@ def update_dates(token, calendar_id, event_id, version, start, end):
     if not all(isinstance(v, str) and 0 < len(v) <= 1024 for v in (event_id, version)):
         raise ValueError("Select an event and version.")
     path = _calendar_path(calendar_id) + "/events/" + quote(event_id, safe="")
-    url = graph._graph_url(path)
     current = graph.graph_get(token, path)
     if (not isinstance(current, dict) or current.get("id") != event_id
             or current.get("@odata.etag") != version or current.get("isCancelled")):
@@ -208,15 +219,7 @@ def update_dates(token, calendar_id, event_id, version, start, end):
         except (ValueError, OverflowError):
             raise UnsupportedEvent("Choose all-day event dates outside the clock change.") from None
         body[boundary] = {"dateTime": midnight.isoformat(), "timeZone": zone}
-    response = requests.patch(url, json=body, headers={**graph._headers(token), "If-Match": version},
-                              timeout=15, allow_redirects=False)
-    if 300 <= response.status_code < 400:
-        raise CalendarIncomplete("Calendar returned an unexpected redirect.")
-    response.raise_for_status()
-    result = response.json()
-    if not isinstance(result, dict) or result.get("id") != event_id:
-        raise CalendarIncomplete("Calendar did not confirm the update.")
-    return result
+    return _patch_event(token, path, event_id, version, body)
 
 
 def series_details(token, calendar_id, event_id, version, zone=None):
@@ -496,16 +499,7 @@ def _reanchored_recurrence(info, new_date):
 
 def _patch_series(token, calendar_id, series_id, version, body):
     path = _calendar_path(calendar_id) + "/events/" + quote(series_id, safe="")
-    response = requests.patch(graph._graph_url(path), json=body,
-                              headers={**graph._headers(token), "If-Match": version},
-                              timeout=15, allow_redirects=False)
-    if 300 <= response.status_code < 400:
-        raise CalendarIncomplete("Calendar returned an unexpected redirect.")
-    response.raise_for_status()
-    result = response.json()
-    if not isinstance(result, dict) or result.get("id") != series_id:
-        raise CalendarIncomplete("Calendar did not confirm the update.")
-    return result
+    return _patch_event(token, path, series_id, version, body)
 
 
 def update_interval(token, calendar_id, event_id, version, series_version, interval, frequency=None, zone=None, end_date=None, remove_end=False, weekdays=None, occurrence_count=None):

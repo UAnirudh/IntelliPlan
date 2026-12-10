@@ -5,6 +5,7 @@
   if (!tab) return;
 
   const params = new URLSearchParams(location.search);
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const initialHandoff = readBusyHandoff();
   const date = document.getElementById('agendaDate');
   if (!date) {
@@ -33,8 +34,7 @@
   const monthTitle = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
   const shortDay = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
   const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
-  const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const wallClock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
   const labels = { class: 'Class', study: 'Study', break: 'Break', busy: 'Calendar', commitment: 'Activity' };
 
   let dayRequest;
@@ -45,8 +45,10 @@
 
   function calendarZone(label) {
     if (typeof label !== 'string' || !label || label.length > 64) return null;
+    if (label === 'UTC+00:00') return 'UTC';
+    if (/^UTC[+-](?:0\d|1[0-4]):[0-5]\d$/.test(label)) return label;
     try {
-      return new Intl.DateTimeFormat('en', { timeZone: label === 'UTC+00:00' ? 'UTC' : label })
+      return new Intl.DateTimeFormat('en', { timeZone: label })
         .resolvedOptions().timeZone;
     } catch {
       return null;
@@ -60,19 +62,21 @@
     const day = fragment.get('busy_date');
     const rawStart = fragment.get('busy_start');
     const rawEnd = fragment.get('busy_end');
-    const zone = fragment.get('busy_zone');
+    const zone = calendarZone(fragment.get('busy_zone'));
+    const proof = fragment.get('busy_proof');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !/^\d{1,4}$/.test(rawStart) ||
         !/^\d{1,4}$/.test(rawEnd) || !zone ||
-        zone !== Intl.DateTimeFormat().resolvedOptions().timeZone) return null;
+        (proof === null ? zone !== timezone : !/^[a-f0-9]{64}$/.test(proof))) return null;
     const start = Number(rawStart), end = Number(rawEnd);
     if (start >= end || end > 1440) return null;
     const parsedDay = new Date(day + 'T00:00:00Z');
     if (!Number.isFinite(+parsedDay) || parsedDay.toISOString().slice(0, 10) !== day) return null;
-    return { date: day, start, end, zone };
+    return { date: day, start, end, zone, proof };
   }
 
-  async function readDay(day, signal, duration, days = 1) {
-    const query = new URLSearchParams({ date: day, tz: timezone });
+  async function readDay(day, signal, duration, days = 1, useAccountClock = false) {
+    const query = new URLSearchParams({ date: day });
+    if (!useAccountClock) query.set('tz', timezone);
     if (duration) query.set('duration', duration);
     if (days > 1) query.set('days', days);
     const response = await fetch('/api/scheduler/calendar?' + query, { signal, cache: 'no-store' });
@@ -82,11 +86,10 @@
   }
 
   function timeLabel(day, time) {
-    if (time === '24:00') return clock.format(new Date(day + 'T00:00'));
-    return clock.format(new Date(day + 'T' + time));
+    return wallClock.format(new Date(day + 'T' + (time === '24:00' ? '00:00' : time) + 'Z'));
   }
 
-  function openEventChooser(day, item) {
+  function openEventChooser(day, item, searchWindow) {
     const changed = date.value !== day;
     if (changed) changeDay(day, false);
     if (view !== 'day') selectView('day');
@@ -97,6 +100,7 @@
     document.dispatchEvent(new CustomEvent('scheduler:choose-calendar-event', {
       detail: {
         day, startMinute: item.start_minute, endMinute: item.end_minute,
+        searchWindow: searchWindow && { start: searchWindow.start, end: searchWindow.end },
         label: item.label === 'All day' ? 'the full day' :
           timeLabel(day, item.start) + ' to ' + timeLabel(day, item.end),
       },
@@ -105,7 +109,7 @@
     editor.querySelector('summary').focus({ preventScroll: true });
   }
 
-  function renderItem(item, day) {
+  function renderItem(item, day, zone = timezone) {
     const row = document.createElement('li');
     row.className = 'agenda-item';
     const time = document.createElement('time');
@@ -121,13 +125,14 @@
     ].filter(Boolean).join(' · ');
     copy.append(title, detail);
     row.append(time, copy);
-    if (item.kind === 'busy') {
+    if (item.kind === 'busy' && (item.calendar_search_window ||
+        (zone === timezone && item.calendar_search_window === undefined))) {
       const button = document.createElement('button');
       button.textContent = 'Find event to edit';
       button.type = 'button';
       button.className = 'btn-secondary agenda-item-start';
       button.setAttribute('aria-label', 'Find a calendar event to edit on ' + dateTitle.format(new Date(day + 'T12:00')));
-      button.addEventListener('click', () => openEventChooser(day, item));
+      button.addEventListener('click', () => openEventChooser(day, item, item.calendar_search_window));
       row.appendChild(button);
     }
     if (item.kind === 'study' && !item.done) {
@@ -264,19 +269,25 @@
     range.hidden = true;
     range.replaceChildren();
     try {
-      const data = await readDay(selection.start, request.signal, undefined, selection.days);
+      const useAccountClock = Boolean(busyHandoff?.proof);
+      const data = await readDay(selection.start, request.signal, undefined, selection.days, useAccountClock);
       if (request.signal.aborted) return;
       status.textContent = data.calendar_unavailable ? 'Some connected calendars could not refresh.' : '';
       if (view === 'day') {
-        items.replaceChildren(...data.items.map(item => renderItem(item, day)));
+        const responseZone = calendarZone(data.calendar_timezone_label);
+        if (responseZone && responseZone !== timezone) {
+          heading.textContent += ' · ' + data.calendar_timezone_label;
+        }
+        items.replaceChildren(...data.items.map(item => renderItem(item, day, responseZone || timezone)));
         renderExams(data.exams, day);
         if (!data.calendar_unavailable && !data.items.length) status.textContent = 'Nothing scheduled for this day.';
         if (busyHandoff) {
-          const { start, end, zone } = busyHandoff;
+          const { start, end, zone, proof } = busyHandoff;
           busyHandoff = null;
-          const busyItem = data.date === day && calendarZone(data.calendar_timezone_label) === zone &&
-            data.items.find(item => item.kind === 'busy' && item.start_minute === start && item.end_minute === end);
-          if (busyItem) openEventChooser(day, busyItem);
+          const busyItem = data.date === day && responseZone === zone && data.items.find(item => item.kind === 'busy' &&
+            item.start_minute === start && item.end_minute === end && (proof ? item.calendar_search_window?.proof === proof :
+              item.calendar_search_window !== null));
+          if (busyItem) openEventChooser(day, busyItem, busyItem.calendar_search_window);
           else if (!data.calendar_unavailable) status.textContent = 'That busy time changed. Choose a time from the updated calendar.';
         }
       } else {

@@ -11,7 +11,7 @@ from flask_login import current_user
 from intelliplan.persistence.google import google_accounts
 from intelliplan.persistence.outlook import outlook_accounts, same_grant
 from intelliplan.services import google_event_editor, outlook_event_editor
-from intelliplan.services.event_edit_times import InvalidRepeatEnd
+from intelliplan.services.event_edit_times import InvalidRepeatEnd, InvalidSeriesStart
 
 bp = Blueprint("calendar_editor", __name__, url_prefix="/api/calendar/editor")
 
@@ -168,6 +168,8 @@ def _provider_error(exc, *, write_possible=False):
         return _error(str(exc), 422, error_code="unsupported_event")
     if isinstance(exc, InvalidRepeatEnd):
         return _error(str(exc), 400, error_code="invalid_repeat_end")
+    if isinstance(exc, InvalidSeriesStart):
+        return _error(str(exc), 400, error_code="invalid_series_start")
     if isinstance(exc, (google_event_editor.EventChanged, outlook_event_editor.EventChanged)) or status == 412:
         return _error("This event changed. Refresh and review it again.", 409, error_code="event_changed")
     if status in (401, 403):

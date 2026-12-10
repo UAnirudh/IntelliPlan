@@ -37,13 +37,12 @@ function safeRecentMessages(data) {
   ).slice(-16).map(message => ({ role: message.role, content: message.content }));
 }
 
-function localCalendarZone(label) {
+function calendarZone(label) {
   if (typeof label !== 'string' || !label || label.length > 64) return null;
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (label === 'UTC+00:00') return 'UTC';
+  if (/^UTC[+-](?:0\d|1[0-4]):[0-5]\d$/.test(label)) return label;
   try {
-    const calendarZone = label === 'UTC+00:00' ? 'UTC' : label;
-    return new Intl.DateTimeFormat('en', { timeZone: calendarZone }).resolvedOptions().timeZone === zone
-      ? zone : null;
+    return new Intl.DateTimeFormat('en', { timeZone: label }).resolvedOptions().timeZone;
   } catch {
     return null;
   }
@@ -397,7 +396,7 @@ function makeStudyAssistant({
     }
     const moveZone = data.supports_reviewed_move === true ? text(data.move_timezone_label, 64).trim() : '';
     const canChangeDateDuration = Boolean(moveZone) && data.supports_reviewed_reschedule === true;
-    const zone = openCalendar && localCalendarZone(data.calendar_timezone_label);
+    const zone = openCalendar && calendarZone(data.calendar_timezone_label);
     const items = [];
     for (const item of data.items) {
       const fallback = agendaTitles.get(item?.kind);
@@ -415,9 +414,12 @@ function makeStudyAssistant({
       }
       if (zone && items.length < AGENDA_LIMIT && item.kind === 'busy') {
         const { start_minute: start, end_minute: end } = item;
-        if (Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start < end && end <= 1440) {
+        const proof = item.calendar_search_window?.proof;
+        const scoped = typeof proof === 'string' && /^[a-f0-9]{64}$/.test(proof);
+        const legacy = item.calendar_search_window === undefined && zone === Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if ((scoped || legacy) && Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start < end && end <= 1440) {
           row.calendarInterval = randomUUID();
-          calendarIntervals.set(row.calendarInterval, { date: data.date, start, end, zone });
+          calendarIntervals.set(row.calendarInterval, { date: data.date, start, end, zone, proof: scoped ? proof : null });
         }
       }
       items.push(row);
@@ -451,12 +453,14 @@ function makeStudyAssistant({
 
   localHandler('find-calendar-event', (state, token) => {
     const interval = state.calendarIntervals.get(token);
-    if (!interval || !state.window.isFocused() || localCalendarZone(interval.zone) !== interval.zone) {
+    if (!interval || !state.window.isFocused() ||
+        (!interval.proof && interval.zone !== Intl.DateTimeFormat().resolvedOptions().timeZone)) {
       return { error: 'Refresh Today to find this calendar event.' };
     }
     const fragment = new URLSearchParams({
       busy_date: interval.date, busy_start: interval.start, busy_end: interval.end, busy_zone: interval.zone,
     });
+    if (interval.proof) fragment.set('busy_proof', interval.proof);
     dismiss();
     openCalendar('/scheduler?view=calendar#' + fragment);
   });
