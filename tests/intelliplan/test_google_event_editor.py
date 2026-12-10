@@ -23,6 +23,8 @@ class Events:
                         "end": {"dateTime": "2026-12-02T15:00:00-08:00"}}
 
     def list(self, **kwargs):
+        if kwargs["singleEvents"] is False:
+            return Request({"items": [{"id": "series"}]})
         self.calls.append(kwargs)
         if kwargs["pageToken"] is None:
             return Request({"items": [{"id": "occurrence", "etag": '"v1"',
@@ -122,7 +124,7 @@ def test_changed_or_unsupported_event_is_not_written(change):
     assert not events.calls
 
 
-def test_series_interval_preserves_rule_components_and_exceptions():
+def test_series_interval_preserves_rule_components_and_excluded_dates():
     class SeriesEvents(Events):
         def __init__(self):
             super().__init__()
@@ -182,7 +184,7 @@ def test_series_time_updates_only_master_with_reviewed_versions(timed_series):
     assert events.patch_request.headers['If-Match'] == '"s1"'
     assert events.calls[0]['eventId'] == 'series'
     assert events.scan_calls == [{
-        'calendarId': 'cal', 'singleEvents': False, 'showDeleted': True, 'maxResults': 2500,
+        'calendarId': 'cal', 'singleEvents': False, 'showDeleted': True, 'showHiddenInvitations': True, 'maxResults': 2500,
         'pageToken': None, 'fields': 'items(id,recurringEventId),nextPageToken',
     }]
     assert events.calls[0]['body'] == {
@@ -253,6 +255,36 @@ def test_series_clock_change_refuses_detached_exceptions_on_later_pages(timed_se
     editor.update_series_time(*args, '14:00', 45)
     assert set(timed_series.calls[0]['body']) == {'end'}
     assert len(timed_series.scan_calls) == 2
+
+
+@pytest.mark.parametrize('exception_id', ['edited-occurrence', 'cancelled-occurrence'])
+@pytest.mark.parametrize('interval, options', [
+    (2, {}),
+    (1, {'frequency': 'daily'}),
+    (1, {'weekdays': ['wednesday', 'friday']}),
+    (1, {'end_date': '2026-12-16'}),
+    (1, {'occurrence_count': 2}),
+    (1, {'remove_end': True}),
+])
+def test_series_rule_change_refuses_detached_exceptions_on_later_pages(timed_series, exception_id, interval, options):
+    timed_series.recurrence = ['RRULE:FREQ=WEEKLY;INTERVAL=1;COUNT=10']
+    timed_series.scan_pages = {
+        None: {'items': [{'id': 'series'}], 'nextPageToken': 'p2'},
+        'p2': {'items': [{'id': exception_id, 'recurringEventId': 'series'}]},
+    }
+    service = SimpleNamespace(events=lambda: timed_series)
+    with pytest.raises(editor.UnsupportedEvent, match='changed or cancelled occurrences'):
+        editor.update_interval(service, 'cal', 'occurrence', '"v1"', '"s1"', interval, **options)
+    assert not timed_series.calls
+    assert [call['pageToken'] for call in timed_series.scan_calls] == [None, 'p2']
+
+
+def test_unchanged_series_rule_does_not_write_or_scan(timed_series):
+    timed_series.recurrence = ['RRULE:FREQ=WEEKLY;INTERVAL=1']
+    service = SimpleNamespace(events=lambda: timed_series)
+    result = editor.update_interval(service, 'cal', 'occurrence', '"v1"', '"s1"', 1)
+    assert result['id'] == 'series'
+    assert not timed_series.calls and not timed_series.scan_calls
 
 
 @pytest.mark.parametrize('pages', [

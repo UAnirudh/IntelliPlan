@@ -214,7 +214,11 @@ def test_outlook_all_day_series_preview_and_write(fixture):
     assert writes[0][1]['headers']['If-Match'] == 's1'
 
 
-def test_google_series_time_preview_and_write_through_provider(fixture):
+@pytest.mark.parametrize('edit, fields', [
+    ('time', {'wall_time': '10:30', 'duration_minutes': 45}),
+    ('interval', {'interval': 2}),
+])
+def test_google_series_preview_and_edit_through_provider(fixture, edit, fields):
     client, monkeypatch, row = fixture
     class Request:
         def __init__(self, value):
@@ -243,18 +247,20 @@ def test_google_series_time_preview_and_write_through_provider(fixture):
     preview = client.post('/api/calendar/editor/series/preview', json=selected)
     assert preview.status_code == 200
     assert preview.get_json()['series']['time_edit'] == {'wall_time': '14:00', 'duration_minutes': 60, 'zone': 'America/Los_Angeles'}
-    change = {**selected, 'series_version': 's1', 'wall_time': '10:30', 'duration_minutes': 45, 'confirm': True}
+    path = '/api/calendar/editor/series/' + edit
+    change = {**selected, **fields, 'series_version': 's1', 'confirm': True}
     events.master_version = 's2'
-    assert client.post('/api/calendar/editor/series/time', json=change).status_code == 409
+    assert client.post(path, json=change).status_code == 409
     assert not events.calls
     events.master_version = 's1'
     events.items.append({'id': 'cancelled-occurrence', 'recurringEventId': 'series'})
-    declined = client.post('/api/calendar/editor/series/time', json=change)
+    declined = client.post(path, json=change)
     assert declined.status_code == 422
+    assert declined.get_json()['error_code'] == 'unsupported_event'
     assert 'changed or cancelled occurrences' in declined.get_json()['message']
     assert not events.calls
     events.items.pop()
-    assert client.post('/api/calendar/editor/series/time', json=change).get_json()['saved'] is True
+    assert client.post(path, json=change).get_json()['saved'] is True
     assert events.calls[0]['eventId'] == 'series' and events.patch_request.headers['If-Match'] == 's1'
 
 

@@ -310,11 +310,11 @@ def _can_change_series_wall_time(info, zone):
 
 
 def _require_no_detached_exceptions(service, calendar_id, series_id):
-    """Check for existing exceptions before changing the series' instance start times."""
+    """Check for exceptions before changing the series' occurrence schedule."""
     # Google lists detached changes and cancellations separately from the master RRULE.
     # A date window or iCalUID filter could miss exceptions. Request only identities.
     rows = _pages(lambda page: service.events().list(
-        calendarId=calendar_id, singleEvents=False, showDeleted=True, maxResults=2500,
+        calendarId=calendar_id, singleEvents=False, showDeleted=True, showHiddenInvitations=True, maxResults=2500,
         pageToken=page, fields="items(id,recurringEventId),nextPageToken"))
     master_seen = False
     try:
@@ -327,14 +327,14 @@ def _require_no_detached_exceptions(service, calendar_id, series_id):
                     raise CalendarIncomplete("Calendar listing is incomplete.")
                 if parent_id == series_id:
                     raise UnsupportedEvent(
-                        "This series has changed or cancelled occurrences. Change its start time in Google Calendar.")
+                        "This series has changed or cancelled occurrences. Edit the series in Google Calendar.")
             if row["id"] == series_id:
                 master_seen = True
         if not master_seen:
             raise CalendarIncomplete("Calendar listing is incomplete.")
     except CalendarIncomplete:
         raise UnsupportedEvent(
-            "Google Calendar could not verify the series' occurrences. Change its start time in Google Calendar.") from None
+            "Google Calendar could not verify the series' occurrences. Edit the series in Google Calendar.") from None
 
 
 def update_series_time(service, calendar_id, event_id, version, series_version, wall_time, minutes):
@@ -491,6 +491,11 @@ def update_interval(service, calendar_id, event_id, version, series_version, int
                 parts.append(f"INTERVAL={interval}")
             line = "RRULE:" + ";".join(parts)
         recurrence.append(line)
+    if not info["is_new"]:
+        if recurrence == info["recurrence"]:
+            return info["_master"]
+        # A rule change can move or remove the original slot for a detached exception.
+        _require_no_detached_exceptions(service, calendar_id, info["series_id"])
     body = {"recurrence": recurrence}
     if info["is_new"] and info["recurrence_zone"]:
         body["start"] = {"dateTime": info["event_start"]["dateTime"], "timeZone": info["recurrence_zone"]}
