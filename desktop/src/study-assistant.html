@@ -138,6 +138,12 @@
           </div>
         </div>
       </div>
+      <div id="capture-status" hidden>
+        <span id="capture-message"></span>
+        <span id="capture-countdown" aria-hidden="true" hidden></span>
+        <button id="cancel-recording" type="button" class="quiet" hidden>Cancel recording</button>
+      </div>
+      <p id="capture-announcement" class="sr-only" role="status"></p>
       <div class="composer-actions">
         <button id="mic" type="button" class="quiet tool-button">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3m-3 0h6"/></svg>
@@ -157,7 +163,7 @@
       </div>
     </form>
   </main>
-  <footer><span><kbd>Esc</kbd> Close</span><span class="send-shortcut"><kbd id="send-key">Ctrl + Enter</kbd> Send</span>
+  <footer><span><kbd>Esc</kbd> <span id="escape-action">Close</span></span><span class="send-shortcut"><kbd id="send-key">Ctrl + Enter</kbd> Send</span>
     <button id="open-planner" type="button" class="quiet">Open Planner
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg>
     </button>

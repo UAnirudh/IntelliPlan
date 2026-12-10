@@ -441,8 +441,79 @@ async function main() {
   await captureForReview(panel, 'study-assistant-conversation.png');
   console.log('PASS cookie-authenticated text POST and real CSRF guard');
 
+  await script(panel, `(() => {
+    const devices = navigator.mediaDevices;
+    const getAudio = devices.getUserMedia.bind(devices);
+    devices.getUserMedia = async constraints => {
+      if (window.syntheticDenyMic) throw new DOMException('Synthetic denied microphone', 'NotAllowedError');
+      const stream = await getAudio(constraints);
+      window.syntheticMicStream = stream;
+      if (window.syntheticGateMic) await new Promise(resolve => { window.syntheticReleaseMic = resolve; });
+      return stream;
+    };
+    window.syntheticGateMic = true;
+  })()`);
   await click(panel, '#mic');
-  await until(async () => (await readText(panel, '#mic-label')) === 'Stop recording', 'microphone recording');
+  await until(() => script(panel, 'typeof window.syntheticReleaseMic === "function"'), 'pending microphone response');
+  assert.equal(await readText(panel, '#capture-message'), 'Opening microphone…');
+  fixture.focus();
+  await until(async () => (await readText(panel, '#status')).includes('lost focus'), 'blur canceling pending microphone');
+  assert.match(await readText(panel, '#status'), /allow access and choose Record again/);
+  await script(panel, 'window.syntheticGateMic = false; window.syntheticReleaseMic();');
+  await until(() => script(panel,
+    'window.syntheticMicStream.getTracks().every(track => track.readyState === "ended")'), 'late stream cleanup');
+  assert.equal(await shownControl(panel, 'voice-preview'), false);
+  assert.equal(await shownControl(panel, 'capture-status'), false);
+  assert.equal(received.length, 1, 'focus loss during microphone startup uploads no media');
+  await until(() => script(panel, '!document.getElementById("mic").disabled'), 'microphone can be retried');
+
+  await script(panel, 'window.syntheticDenyMic = true;');
+  await click(panel, '#mic');
+  await until(async () => (await readText(panel, '#status')).includes('system settings'), 'permission denial recovery');
+  assert.equal(await shownControl(panel, 'capture-status'), false);
+  assert.equal(received.length, 1);
+  await script(panel, 'window.syntheticDenyMic = false;');
+  await until(() => script(panel, '!document.getElementById("mic").disabled'), 'retry after permission denial');
+
+  await click(panel, '#mic');
+  await until(async () => (await readText(panel, '#capture-message')) === 'Microphone recording', 'microphone recording');
+  assert.equal(await readText(panel, '#escape-action'), 'Cancel recording');
+  assert.match(await readText(panel, '#capture-countdown'), /^30s left$/);
+  await captureForReview(panel, 'study-assistant-recording.png');
+  await click(panel, '#cancel-recording');
+  await until(() => script(panel, 'document.getElementById("capture-status").hidden && ' +
+    'window.syntheticMicStream.getTracks().every(track => track.readyState === "ended")'), 'explicit cancel and cleanup');
+  assert.equal(await shownControl(panel, 'voice-preview'), false);
+
+  await click(panel, '#mic');
+  await until(() => shownControl(panel, 'capture-countdown'), 'microphone recording for active blur');
+  fixture.focus();
+  await until(() => script(panel, 'document.getElementById("capture-status").hidden && ' +
+    'window.syntheticMicStream.getTracks().every(track => track.readyState === "ended")'), 'active microphone stopped on blur');
+  assert.equal(await shownControl(panel, 'voice-preview'), false);
+  assert.equal(received.length, 1, 'canceling a recording uploads no media');
+
+  await click(panel, '#mic');
+  await until(() => shownControl(panel, 'capture-countdown'), 'microphone recording for keyboard cancel');
+  panel.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  await until(() => script(panel, 'document.getElementById("capture-status").hidden && ' +
+    'window.syntheticMicStream.getTracks().every(track => track.readyState === "ended")'), 'Escape cancels capture');
+  assert.equal(panel.isDestroyed(), false);
+
+  await click(panel, '#mic');
+  await until(() => shownControl(panel, 'capture-countdown'), 'microphone recording for time limit');
+  await until(async () => Number.parseInt(await readText(panel, '#capture-countdown'), 10) < 30, 'countdown tick');
+  await pause(30_000);
+  await until(() => shownControl(panel, 'voice-preview'), 'time limit stops with local clip');
+  assert.equal(await shownControl(panel, 'capture-status'), false);
+  assert.equal(await script(panel,
+    'window.syntheticMicStream.getTracks().every(track => track.readyState === "ended")'), true);
+  assert.equal(received.length, 1, 'time limit uploads no media');
+  await click(panel, '#discard-voice');
+  await until(() => script(panel, '!document.getElementById("mic").disabled'), 'discarding timed clip allows retry');
+
+  await click(panel, '#mic');
+  await until(async () => (await readText(panel, '#mic-label')) === 'Stop recording', 'microphone recording for transcription');
   await pause(600);
   await click(panel, '#mic');
   await until(() => script(panel, '!document.querySelector("#voice-preview").hidden'), 'voice clip review');
@@ -452,7 +523,7 @@ async function main() {
   assert.equal(received[1].route, 'voice');
   assert.match(received[1].contentType, /^multipart\/form-data; boundary=/);
   assert.ok(received[1].length > 200);
-  console.log('PASS explicit fake microphone, preview, and cookie-authenticated multipart transcription');
+  console.log('PASS microphone countdown, focus and Escape cancellation, track cleanup, 30-second cap, and explicit transcription');
 
   await click(panel, '#screen');
   const fixtureSource = await until(() => script(panel,
@@ -461,8 +532,25 @@ async function main() {
   assert.match(fixtureSource, /^window:/);
   await script(panel, 'document.querySelector("#screen-source").value = ' + JSON.stringify(fixtureSource) +
     '; document.querySelector("#screen-source").dispatchEvent(new Event("change"));');
+  await script(panel, `(() => {
+    const devices = navigator.mediaDevices;
+    const getScreen = devices.getDisplayMedia.bind(devices);
+    devices.getDisplayMedia = async constraints => {
+      const stream = await getScreen(constraints);
+      window.syntheticScreenStream = stream;
+      await new Promise(resolve => { window.syntheticReleaseScreen = resolve; });
+      return stream;
+    };
+  })()`);
   await click(panel, '#capture');
+  await until(() => script(panel, 'typeof window.syntheticReleaseScreen === "function"'), 'pending screenshot frame');
+  assert.equal(await readText(panel, '#capture-message'), 'Capturing one screenshot…');
+  assert.equal(received.length, 2, 'capturing a screenshot uploads no media');
+  await script(panel, 'window.syntheticReleaseScreen();');
   await until(() => script(panel, 'document.querySelector("#snapshot").naturalWidth > 0'), 'local screenshot');
+  assert.equal(await shownControl(panel, 'capture-status'), false);
+  assert.equal(await script(panel,
+    'window.syntheticScreenStream.getTracks().every(track => track.readyState === "ended")'), true);
   const fullImage = await script(panel, 'document.querySelector("#snapshot").src');
   await click(panel, '#begin-crop');
   await until(() => shownControl(panel, 'crop-area'), 'keyboard crop selection');
@@ -532,9 +620,20 @@ async function main() {
   await until(() => received.some(call => call.body?.messages?.[0]?.content === 'Continue the synthetic explanation'), 'continued tutor request');
   assert.equal(received.at(-1).body.conversation_id, 14);
   console.log('PASS recent conversation restore and continued tutor request');
-  await click(reopened, '#open-active');
+  await until(() => script(reopened, '!document.getElementById("mic").disabled'), 'composer ready after tutor response');
+  await click(reopened, '#mic');
+  await until(() => shownControl(reopened, 'capture-countdown'), 'microphone recording before close');
+  await click(reopened, '#close');
+  await until(() => reopened.isDestroyed(), 'close releases the active recording renderer');
+  assert.equal(received.length, 4, 'closing a recording uploads no media');
+  assistant.toggle();
+  const activePanel = await until(() => BrowserWindow.getAllWindows()
+    .find(window => window !== fixture && window.isVisible()), 'panel after recording close');
+  assert.equal(await shownControl(activePanel, 'voice-preview'), false);
+  assert.equal(await shownControl(activePanel, 'capture-status'), false);
+  await click(activePanel, '#open-active');
   await until(() => opened.includes('active'), 'Active Study handoff');
-  assert.ok(reopened.isDestroyed());
+  assert.ok(activePanel.isDestroyed());
   console.log('PASS Active Study handoff');
 
   planState = 'signed-out';

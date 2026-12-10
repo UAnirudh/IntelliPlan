@@ -16,6 +16,7 @@ const agendaDate = new Intl.DateTimeFormat(undefined, {
 const maxRecordingMs = 30_000;
 let busy = false;
 let recording = null;
+let capturingScreen = false;
 let clip = null;
 let screenshot = null;
 let fullScreenshot = null;
@@ -34,24 +35,39 @@ function feedback(message = '', error = false, signIn = false) {
 }
 
 function updateControls() {
+  const recordingNow = recording?.phase === 'recording';
+  const captureMessage = recordingNow ? 'Microphone recording' :
+    recording?.phase === 'opening' ? 'Opening microphone…' :
+    recording ? 'Finishing recording…' :
+    capturingScreen ? 'Capturing one screenshot…' : '';
+  $('capture-status').hidden = !captureMessage;
+  $('capture-status').dataset.recording = String(recordingNow);
+  if ($('capture-message').textContent !== captureMessage) {
+    $('capture-message').textContent = captureMessage;
+    $('capture-announcement').textContent = captureMessage;
+  }
+  $('capture-countdown').hidden = !recordingNow;
+  $('cancel-recording').hidden = !recording;
+  $('escape-action').textContent = recording ? 'Cancel recording' : 'Close';
   $('open-planner').hidden = sessionView?.kind === 'done' || sessionView?.kind === 'empty' ||
     (!agenda.hidden && !$('agenda-planner').hidden);
   $('send').disabled = busy || Boolean(recording || crop) || !question.value.trim();
   $('resume-chat').disabled = busy || Boolean(recording);
-  $('mic').disabled = busy || Boolean(clip) || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder;
+  $('mic').disabled = !recordingNow && (busy || Boolean(recording || crop || clip) ||
+    !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder);
   $('screen').disabled = busy || Boolean(recording || crop) || !navigator.mediaDevices?.getDisplayMedia;
-  $('mic').setAttribute('aria-pressed', String(Boolean(recording)));
-  $('mic-label').textContent = recording ? 'Stop recording' : 'Record';
-  $('capture').disabled = busy || !sourceSelect.value;
+  $('mic').dataset.recording = String(recordingNow);
+  $('mic-label').textContent = recordingNow ? 'Stop recording' : 'Record';
+  $('capture').disabled = busy || Boolean(recording || crop) || !sourceSelect.value;
   $('transcribe').disabled = busy;
   $('cancel-source').disabled = busy;
   $('discard-voice').disabled = busy;
   $('remove-snapshot').disabled = busy;
-  $('begin-crop').disabled = busy || !snapshot.complete || !snapshot.naturalWidth;
+  $('begin-crop').disabled = busy || Boolean(recording) || !snapshot.complete || !snapshot.naturalWidth;
   $('restore-snapshot').disabled = busy || !snapshot.complete;
   sourceSelect.disabled = busy;
   $('attachment').hidden = ['source-picker', 'snapshot-preview', 'voice-preview'].every(id => $(id).hidden);
-  const needsRoom = !$('attachment').hidden || $('empty-chat').hidden ||
+  const needsRoom = Boolean(captureMessage) || !$('attachment').hidden || $('empty-chat').hidden ||
     !$('finish-confirmation').hidden || !agenda.hidden;
   const nextLayout = needsRoom ? 'expanded' : sessionView?.managed ? 'session' : 'compact';
   if (layout !== nextLayout) {
@@ -404,12 +420,33 @@ function stopTracks(stream) {
   for (const track of stream.getTracks()) track.stop();
 }
 
+function releaseMicrophone(current) {
+  clearTimeout(current.timer);
+  clearInterval(current.countdown);
+  if (current.recorder && current.recorder.state !== 'inactive') current.recorder.stop();
+  if (current.stream) stopTracks(current.stream);
+}
+
 function stopRecording() {
+  if (recording?.phase !== 'recording') return;
+  recording.phase = 'stopping';
+  releaseMicrophone(recording);
+  updateControls();
+}
+
+function discardRecording(message) {
   const current = recording;
   if (!current) return;
-  clearTimeout(current.timer);
-  if (current.recorder.state !== 'inactive') current.recorder.stop();
-  stopTracks(current.stream);
+  recording = null;
+  releaseMicrophone(current);
+  if (current.phase === 'opening') assistant.endAudio();
+  feedback(message);
+  updateControls();
+}
+
+function updateCountdown(deadline) {
+  const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
+  $('capture-countdown').textContent = seconds + 's left';
 }
 
 $('mic').addEventListener('click', event => {
@@ -419,23 +456,42 @@ $('mic').addEventListener('click', event => {
     return;
   }
   run(async () => {
-    const access = await assistant.beginAudio();
-    if (!access.allowed) {
-      showProblem(access);
-      return;
-    }
-    let stream;
+    const current = { phase: 'opening' };
+    recording = current;
+    feedback();
+    updateControls();
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      const recorder = new MediaRecorder(stream);
+      const access = await assistant.beginAudio();
+      if (recording !== current) return;
+      if (!access.allowed) {
+        recording = null;
+        showProblem(access);
+        return;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      if (recording !== current) {
+        stopTracks(stream);
+        return;
+      }
+      current.stream = stream;
+      if (!document.hasFocus() || document.hidden) {
+        cancelUnfocusedRecording();
+        return;
+      }
+      const recorder = current.recorder = new MediaRecorder(stream);
       const chunks = [];
       recorder.addEventListener('dataavailable', event => {
-        if (event.data.size) chunks.push(event.data);
+        if (recording === current && event.data.size) chunks.push(event.data);
       });
       recorder.addEventListener('stop', () => {
-        clearTimeout(recording?.timer);
+        if (recording !== current) return;
         recording = null;
-        stopTracks(stream);
+        releaseMicrophone(current);
+        if (!document.hasFocus() || document.hidden) {
+          feedback('Recording canceled when the assistant lost focus.');
+          updateControls();
+          return;
+        }
         const audio = new Blob(chunks, { type: recorder.mimeType.split(';')[0] });
         if (!audio.size) {
           feedback('The recording was empty. Try again.', true);
@@ -448,19 +504,30 @@ $('mic').addEventListener('click', event => {
         updateControls();
       }, { once: true });
       recorder.addEventListener('error', () => {
-        stopRecording();
+        if (recording !== current) return;
+        discardRecording();
         feedback('The recording stopped unexpectedly.', true);
       }, { once: true });
       recorder.start();
-      recording = { recorder, stream, timer: setTimeout(stopRecording, maxRecordingMs) };
-      feedback('Recording microphone audio. Stop when ready. Limit 30 seconds.');
+      current.phase = 'recording';
+      const deadline = performance.now() + maxRecordingMs;
+      updateCountdown(deadline);
+      current.countdown = setInterval(() => updateCountdown(deadline), 1000);
+      current.timer = setTimeout(stopRecording, maxRecordingMs);
+      updateControls();
     } catch {
-      if (stream) stopTracks(stream);
-      feedback('Microphone access is unavailable. Check system permissions or type your question.', true);
+      if (recording !== current) return;
+      discardRecording();
+      feedback('Microphone unavailable. Check microphone access in system settings, then choose Record again or type your question.', true);
     } finally {
       await assistant.endAudio();
     }
   });
+});
+
+$('cancel-recording').addEventListener('click', () => {
+  discardRecording('Recording canceled.');
+  question.focus();
 });
 
 $('transcribe').addEventListener('click', event => {
@@ -508,14 +575,17 @@ sourceSelect.addEventListener('change', updateControls);
 $('capture').addEventListener('click', event => {
   if (!event.isTrusted) return;
   run(async () => {
-    const selection = await assistant.chooseSource(sourceSelect.value);
-    if (!selection.allowed) {
-      feedback('Choose a window or display and try again.', true);
-      return;
-    }
+    capturingScreen = true;
+    feedback();
+    updateControls();
     let stream;
     const video = document.createElement('video');
     try {
+      const selection = await assistant.chooseSource(sourceSelect.value);
+      if (!selection.allowed) {
+        feedback('Choose a window or display and try again.', true);
+        return;
+      }
       stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
       video.muted = true;
       video.srcObject = stream;
@@ -541,6 +611,7 @@ $('capture').addEventListener('click', event => {
     } finally {
       if (stream) stopTracks(stream);
       video.srcObject = null;
+      capturingScreen = false;
     }
   });
 });
@@ -637,7 +708,14 @@ $('sign-in').addEventListener('click', () => assistant.openLogin());
 $('study-sign-in').addEventListener('click', () => assistant.openLogin());
 question.addEventListener('input', updateControls);
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape') assistant.close();
+  if (event.key === 'Escape') {
+    if (recording) {
+      discardRecording('Recording canceled.');
+      question.focus();
+    } else {
+      assistant.close();
+    }
+  }
   if (event.target === question && (event.ctrlKey || event.metaKey) && event.key === 'Enter') {
     event.preventDefault();
     // Keep the same form path and validation as the Send button.
@@ -645,10 +723,16 @@ document.addEventListener('keydown', event => {
   }
 });
 window.addEventListener('pagehide', () => {
-  stopRecording();
+  discardRecording();
   clearInterval(sessionClock);
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden) stopRecording(); });
+function cancelUnfocusedRecording() {
+  discardRecording(recording?.phase === 'opening'
+    ? 'Microphone setup canceled when the assistant lost focus. If prompted, allow access and choose Record again.'
+    : 'Recording canceled when the assistant lost focus.');
+}
+window.addEventListener('blur', cancelUnfocusedRecording);
+document.addEventListener('visibilitychange', () => { if (document.hidden) cancelUnfocusedRecording(); });
 
 $('send-key').textContent = navigator.platform.startsWith('Mac') ? '⌘ + Enter' : 'Ctrl + Enter';
 for (const starter of document.querySelectorAll('[data-starter]')) {

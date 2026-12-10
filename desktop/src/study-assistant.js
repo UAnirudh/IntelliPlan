@@ -132,6 +132,7 @@ function makeStudyAssistant({
     window.setMenu(null);
     const state = { window };
     panel = state;
+    window.on('blur', () => { state.audioUntil = 0; });
     window.on('moved', () => {
       if (state.mode !== 'bar' || !window.isVisible()) return;
       const current = window.getBounds();
@@ -151,7 +152,7 @@ function makeStudyAssistant({
     contents.on('will-frame-navigate', event => event.preventDefault());
     contents.on('will-redirect', event => event.preventDefault());
     contents.session.setPermissionCheckHandler((wc, permission, _origin, details) =>
-      wc === contents && permission === 'media' && details.isMainFrame &&
+      wc === contents && window.isFocused() && permission === 'media' && details.isMainFrame &&
       details.requestingUrl === PAGE_URL && details.mediaType === 'audio' &&
       Date.now() < state.audioUntil);
     contents.session.setPermissionRequestHandler((wc, permission, callback, details) => {
@@ -164,7 +165,7 @@ function makeStudyAssistant({
           Date.now() < state.screenUntil);
         return;
       }
-      const allowed = isPanel && permission === 'media' && details.mediaTypes?.length === 1 &&
+      const allowed = isPanel && window.isFocused() && permission === 'media' && details.mediaTypes?.length === 1 &&
         details.mediaTypes[0] === 'audio' && Date.now() < state.audioUntil;
       if (allowed) state.audioUntil = 0;
       callback(allowed);
