@@ -71,6 +71,16 @@
     <h2 id="agenda-date">Today’s schedule</h2>
     <p id="agenda-status" role="status" hidden></p>
     <ul id="agenda-items" tabindex="0" aria-label="Scheduled items" hidden></ul>
+    <section id="study-review" aria-labelledby="study-review-heading" hidden>
+      <h3 id="study-review-heading" tabindex="-1">Review study session</h3>
+      <strong id="study-review-title"></strong>
+      <p id="study-review-info" class="muted"></p>
+      <div class="agenda-actions">
+        <button id="start-reviewed-study" type="button" class="primary" hidden>Start this session</button>
+        <button id="open-reviewed-study" type="button">Open Active Study</button>
+        <button id="cancel-study-review" type="button" class="quiet">Cancel</button>
+      </div>
+    </section>
     <div class="agenda-actions">
       <button id="agenda-retry" type="button" hidden>Try again</button>
       <button id="agenda-sign-in" type="button" class="primary" hidden>Sign in</button>

@@ -38,6 +38,12 @@ let planState = 'next';
 let finishResponse = 'confirmed';
 let agendaState = 'partial';
 const agendaRevision = '1'.repeat(64);
+let currentAgendaRevision = agendaRevision;
+const selectedStudy = {
+  block_id: 'selected & block', date: '2026-12-06', title: 'Synthetic moved geometry review',
+  task_id: 'moved-task', course: 'Synthetic Algebra', planned_minutes: 25,
+  time_slot: '11:30 AM – 11:55 AM',
+};
 const agendaItems = [
   { kind: 'class', title: 'Synthetic chemistry', label: '9:00 AM – 10:00 AM',
     id: 'synthetic-class-id', teacher: 'Synthetic unused teacher' },
@@ -81,7 +87,7 @@ const server = http.createServer(async (req, res) => {
     agendaReads.push(req.method);
     if (agendaState === 'unavailable') return send(503, { message: 'Synthetic calendar unavailable.' });
     if (agendaState === 'signed-out') return send(401, { error: 'sign_in_required' });
-    return send(200, { status: 'ok', date: '2026-12-06', plan_revision: agendaRevision,
+    return send(200, { status: 'ok', date: '2026-12-06', plan_revision: currentAgendaRevision,
       calendar_unavailable: agendaState === 'partial', items: agendaState === 'empty' ? [] : agendaItems,
       exams: [{ title: 'Synthetic unused exam' }] });
   }
@@ -98,6 +104,13 @@ const server = http.createServer(async (req, res) => {
       block_id: 'geometry-block', task_id: 'geometry-task', kind: 'homework', difficulty: 'medium',
       due_date: '2026-12-21' },
   });
+  if (req.url.startsWith('/api/active/next?')) {
+    const selected = new URL(req.url, 'http://localhost').searchParams;
+    const matches = selected.get('block_id') === selectedStudy.block_id &&
+      selected.get('date') === selectedStudy.date && selected.get('revision') === currentAgendaRevision;
+    return send(200, { next: matches ? { ...selectedStudy, plan_revision: currentAgendaRevision } : null,
+      requested_block_missing: !matches });
+  }
   if (req.url === '/api/tutor/memory') return send(200, {
     conversation_id: 14,
     profile: { private_field: 'must not cross the bridge' },
@@ -124,12 +137,17 @@ const server = http.createServer(async (req, res) => {
   const body = JSON.parse(raw.toString('utf8'));
   if (req.url === '/api/active/start') {
     studyWrites.push({ route: 'start', body });
+    if (body.reviewed_block && (body.reviewed_block.block_id !== selectedStudy.block_id ||
+        body.reviewed_block.date !== selectedStudy.date || body.reviewed_block.revision !== currentAgendaRevision)) {
+      return send(409, { error: 'study_block_changed' });
+    }
     if (concurrentStart) {
       concurrentStart = false;
       active = { id: 91, title: 'Synthetic concurrent session', state: 'running', active_seconds: 12 };
       return send(409, { error: 'session_in_progress', session: active });
     }
-    active = { ...body, id: 92, state: 'running', active_seconds: 0, paused_seconds: 0, pause_count: 0 };
+    active = { ...(body.reviewed_block ? selectedStudy : body),
+      id: 92, state: 'running', active_seconds: 0, paused_seconds: 0, pause_count: 0 };
     return send(201, { session: active });
   }
   if (req.url === '/api/active/92/heartbeat') {
@@ -663,6 +681,12 @@ async function main() {
   assert.deepEqual(await script(reviewPanel, 'Array.from(document.querySelectorAll(".agenda-review"), ' +
     'button => button.getAttribute("aria-label"))'), ['Review session for Synthetic moved <b>geometry</b>']);
   const reviewToken = (await script(reviewPanel, 'window.studyAssistant.agenda()')).items[2].review;
+  const invokeReviewed = (method, token = reviewToken) => script(reviewPanel,
+    'window.studyAssistant.' + method + '(' + JSON.stringify(token) + ')');
+  assert.ok((await invokeReviewed('startReviewedStudy')).error, 'a Today token requires a canonical review');
+  assert.equal((await invokeReviewed('reviewStudy')).review.title, selectedStudy.title);
+  await script(reviewPanel, 'window.studyAssistant.cancelReview()');
+  assert.ok((await invokeReviewed('startReviewedStudy')).error, 'Cancel invalidates a reviewed offer');
   await click(reviewPanel, '#show-agenda');
   await until(async () => !(await shownControl(reviewPanel, 'today-agenda')), 'initial Today review closes');
   await click(reviewPanel, '#show-agenda');
@@ -671,12 +695,82 @@ async function main() {
     'window.studyAssistant.openActive(' + JSON.stringify(reviewToken) + ')');
   assert.ok(staleOffer.error, 'an older row identifier cannot open a replacement offer');
   assert.equal(studyWrites.length, priorWrites, 'viewing Today writes nothing');
+  const reviewSelected = async () => {
+    await click(reviewPanel, '.agenda-review');
+    await until(() => shownControl(reviewPanel, 'study-review'), 'selected study confirmation');
+    assert.equal(await readText(reviewPanel, '#study-review-title'), selectedStudy.title);
+    assert.match(await readText(reviewPanel, '#study-review-info'), /25 min.*11:30 AM/);
+    assert.equal(await shownControl(reviewPanel, 'start-study'), false, 'the unrelated Start is hidden during review');
+    assert.equal(await shownControl(reviewPanel, 'open-active'), false, 'review presents one Active Study handoff');
+    assert.equal(await shownControl(reviewPanel, 'open-reviewed-study'), true);
+    assert.equal(await readText(reviewPanel, '#escape-action'), 'Cancel review');
+  };
+  supportsAtomicStart = false;
+  await reviewSelected();
+  assert.equal(await shownControl(reviewPanel, 'start-reviewed-study'), false, 'unsupported server hides Start');
+  reviewPanel.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  await until(async () => !(await shownControl(reviewPanel, 'study-review')), 'Escape cancels selected review');
+  assert.equal(await script(reviewPanel, 'document.activeElement.classList.contains("agenda-review")'), true);
+  assert.equal(await readText(reviewPanel, '#escape-action'), 'Close');
+  assert.equal(await shownControl(reviewPanel, 'open-active'), true);
+  await reviewSelected();
+  await click(reviewPanel, '#cancel-study-review');
+  assert.equal(studyWrites.length, priorWrites, 'canceling review writes nothing');
+  supportsAtomicStart = true;
+
+  currentAgendaRevision = '2'.repeat(64);
   await click(reviewPanel, '.agenda-review');
+  await until(async () => /block changed/.test(await readText(reviewPanel, '#study-status')) &&
+    (await shownControl(reviewPanel, 'agenda-items')), 'stale agenda reloads before confirmation');
+  assert.equal(studyWrites.length, priorWrites, 'an out-of-date row writes nothing');
+
+  await reviewSelected();
+  assert.equal(await script(reviewPanel, 'document.activeElement.id'), 'study-review-heading');
+  assert.equal(studyWrites.length, priorWrites, 'confirmation writes nothing until Start');
+  await script(reviewPanel, 'document.getElementById("start-reviewed-study").click()');
+  assert.equal(studyWrites.length, priorWrites, 'a synthetic DOM click cannot start the session');
+  currentAgendaRevision = '3'.repeat(64);
+  await click(reviewPanel, '#start-reviewed-study');
+  await until(async () => /block changed/.test(await readText(reviewPanel, '#study-status')) &&
+    (await shownControl(reviewPanel, 'agenda-items')), 'stale start rejected with refreshed agenda');
+  assert.equal(active, null, 'stale selected block is never started');
+  assert.deepEqual(studyWrites.at(-1).body, {
+    reviewed_block: { block_id: selectedStudy.block_id, date: selectedStudy.date, revision: '2'.repeat(64) },
+    if_no_active: true, focus_enabled: false,
+  });
+
+  await reviewSelected();
+  concurrentStart = true;
+  await click(reviewPanel, '#start-reviewed-study');
+  await until(async () => (await readText(reviewPanel, '#session-title')) === 'Synthetic concurrent session' &&
+    (await shownControl(reviewPanel, 'agenda-items')), 'existing session preserved by atomic conflict');
+  assert.equal(active.id, 91);
+  assert.equal(assistant.hasManagedSession(), false);
+
+  active = null;
+  await reviewSelected();
+  await click(reviewPanel, '#start-reviewed-study');
+  await until(async () => (await readText(reviewPanel, '#session-title')) === selectedStudy.title &&
+    (await shownControl(reviewPanel, 'study-controls')), 'exact selected study starts in overlay');
+  assert.deepEqual(studyWrites.at(-1).body, {
+    reviewed_block: { block_id: selectedStudy.block_id, date: selectedStudy.date, revision: currentAgendaRevision },
+    if_no_active: true, focus_enabled: false,
+  });
+  assert.equal(opened.some(entry => entry.block), false);
+  await click(reviewPanel, '#finish-study');
+  await click(reviewPanel, '#end-study');
+  await until(async () => !assistant.hasManagedSession() && (await shownControl(reviewPanel, 'agenda-items')),
+    'finished selected session');
+  assert.equal(opened.some(entry => entry.block), false);
+
+  const handoffWrites = studyWrites.length;
+  await reviewSelected();
+  await click(reviewPanel, '#open-reviewed-study');
   await until(() => opened.some(entry => entry.block), 'selected Active Study handoff');
   assert.deepEqual(opened.find(entry => entry.block),
-    { block: 'selected & block', date: '2026-12-06', revision: agendaRevision });
-  assert.equal(studyWrites.length, priorWrites, 'review does not start or modify a session');
-  console.log('PASS exact-block review from Today without starting a timer');
+    { block: selectedStudy.block_id, date: selectedStudy.date, revision: currentAgendaRevision });
+  assert.equal(studyWrites.length, handoffWrites, 'full-app review handoff writes nothing');
+  console.log('PASS exact-block Today review, explicit start, stale rejection, active conflict, and full-app handoff');
 
   worker.start();
   await until(() => worker.isReady(), 'background reminder worker handshake');

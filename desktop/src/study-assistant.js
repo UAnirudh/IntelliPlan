@@ -102,7 +102,7 @@ function makeStudyAssistant({
     const lifecycle = new AbortController();
     Object.assign(state, { mode, displayId, lifecycle, layout: 'compact', audioUntil: 0, answerPending: false,
       voicePending: false, conversationId: null, startOffer: null, agendaRequest: null,
-      agendaReviews: new Map(), sources: [], selectedSource: null, screenUntil: 0 });
+      agendaReviews: new Map(), reviewedOffer: null, sources: [], selectedSource: null, screenUntil: 0 });
     const { window } = state;
     window.hide();
     window.setBounds(bounds(mode, displayId, state.anchorX, state.layout));
@@ -216,6 +216,9 @@ function makeStudyAssistant({
       if (response.ok && data && typeof data === 'object' && !Array.isArray(data)) return data;
       if (response.status === 409 && data?.error === 'session_in_progress') {
         return { conflict: data.session };
+      }
+      if (response.status === 409 && data?.error === 'study_block_changed') {
+        return changedStudyBlock();
       }
       if (response.status === 401) return { error: 'Sign in to IntelliPlan and try again.', signIn: true };
       const error = text(data?.message || data?.reply, 450);
@@ -332,6 +335,23 @@ function makeStudyAssistant({
     };
   }
 
+  function changedStudyBlock() {
+    return { error: 'This study block changed. Review the updated schedule in Today.', refreshAgenda: true };
+  }
+
+  async function beginSession(data) {
+    const result = await activePost(activeContext, '/start', data);
+    if (result.conflict?.title) return { view: activeView(result.conflict),
+      notice: 'A study session was already in progress.' };
+    if (result.error) return result;
+    if (!Number.isSafeInteger(result.session?.id) || result.session.state !== 'running' ||
+        (data.reviewed_block && result.session.block_id !== data.reviewed_block.block_id)) {
+      return { refresh: true, error: 'Refresh the plan to check whether the session started.' };
+    }
+    manage(result.session);
+    return { view: activeView(result.session), notice: 'Study session started.' };
+  }
+
   localHandler('plan', async (state) => {
     const { signal } = state.lifecycle;
     state.startOffer = null;
@@ -350,7 +370,7 @@ function makeStudyAssistant({
       canStart: Boolean(state.startOffer) };
   });
 
-  async function readAgenda(state) {
+  async function readAgenda(state, reviews) {
     const { signal } = state.lifecycle;
     const data = await api(state, '/api/scheduler/calendar');
     if (signal.aborted || data.error) return data;
@@ -358,7 +378,6 @@ function makeStudyAssistant({
       return { error: 'IntelliPlan could not read today’s schedule.' };
     }
     const items = [];
-    const reviews = new Map();
     for (const item of data.items) {
       const fallback = agendaTitles.get(item?.kind);
       const when = text(item?.label, 48).trim();
@@ -375,21 +394,75 @@ function makeStudyAssistant({
       items.push(row);
       if (items.length > AGENDA_LIMIT) break;
     }
-    state.agendaReviews = reviews;
     return { date: data.date, items: items.slice(0, AGENDA_LIMIT), more: items.length > AGENDA_LIMIT,
       incomplete: data.calendar_unavailable === true };
   }
 
   localHandler('agenda', async (state) => {
     if (!state.agendaRequest) {
-      state.agendaReviews.clear();
-      state.agendaRequest = readAgenda(state);
+      state.reviewedOffer = null;
+      state.agendaReviews = new Map();
+      state.agendaRequest = readAgenda(state, state.agendaReviews);
     }
     const pending = state.agendaRequest;
     try {
       return await pending;
     } finally {
       if (state.agendaRequest === pending) state.agendaRequest = null;
+    }
+  });
+
+  localHandler('close-agenda', (state) => {
+    state.reviewedOffer = null;
+    state.agendaReviews = new Map();
+    state.agendaRequest = null;
+  });
+
+  localHandler('cancel-review', (state) => { state.reviewedOffer = null; });
+
+  localHandler('review-study', async (state, review) => {
+    const selection = state.agendaReviews.get(review);
+    if (!selection) return changedStudyBlock();
+    // Store only a server-issued selection. The renderer never supplies block metadata.
+    const offer = { review, selection, canStart: false };
+    state.reviewedOffer = offer;
+    const { signal } = state.lifecycle;
+    const current = await api(state, ACTIVE_API + '/current');
+    if (signal.aborted || state.reviewedOffer !== offer) return {};
+    if (current.error) return current;
+    const query = new URLSearchParams({ block_id: selection.block, date: selection.date, revision: selection.revision });
+    const result = await api(state, ACTIVE_API + '/next?' + query);
+    if (signal.aborted || state.reviewedOffer !== offer) return {};
+    if (result.error) return result;
+    const next = result.next;
+    if (next?.block_id !== selection.block || next.date !== selection.date ||
+        next.plan_revision !== selection.revision || !text(next.title, 512).trim() ||
+        !startData(next)) return changedStudyBlock();
+
+    offer.canStart = current.supports_atomic_start === true && current.session === null;
+    return { review: { title: text(next.title, 512), course: text(next.course, 256),
+      minutes: next.planned_minutes, time: text(next.time_slot, 80), canStart: offer.canStart },
+    ...(current.session?.title ? { view: activeView(current.session) } : {}) };
+  });
+
+  localHandler('start-reviewed-study', async (state, review) => {
+    const offer = state.reviewedOffer;
+    if (!offer?.canStart || offer.review !== review || !state.window.isFocused()) {
+      return { error: 'Review the study session in Today before starting it.' };
+    }
+    if (studyRequestPending) return { error: 'A study update is in progress. Try again.' };
+    const selection = offer.selection;
+    state.reviewedOffer = null;
+    state.agendaReviews.clear();
+    studyRequestPending = true;
+    try {
+      const result = await beginSession({
+        reviewed_block: { block_id: selection.block, date: selection.date, revision: selection.revision },
+        focus_enabled: false, if_no_active: true,
+      });
+      return { ...result, refreshAgenda: true, refresh: Boolean(result.error && !result.signIn) };
+    } finally {
+      studyRequestPending = false;
     }
   });
 
@@ -409,15 +482,7 @@ function makeStudyAssistant({
           updated.title !== offer.title || updated.planned_minutes !== offer.planned_minutes) {
         return { refresh: true, error: 'Your plan changed. Choose the current next session.' };
       }
-      const result = await activePost(activeContext, '/start', updated);
-      if (result.conflict?.title) return { view: activeView(result.conflict),
-        notice: 'A study session was already in progress.' };
-      if (result.error) return result;
-      if (!Number.isSafeInteger(result.session?.id) || result.session.state !== 'running') {
-        return { error: 'Refresh the plan to check whether the session started.' };
-      }
-      manage(result.session);
-      return { view: activeView(result.session), notice: 'Study session started.' };
+      return await beginSession(updated);
     } finally {
       studyRequestPending = false;
     }

@@ -27,11 +27,23 @@ let sessionView;
 let sessionBusy = false;
 let sessionClock;
 let agendaGeneration = 0;
+let reviewSelection;
 
 function feedback(message = '', error = false, signIn = false) {
   $('status').textContent = message;
   $('status').dataset.error = String(error);
   $('sign-in').hidden = !signIn;
+}
+
+function escapeAction() {
+  if (recording) return 'recording';
+  if (reviewSelection && !sessionBusy) return 'review';
+  return 'close';
+}
+
+function updateEscapeHint() {
+  const labels = { recording: 'Cancel recording', review: 'Cancel review', close: 'Close' };
+  $('escape-action').textContent = labels[escapeAction()];
 }
 
 function updateControls() {
@@ -48,7 +60,7 @@ function updateControls() {
   }
   $('capture-countdown').hidden = !recordingNow;
   $('cancel-recording').hidden = !recording;
-  $('escape-action').textContent = recording ? 'Cancel recording' : 'Close';
+  updateEscapeHint();
   $('open-planner').hidden = sessionView?.kind === 'done' || sessionView?.kind === 'empty' ||
     (!agenda.hidden && !$('agenda-planner').hidden);
   $('send').disabled = busy || Boolean(recording || crop) || !question.value.trim();
@@ -117,10 +129,15 @@ function studyStatus(message = '', error = false) {
 function updateStudyControls() {
   studySection.setAttribute('aria-busy', String(sessionBusy));
   for (const id of ['refresh-session', 'retry-session', 'start-study', 'open-active', 'pause-study',
-    'finish-study', 'complete-study', 'end-study', 'cancel-finish', 'study-sign-in', 'open-study-planner']) {
+    'finish-study', 'complete-study', 'end-study', 'cancel-finish', 'study-sign-in', 'open-study-planner',
+    'start-reviewed-study', 'open-reviewed-study', 'cancel-study-review']) {
     $(id).disabled = sessionBusy;
   }
+  $('start-study').hidden = Boolean(reviewSelection) || !sessionView?.canStart;
+  $('open-active').hidden = Boolean(reviewSelection) ||
+    !['running', 'paused', 'next'].includes(sessionView?.kind);
   for (const review of $('agenda-items').querySelectorAll('button')) review.disabled = sessionBusy;
+  updateEscapeHint();
 }
 
 function displayTime(seconds) {
@@ -134,10 +151,40 @@ function agendaStatus(message) {
 }
 
 function resetAgenda() {
+  resetStudyReview();
   $('agenda-date').textContent = 'Today’s schedule';
   $('agenda-items').replaceChildren();
   for (const id of ['agenda-items', 'agenda-retry', 'agenda-sign-in', 'agenda-planner']) $(id).hidden = true;
   agendaStatus('');
+}
+
+function resetStudyReview() {
+  reviewSelection = null;
+  $('study-review').hidden = true;
+  $('agenda-items').hidden = !$('agenda-items').childElementCount;
+  updateStudyControls();
+}
+
+async function reviewAgenda(item, trigger) {
+  const generation = agendaGeneration;
+  const result = await studyAction(() => assistant.reviewStudy(item.review));
+  if (!result?.review || generation !== agendaGeneration) return;
+  const { title, course, minutes, time, canStart } = result.review;
+  reviewSelection = { token: item.review, trigger };
+  $('study-review-title').textContent = title;
+  $('study-review-info').textContent = [course, minutes + ' min', time].filter(Boolean).join(' · ');
+  $('start-reviewed-study').hidden = !canStart;
+  $('agenda-items').hidden = true;
+  $('study-review').hidden = false;
+  updateStudyControls();
+  $('study-review-heading').focus();
+}
+
+function cancelStudyReview() {
+  const trigger = reviewSelection?.trigger;
+  assistant.cancelReview();
+  resetStudyReview();
+  trigger?.focus();
 }
 
 function showAgenda(result) {
@@ -162,7 +209,9 @@ function showAgenda(result) {
       review.className = 'quiet agenda-review';
       review.textContent = 'Review session';
       review.setAttribute('aria-label', 'Review session for ' + item.title);
-      review.addEventListener('click', () => studyAction(() => assistant.openActive(item.review)));
+      review.addEventListener('click', event => {
+        if (event.isTrusted) reviewAgenda(item, review);
+      });
       row.append(review);
     }
     return row;
@@ -204,13 +253,11 @@ function showSession(plan) {
   const metadata = retry ? plan.error : [plan.course, minutes, plan.date, plan.time].filter(Boolean).join(' · ');
   $('session-info').textContent = metadata;
   $('session-info').hidden = !metadata;
-  $('start-study').hidden = !plan.canStart;
   $('study-controls').hidden = !plan.managed;
   $('study-sign-in').hidden = !plan.signIn;
   $('open-study-planner').hidden = !needsPlan;
   const activeButton = $('open-active');
   const opensFullSession = !plan.canStart && !plan.managed;
-  activeButton.hidden = !active && plan.kind !== 'next';
   activeButton.textContent = active ? 'Open session' : 'Open Active Study';
   activeButton.classList.toggle('quiet', !opensFullSession);
   activeButton.classList.toggle('primary', opensFullSession);
@@ -252,12 +299,11 @@ async function studyAction(action) {
   sessionBusy = true;
   updateStudyControls();
   studyStatus();
-  let refresh = false;
+  let result;
   try {
-    const result = await action();
+    result = await action();
     if (result.view) showSession(result.view);
     if (result.signIn) showSession(result);
-    refresh = Boolean(result.refresh);
     if (!result.signIn && (result.notice || result.error)) studyStatus(result.notice || result.error, Boolean(result.error));
   } catch {
     studyStatus('Could not update the study session. Try Refresh.', true);
@@ -265,7 +311,9 @@ async function studyAction(action) {
     sessionBusy = false;
     updateStudyControls();
   }
-  if (refresh) await refreshPlan();
+  if (result?.refreshAgenda && !agenda.hidden) loadAgenda();
+  if (result?.refresh) await refreshPlan();
+  return result;
 }
 
 function showScreenshot(dataUrl) {
@@ -700,12 +748,22 @@ $('end-study').addEventListener('click', () => studyAction(() => assistant.updat
 $('open-tutor').addEventListener('click', () => assistant.openTutor());
 $('open-planner').addEventListener('click', () => assistant.openPlanner());
 $('open-study-planner').addEventListener('click', () => assistant.openPlanner());
+$('start-reviewed-study').addEventListener('click', async event => {
+  if (!event.isTrusted || !reviewSelection) return;
+  const result = await studyAction(() => assistant.startReviewedStudy(reviewSelection.token));
+  if (result?.view) $('open-active').focus();
+});
+$('open-reviewed-study').addEventListener('click', event => {
+  if (event.isTrusted && reviewSelection) studyAction(() => assistant.openActive(reviewSelection.token));
+});
+$('cancel-study-review').addEventListener('click', cancelStudyReview);
 $('show-agenda').addEventListener('click', () => {
   agenda.hidden = !agenda.hidden;
   $('tutor-panel').hidden = !agenda.hidden;
   $('show-agenda').setAttribute('aria-expanded', String(!agenda.hidden));
   if (agenda.hidden) {
     agendaGeneration++;
+    assistant.closeAgenda();
     resetAgenda();
   } else {
     loadAgenda();
@@ -720,9 +778,12 @@ $('study-sign-in').addEventListener('click', () => assistant.openLogin());
 question.addEventListener('input', updateControls);
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
-    if (recording) {
+    const action = escapeAction();
+    if (action === 'recording') {
       discardRecording('Recording canceled.');
       question.focus();
+    } else if (action === 'review') {
+      cancelStudyReview();
     } else {
       assistant.close();
     }

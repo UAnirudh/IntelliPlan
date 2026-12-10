@@ -144,6 +144,9 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
 #study-status[data-error="true"] { color: var(--alert); }
 
 .agenda { background: var(--surface); }
+#study-review { display: grid; gap: 6px; overflow-wrap: anywhere; }
+#study-review-heading { font-size: .9rem; }
+#study-review-info { font-size: .88rem; }
 #agenda-items {
   max-height: 20rem;
   margin: 0;
