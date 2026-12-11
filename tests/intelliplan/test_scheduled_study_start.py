@@ -16,6 +16,8 @@ from intelliplan.services.scheduled_study import due_study_block
 DUE = datetime(2026, 6, 1, 16, 30, 40)
 PREFERENCE = '/api/active/scheduled-start/preference'
 START = '/api/active/scheduled-start'
+OFFER = '/api/active/scheduled-offer'
+OFFER_SCOPE = 'X-IntelliPlan-Study-Offer-Scope'
 
 
 def schedule(day='2026-06-01', slot='9:30 AM - 10:00 AM', **changes):
@@ -111,6 +113,48 @@ def test_start_requires_sign_in_and_an_explicit_preference_bound_to_that_account
     assert started.status_code == 201
     assert started.get_json()['session']['title'] == 'Synthetic study block'
     assert started.get_json()['session']['planned_minutes'] == 30
+    assert count() == 1
+
+
+def test_study_offer_is_read_only_and_requires_the_current_account_scope(api):
+    state, client_for, count = api
+    assert client_for().get(OFFER).status_code == 401
+    state.now = DUE - timedelta(minutes=7)
+    first = client_for(1)
+    second = client_for(2)
+    initial = first.get(OFFER)
+    scope = initial.get_json()['scope']
+    assert initial.get_json()['offer'] is None
+    assert initial.headers['Cache-Control'] == 'no-store'
+    assert client_for(1).get(OFFER).get_json()['scope'] == scope
+    assert second.get(OFFER, headers={OFFER_SCOPE: scope}).get_json()['offer'] is None
+    assert second.get(OFFER).get_json()['scope'] != scope
+    upcoming = first.get(OFFER, headers={OFFER_SCOPE: scope}).get_json()['offer']
+    assert upcoming == {
+        'block': 'synthetic-block', 'date': '2026-06-01', 'revision': 'a' * 64,
+        'seconds_until': 380, 'seconds_remaining': 470,
+    }
+    assert count() == 0
+    assert set_mode(first, 'auto').status_code == 200
+    assert first.get(OFFER, headers={OFFER_SCOPE: scope}).get_json()['offer'] is None
+    state.allowed = False
+    assert first.get(OFFER, headers={OFFER_SCOPE: scope}).get_json() == {'available': False}
+
+
+def test_study_offer_ignores_stale_ambiguous_and_active_sessions(api):
+    state, client_for, count = api
+    client = client_for(1)
+    scope = client.get(OFFER).get_json()['scope']
+    headers = {OFFER_SCOPE: scope}
+    state.now = DUE + timedelta(minutes=2)
+    assert client.get(OFFER, headers=headers).get_json()['offer'] is None
+    state.now = DUE
+    state.plan[0]['blocks'] += schedule(block_id='same-time')[0]['blocks']
+    assert client.get(OFFER, headers=headers).get_json()['offer'] is None
+    state.plan = schedule()
+    assert client.get(OFFER, headers=headers).get_json()['offer'] is not None
+    assert client.post('/api/active/start', json={'title': 'Current synthetic session', 'planned_minutes': 10}).status_code == 201
+    assert client.get(OFFER, headers=headers).get_json()['offer'] is None
     assert count() == 1
 
 

@@ -1,0 +1,118 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { makeStudyOffers, setStudyOfferMode } = require('../src/study-offers');
+
+const scope = 'a'.repeat(64);
+const revision = 'b'.repeat(64);
+const candidate = {
+  block: 'synthetic-geometry', date: '2026-12-11', revision, seconds_until: 180, seconds_remaining: 270,
+};
+
+function fixture(mode = 'gentle') {
+  const state = {
+    config: { scope, mode }, live: { scope, offer: { ...candidate } }, visible: true,
+    now: Date.UTC(2026, 11, 11), reads: [], bar: [], native: [], reviews: [],
+  };
+  const read = () => state.config;
+  const write = value => { state.config = value; return true; };
+  const start = () => makeStudyOffers({
+    read, write,
+    now: () => state.now,
+    fetchOffer: (owner, signal) => {
+      state.reads.push({ owner, signal });
+      return state.fetch ? state.fetch(signal) : Promise.resolve(state.live);
+    },
+    showInBar: visible => state.bar.push(visible),
+    barVisible: () => state.visible,
+    canNotify: () => true,
+    notify: review => {
+      const notice = { review, closed: false };
+      state.native.push(notice);
+      return () => { notice.closed = true; };
+    },
+    openReview: offer => state.reviews.push(offer),
+  });
+  return { state, read, write, start, offers: start() };
+}
+
+test('offers are off by default and Gentle waits for a visible bar and an upcoming block', async () => {
+  const { state, read, write, offers } = fixture('off');
+  await offers.check();
+  assert.deepEqual(state.reads, []);
+  assert.equal(setStudyOfferMode(read, write, scope, 'gentle'), true);
+  state.visible = false;
+  await offers.check();
+  assert.deepEqual(state.reads, []);
+  state.visible = true;
+  state.live.offer.seconds_until = 301;
+  await offers.check();
+  assert.deepEqual(state.bar, []);
+  state.live.offer.seconds_until = 300;
+  await offers.check();
+  assert.deepEqual(state.bar, [true]);
+  assert.equal(offers.showingInBar(), true);
+  assert.deepEqual(state.reviews, [], 'checking never opens or starts the session');
+  offers.dismiss();
+  assert.deepEqual(state.bar, [true, false]);
+});
+
+test('dismissal and cooldown survive app restart without storing assignment details', async () => {
+  const { state, offers, start } = fixture();
+  await offers.check();
+  offers.dismiss();
+  assert.equal(Object.hasOwn(state.config.history[0], 'block'), false);
+  assert.match(state.config.history[0].key, /^[a-f0-9]{64}$/);
+  const restarted = start();
+  state.now += 31 * 60_000;
+  state.live.offer = { ...candidate, block: 'synthetic-writing' };
+  await restarted.check();
+  assert.equal(restarted.showingInBar(), false, 'Gentle cooldown applies to different blocks');
+  state.now += 30 * 60_000;
+  state.live.offer = { ...candidate, revision: 'c'.repeat(64) };
+  await restarted.check();
+  assert.equal(restarted.showingInBar(), false, 'a dismissed block is suppressed after revision changes');
+  state.live.offer = { ...candidate, block: 'synthetic-history' };
+  await restarted.check();
+  assert.deepEqual(state.bar, [true, false, true]);
+  restarted.cancel();
+});
+
+test('Active can deliver a background offer and only opens an exact reviewed block on click', async () => {
+  const { state, offers } = fixture('active');
+  state.visible = false;
+  state.live.offer.seconds_until = 600;
+  await offers.check();
+  assert.equal(state.native.length, 1);
+  assert.deepEqual(state.bar, []);
+  assert.deepEqual(state.reviews, []);
+  assert.equal(offers.showingInBar(), false);
+  await state.native[0].review();
+  assert.equal(state.native[0].closed, true);
+  assert.deepEqual(state.reviews, [{ block: candidate.block, date: candidate.date, revision }]);
+  await state.native[0].review();
+  assert.equal(state.reviews.length, 1);
+});
+
+test('stale revisions, account changes and canceled requests cannot open a review', async () => {
+  const { state, offers, start } = fixture();
+  await offers.check();
+  state.live.offer = { ...candidate, revision: 'c'.repeat(64) };
+  await offers.review();
+  assert.deepEqual(state.reviews, []);
+  state.live = { scope: 'd'.repeat(64), offer: { ...candidate } };
+  const restarted = start();
+  state.now += 90 * 60_000;
+  await restarted.check();
+  assert.equal(restarted.showingInBar(), false);
+  let release;
+  state.fetch = () => new Promise(resolve => { release = resolve; });
+  const reading = restarted.check();
+  restarted.cancel();
+  assert.equal(state.reads.at(-1).signal.aborted, true);
+  release({ scope, offer: { ...candidate, block: 'synthetic-different' } });
+  await reading;
+  assert.equal(restarted.showingInBar(), false);
+  assert.deepEqual(state.reviews, []);
+});

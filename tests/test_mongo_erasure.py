@@ -17,8 +17,10 @@ def backend():
     store = MongoStore('mongodb://test', 'erasure', client_factory=lambda *a, **k: client)
     store.transaction = lambda work: work(store.database, None)
     store.database.users.insert_many([
-        {'id': 1, 'parent_consent_token': 'pending-test', 'parent_consent_granted': False},
-        {'id': 2, 'referred_by_id': 1},
+        {'id': 1, 'parent_consent_token': 'pending-test', 'parent_consent_granted': False,
+         'learning_notes_json': '{"enabled":true,"items":[{"title":"Synthetic note to erase"}]}'},
+        {'id': 2, 'referred_by_id': 1,
+         'learning_notes_json': '{"enabled":true,"items":[{"title":"Synthetic other note"}]}'},
     ])
     return store
 
@@ -61,6 +63,7 @@ def test_erasure_removes_all_owned_domains_but_preserves_other_users_and_guests(
     assert MongoErasure(backend, session_decoder=json.loads).erase(1)
     assert db.users.find_one({'id': 1}) is None
     assert db.users.find_one({'id': 2})['referred_by_id'] is None
+    assert 'Synthetic other note' in db.users.find_one({'id': 2})['learning_notes_json']
     for name in DIRECT_USER_COLLECTIONS:
         assert db[name].count_documents({'user_id': 1}) == 0, name
         assert db[name].find_one({'id': 102}) is not None, name

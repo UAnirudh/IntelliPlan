@@ -11,10 +11,15 @@ const finish = byId('finish');
 const scheduledMode = byId('scheduled-mode');
 const scheduledStatus = byId('scheduled-status');
 const saveScheduledMode = byId('save-scheduled-mode');
+const proactiveMode = byId('proactive-mode');
+const proactiveStatus = byId('proactive-status');
+const saveProactiveMode = byId('save-proactive-mode');
 let statusRequest = 0;
 let updatingStartup = false;
 let scheduledSetting;
 let savingScheduledMode = false;
+let proactiveSetting;
+let savingProactiveMode = false;
 
 function showFeedback(message = '') {
   const feedback = byId('feedback');
@@ -45,7 +50,7 @@ function showStartup(state) {
 }
 
 async function refreshStatus() {
-  if (updatingStartup || savingScheduledMode) return;
+  if (updatingStartup || savingScheduledMode || savingProactiveMode) return;
   const request = ++statusRequest;
   showAccount('checking');
   try {
@@ -54,11 +59,13 @@ async function refreshStatus() {
     showAccount(result.account || 'unavailable');
     showStartup(result.startup);
     void refreshScheduledMode(result.account, request);
+    void refreshProactiveMode(result.account, request);
   } catch {
     if (request !== statusRequest) return;
     showAccount('unavailable');
     showStartup();
     showScheduledMode(undefined, 'Sign in to manage scheduled study starts.');
+    showProactiveMode(undefined, 'Sign in to manage study offers.');
   }
 }
 
@@ -90,11 +97,36 @@ async function refreshScheduledMode(accountState, request) {
   }
 }
 
+function showProactiveMode(setting, message) {
+  proactiveSetting = setting;
+  proactiveMode.value = setting?.mode || 'off';
+  proactiveMode.disabled = !setting;
+  saveProactiveMode.disabled = true;
+  proactiveStatus.textContent = message || (!setting || setting.mode === 'off' ? 'Study offers are off.' :
+    !setting.manualStart ? 'Offers resume when you choose Ask me first.' :
+    setting.mode === 'gentle' ? 'Gentle offers are on.' : 'Active offers are on.');
+}
+
+async function refreshProactiveMode(accountState, request) {
+  if (accountState !== 'signed-in') {
+    showProactiveMode(undefined, 'Sign in to manage study offers.');
+    return;
+  }
+  showProactiveMode(undefined, 'Checking your setting…');
+  try {
+    const setting = await setup.proactivePreference();
+    if (request !== statusRequest || savingProactiveMode) return;
+    showProactiveMode(setting?.error ? undefined : setting, setting?.error);
+  } catch {
+    if (request === statusRequest) showProactiveMode(undefined, 'Could not verify the study offer setting.');
+  }
+}
+
 scheduledMode.addEventListener('change', () => {
   saveScheduledMode.disabled = !scheduledSetting || scheduledMode.value === scheduledSetting.mode;
 });
 saveScheduledMode.addEventListener('click', async event => {
-  if (!event.isTrusted || saveScheduledMode.disabled || savingScheduledMode) return;
+  if (!event.isTrusted || saveScheduledMode.disabled || savingScheduledMode || savingProactiveMode) return;
   savingScheduledMode = true;
   ++statusRequest;
   const mode = scheduledMode.value;
@@ -103,11 +135,39 @@ saveScheduledMode.addEventListener('click', async event => {
   try {
     const result = await setup.setScheduledPreference(mode);
     error = result?.error;
-    if (!error) showScheduledMode(result);
+    if (!error) {
+      showScheduledMode(result);
+      void refreshProactiveMode('signed-in', statusRequest);
+    }
   } catch {
     error = 'Could not save the scheduled start setting.';
   } finally {
     savingScheduledMode = false;
+  }
+  if (error) {
+    showFeedback(error);
+    void refreshStatus();
+  }
+});
+
+proactiveMode.addEventListener('change', () => {
+  saveProactiveMode.disabled = !proactiveSetting || proactiveMode.value === proactiveSetting.mode;
+});
+saveProactiveMode.addEventListener('click', async event => {
+  if (!event.isTrusted || saveProactiveMode.disabled || savingProactiveMode || savingScheduledMode) return;
+  savingProactiveMode = true;
+  ++statusRequest;
+  const mode = proactiveMode.value;
+  showProactiveMode(undefined, 'Saving your setting…');
+  let error;
+  try {
+    const result = await setup.setProactivePreference(mode);
+    error = result?.error;
+    if (!error) showProactiveMode(result);
+  } catch {
+    error = 'Could not save the study offer setting.';
+  } finally {
+    savingProactiveMode = false;
   }
   if (error) {
     showFeedback(error);

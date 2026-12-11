@@ -58,6 +58,7 @@ class Account(UserMixin):
         fields = {**DEFAULTS, **unpack_document(document)}
         fields.pop("_id", None)
         fields.pop("_ip_encoding", None)
+        fields.pop("learning_notes_json", None)
         for key in DATE_FIELDS:
             if isinstance(fields.get(key), str):
                 fields[key] = datetime.fromisoformat(fields[key])
@@ -93,7 +94,7 @@ class MongoAccounts:
             user_id = int(user_id)
         except (TypeError, ValueError):
             return None
-        row = self.collection.find_one({"id": user_id})
+        row = self.collection.find_one({"id": user_id}, {"learning_notes_json": 0})
         return Account(row) if row else None
 
     def by_email(self, email):
@@ -115,6 +116,16 @@ class MongoAccounts:
         if row is None:
             raise LookupError('Account no longer exists')
         return Account(row)
+
+    def learning_notes(self, user_id):
+        row = self.collection.find_one({'id': int(user_id)}, {'learning_notes_json': 1})
+        return row.get('learning_notes_json') if row else None
+
+    def replace_learning_notes(self, user_id, epoch, previous, value):
+        epoch_filter = epoch if epoch else {'$in': [0, None]}
+        return self.collection.update_one({
+            'id': int(user_id), 'session_epoch': epoch_filter, 'learning_notes_json': previous,
+        }, update_fields({'learning_notes_json': value})).matched_count == 1
 
     def consume_tutor_message(self, user_id, limit, *, now=None):
         return self.reserve_tutor_message(user_id, limit, now=now)[:3]

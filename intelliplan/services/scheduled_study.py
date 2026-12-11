@@ -9,6 +9,7 @@ from intelliplan.services.timeline import stable_block_id
 from time_utils import zone_for
 
 START_WINDOW = timedelta(seconds=90)
+OFFER_LEAD = timedelta(minutes=15)
 
 
 @dataclass(frozen=True)
@@ -65,3 +66,34 @@ def due_study_block(schedule: Any, zone_name: str, now: datetime) -> DueStudyBlo
     if day_start is None or day_end is None:
         return None
     return DueStudyBlock(block_id, day.isoformat(), day_start, max(day_end, start + START_WINDOW))
+
+
+def upcoming_study_block(schedule: Any, zone_name: str, now: datetime) -> tuple[str, str, datetime, datetime] | None:
+    """Find a uniquely earliest, unfinished block close to its saved start."""
+    zone = zone_for(zone_name)
+    if zone is None or not isinstance(schedule, list):
+        return None
+    day = now.replace(tzinfo=timezone.utc).astimezone(zone).date()
+    days = {offset.isoformat(): offset for offset in (day - timedelta(days=1), day, day + timedelta(days=1))}
+    candidates = []
+    for entry in schedule:
+        if not isinstance(entry, dict) or not isinstance(entry.get('date'), str) or entry['date'] not in days:
+            continue
+        local_day = days[entry['date']]
+        blocks = entry.get('blocks')
+        for block in blocks if isinstance(blocks, list) else []:
+            if not isinstance(block, dict) or block.get('done') or block.get('is_break') or block.get('unplaced'):
+                continue
+            try:
+                span = block_window(local_day, block)
+                start, end = (_unambiguous_utc(local, zone) for local in span) if span else (None, None)
+            except (OverflowError, TypeError, ValueError):
+                continue
+            if start is None or end is None or not start - OFFER_LEAD <= now < min(end, start + START_WINDOW):
+                continue
+            candidates.append((start, stable_block_id(block), local_day.isoformat(), min(end, start + START_WINDOW)))
+    candidates.sort(key=lambda item: item[0])
+    if not candidates or (len(candidates) > 1 and candidates[0][0] == candidates[1][0]):
+        return None
+    start, block_id, selected_day, expires = candidates[0]
+    return (block_id, selected_day, start, expires) if block_id else None

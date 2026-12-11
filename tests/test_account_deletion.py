@@ -275,6 +275,7 @@ def test_deleting_an_account_removes_the_user_and_their_rows(ctx):
         birth_year=2000,
         password_hash="x",
         created_at=datetime.utcnow(),
+        learning_notes_json='{"enabled":true,"items":[{"title":"Synthetic note to erase"}]}',
     )
     app_module.db.session.add(user)
     app_module.db.session.commit()

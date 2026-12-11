@@ -209,6 +209,24 @@ class SQLAccounts:
             self.db.session.rollback()
             raise
 
+    def learning_notes(self, user_id):
+        return self.db.session.execute(select(self.model.learning_notes_json).where(
+            self.model.id == int(user_id),
+        )).scalar_one_or_none()
+
+    def replace_learning_notes(self, user_id, epoch, previous, value):
+        try:
+            result = self.db.session.execute(update(self.model).where(
+                self.model.id == int(user_id),
+                func.coalesce(self.model.session_epoch, 0) == epoch,
+                self.model.learning_notes_json == previous,
+            ).values(learning_notes_json=value), execution_options={'synchronize_session': False})
+            self.db.session.commit()
+            return result.rowcount == 1
+        except Exception:
+            self.db.session.rollback()
+            raise
+
     def consume_tutor_message(self, user_id, limit, *, now=None):
         try:
             user = self.model.query.populate_existing().filter_by(id=int(user_id)).with_for_update().first()

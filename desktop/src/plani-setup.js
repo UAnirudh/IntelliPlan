@@ -2,6 +2,7 @@
 
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { OFFER_ROUTE, OFFER_SETTING, MODES, setStudyOfferMode } = require('./study-offers');
 
 const PAGE_PATH = path.join(__dirname, 'plani-setup.html');
 const PAGE_URL = pathToFileURL(PAGE_PATH).href;
@@ -10,6 +11,7 @@ const DESTINATIONS = Object.freeze({
   signIn: '/login',
   focus: '/settings#focusShieldCard',
   data: '/settings#privacyCard',
+  learningNotes: '/settings/learning-notes',
   privacy: '/legal#p-third',
   providers: '/settings/ai',
   tutor: '/tutor',
@@ -37,7 +39,7 @@ async function accountStatus(origin, fetch, signal) {
 }
 
 function makePlaniSetup({ BrowserWindow, ipcMain, origin, fetch, readSetting, writeSetting,
-  getStartup, setStartup, openPath }) {
+  getStartup, setStartup, openPath, onProactiveChange = () => {} }) {
   let current;
 
   function close() {
@@ -129,6 +131,46 @@ function makePlaniSetup({ BrowserWindow, ipcMain, origin, fetch, readSetting, wr
   handle('set-scheduled-preference', (state, mode) => {
     if (!['ask', 'auto'].includes(mode)) return { error: 'Choose a scheduled study start option.' };
     return scheduledPreference(state, mode);
+  });
+  async function proactivePreference(state, mode) {
+    const target = new URL(origin()).origin;
+    const error = { error: 'Could not verify the study offer setting.' };
+    const previous = state.proactiveScope;
+    const signal = state.lifecycle.signal;
+    try {
+      const response = await fetch(new URL(OFFER_ROUTE, target).href, {
+        credentials: 'include', redirect: 'error', cache: 'no-store', headers: { Accept: 'application/json' },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+      });
+      const data = await response.json();
+      if (signal.aborted || new URL(origin()).origin !== target) return error;
+      if (response.status === 401) return { error: 'Sign in to manage study offers.' };
+      if (!response.ok) return error;
+      if (data.available !== true || !/^[a-f0-9]{64}$/.test(data.scope) || typeof data.manual_start !== 'boolean') {
+        state.proactiveScope = undefined;
+        return { error: 'Study offers require an eligible account and a saved time zone.' };
+      }
+      const read = () => readSetting(OFFER_SETTING)?.[target];
+      state.proactiveScope = { target, scope: data.scope };
+      if (mode !== undefined) {
+        if (previous?.target !== target || previous.scope !== data.scope) {
+          return { error: 'Your account changed. Check the study offer setting again.' };
+        }
+        const write = record => writeSetting(OFFER_SETTING, { ...readSetting(OFFER_SETTING), [target]: record });
+        if (!setStudyOfferMode(read, write, data.scope, mode)) return { error: 'Could not save the study offer setting.' };
+        onProactiveChange();
+      }
+      const setting = read();
+      return { mode: setting?.scope === data.scope && MODES.has(setting.mode) ? setting.mode : 'off',
+        manualStart: data.manual_start };
+    } catch {
+      return error;
+    }
+  }
+  handle('proactive-preference', state => proactivePreference(state));
+  handle('set-proactive-preference', (state, mode) => {
+    if (!MODES.has(mode)) return { error: 'Choose Off, Gentle, or Active.' };
+    return proactivePreference(state, mode);
   });
   handle('open', (_state, name) => {
     if (typeof name !== 'string' || !Object.hasOwn(DESTINATIONS, name)) {

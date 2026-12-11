@@ -109,11 +109,14 @@ server.listen(0, '127.0.0.1', async () => {
     } else {
       assert.equal(await run('document.querySelector("#startup").disabled'), true);
     }
+    await run('document.querySelector(\'[data-open="learningNotes"]\').click()');
+    await until(() => BrowserWindow.getAllWindows().some(window =>
+      window.webContents.getURL() === origin + '/settings/learning-notes'), 'account Learning notes destination');
     try { await run('document.querySelector("#finish").click()'); }
     catch (error) { if (!setup.isDestroyed()) throw error; }
     await until(() => setup.isDestroyed(), 'setup dismissed');
     assert.equal(JSON.parse(fs.readFileSync(settingsFile)).planiDesktopSetupSeen, true);
-    console.log('PASS first-run setup, desktop session, explicit startup, and saved completion');
+    console.log('PASS first-run setup, desktop session, explicit startup, Learning notes link, and saved completion');
     server.close();
     app.quit();
   } catch (error) {

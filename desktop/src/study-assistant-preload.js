@@ -7,6 +7,12 @@ contextBridge.exposeInMainWorld('studyAssistant', {
   expand: () => call('expand'),
   openApp: () => call('open-app'),
   hideBar: () => call('hide-bar'),
+  studyOfferStatus: () => call('study-offer-status'),
+  reviewStudyOffer: () => call('review-study-offer'),
+  dismissStudyOffer: () => call('dismiss-study-offer'),
+  onStudyOffer(callback) {
+    ipcRenderer.on('study-assistant:study-offer', (_event, visible) => callback(visible));
+  },
   plan: () => call('plan'),
   agenda: () => call('agenda'),
   closeAgenda: () => call('close-agenda'),

@@ -78,6 +78,7 @@ def account_app(request, monkeypatch):
             sms_carrier = db.Column(db.String, default='tmobile')
             focus_enforcement = db.Column(db.String, default='off')
             scheduled_study_start = db.Column(db.String, default='ask')
+            learning_notes_json = db.deferred(db.Column(db.Text))
             focus_grace_seconds = db.Column(db.Integer, default=25)
             focus_alarm_file = db.Column(db.String)
             premium_model_pref = db.Column(db.String, default='auto')

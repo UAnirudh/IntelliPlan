@@ -36,7 +36,7 @@ from typing import Any, Callable
 from flask import Blueprint, abort, current_app, jsonify, render_template, request, session
 
 from intelliplan.repositories.active_sessions import ActiveSessionInProgress, ScheduledStartSkipped
-from intelliplan.services.scheduled_study import due_study_block
+from intelliplan.services.scheduled_study import due_study_block, upcoming_study_block
 from intelliplan.services.timeline import stable_block_id
 from time_utils import utcnow, valid_timezone
 
@@ -332,6 +332,36 @@ def create_active_blueprint(deps: ActiveDeps, *, companion: bool = False) -> Blu
         deps.emit_signal(kind='active_session_started', subject_ref=str(row.id))
         return jsonify(started=True, session=_session_payload(row)), 201, no_store
 
+    def scheduled_offer():
+        _require_flag()
+        no_store = {'Cache-Control': 'no-store'}
+        uid = deps.current_user_id()
+        if uid is None:
+            return jsonify(error='sign_in_required'), 401, no_store
+        try:
+            key = current_app.secret_key
+            mode, zone = deps.get_scheduled_config(uid)
+            if not key or not valid_timezone(zone) or not deps.scheduled_allowed():
+                return jsonify(available=False), 200, no_store
+            secret = key.encode() if isinstance(key, str) else key
+            scope = hmac.digest(secret, f'desktop-study-offers:{uid}'.encode(), 'sha256').hex()
+            result = {'available': True, 'scope': scope, 'manual_start': mode != 'auto', 'offer': None}
+            supplied = request.headers.get('X-IntelliPlan-Study-Offer-Scope', '')
+            if mode != 'auto' and re.fullmatch(r'[a-f0-9]{64}', supplied) and hmac.compare_digest(supplied, scope):
+                now = utcnow()
+                plan = deps.get_plan()
+                upcoming = upcoming_study_block(plan.data.get('schedule'), zone, now) if plan else None
+                if upcoming and not deps.get_repository().active(user_id=uid, guest_id=None):
+                    block_id, day, start, expires = upcoming
+                    if _reviewed_offer(plan, block_id, day, plan.revision):
+                        result['offer'] = {'block': block_id, 'date': day, 'revision': plan.revision,
+                                           'seconds_until': int((start - now).total_seconds()),
+                                           'seconds_remaining': int((expires - now).total_seconds())}
+            return jsonify(result), 200, no_store
+        except Exception as exc:
+            logger.warning('Scheduled study offer unavailable: %s', type(exc).__name__)
+            return jsonify(error='study_offer_unavailable'), 503, no_store
+
     @bp.route(prefix + "/current", methods=["GET"])
     def current_session():
         _require_flag()
@@ -561,6 +591,7 @@ def create_active_blueprint(deps: ActiveDeps, *, companion: bool = False) -> Blu
         bp.add_url_rule(prefix + "/scheduled-start/preference", view_func=scheduled_start_preference,
                         methods=["GET", "POST"])
         bp.add_url_rule(prefix + "/scheduled-start", view_func=scheduled_start, methods=["POST"])
+        bp.add_url_rule(prefix + "/scheduled-offer", view_func=scheduled_offer, methods=["GET"])
     return bp
 
 

@@ -416,6 +416,9 @@ app.register_blueprint(flashcards_bp)
 from adaptive_tutor.api import adaptive_tutor_bp
 app.register_blueprint(adaptive_tutor_bp)
 
+from intelliplan.api.learning_notes import learning_notes_bp
+app.register_blueprint(learning_notes_bp)
+
 from primer.api import primer_bp
 app.register_blueprint(primer_bp)
 
@@ -772,6 +775,7 @@ class User(UserMixin, db.Model):
     #: at someone who never asked it to is an app they uninstall.
     focus_enforcement = db.Column(db.String(16), default="off")
     scheduled_study_start = db.Column(db.String(8), default="ask")
+    learning_notes_json = db.deferred(db.Column(db.Text))
     #: Path under /uploads/focus_alarms for a sound the student uploaded,
     #: or empty for the built-in tone.
     focus_alarm_file = db.Column(db.String(255), nullable=True)
@@ -24052,6 +24056,7 @@ def _migrate_user_columns():
         # users — Active-study focus enforcement
         ("users", "focus_enforcement", "VARCHAR(16) DEFAULT 'off'"),
         ("users", "scheduled_study_start", "VARCHAR(8) DEFAULT 'ask'"),
+        ("users", "learning_notes_json", "TEXT"),
         ("users", "focus_alarm_file", "VARCHAR(255)"),
         ("users", "focus_grace_seconds", "INTEGER DEFAULT 25"),
         # users — plan, referral rewards, streak email (intelliplan/growth)

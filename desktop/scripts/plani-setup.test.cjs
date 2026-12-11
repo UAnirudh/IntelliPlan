@@ -14,6 +14,7 @@ function fixture({ stored = false, canPersist = true } = {}) {
   let startup = { supported: true, configured: false, active: false };
   let origin = 'https://planner.example';
   let respond = () => Response.json({ status: 'ok', has_password: true });
+  const settings = {};
   class BrowserWindow extends EventEmitter {
     constructor(options) {
       super();
@@ -46,10 +47,12 @@ function fixture({ stored = false, canPersist = true } = {}) {
       calls.push({ url, options });
       return respond();
     },
-    readSetting: () => stored,
+    readSetting: key => key === 'planiDesktopSetupSeen' ? stored : settings[key],
     writeSetting: (key, value) => {
-      assert.equal(key, 'planiDesktopSetupSeen');
-      if (canPersist) stored = value;
+      if (canPersist) {
+        if (key === 'planiDesktopSetupSeen') stored = value;
+        else settings[key] = value;
+      }
       return canPersist;
     },
     getStartup: () => startup,
@@ -110,6 +113,21 @@ test('scheduled preferences require the cookie session proof, kept out of the re
   assert.equal(calls.length, 2);
 });
 
+test('study offers default to Off and an account change cannot inherit or save another account’s choice', async () => {
+  const { setup, invoke, calls, setResponse } = fixture();
+  setup.show();
+  const data = { available: true, manual_start: true, scope: 'a'.repeat(64) };
+  setResponse(() => Response.json(data));
+  assert.deepEqual(await invoke('proactive-preference'), { mode: 'off', manualStart: true });
+  assert.deepEqual(await invoke('set-proactive-preference', 'gentle'), { mode: 'gentle', manualStart: true });
+  assert.ok(calls.every(call => !call.options.method && !call.options.body));
+  setResponse(() => Response.json({ ...data, scope: 'b'.repeat(64) }));
+  assert.match((await invoke('set-proactive-preference', 'active')).error, /account changed/);
+  assert.equal((await invoke('proactive-preference')).mode, 'off');
+  setResponse(() => Response.json(data));
+  assert.equal((await invoke('proactive-preference')).mode, 'gentle');
+});
+
 test('account status uses the desktop cookie session and returns only its verified state', async () => {
   const { setup, invoke, calls, setResponse } = fixture();
   setup.show();
@@ -159,7 +177,8 @@ test('setup IPC rejects foreign frames and paths, and enables startup only on an
   assert.ok(invoke('open', 'https://other.example').error);
   assert.ok(invoke('open', 'constructor').error);
   assert.deepEqual(invoke('open', 'signIn'), {});
-  assert.deepEqual(visited, ['/login']);
+  assert.deepEqual(invoke('open', 'learningNotes'), {});
+  assert.deepEqual(visited, ['/login', '/settings/learning-notes']);
   assert.equal(invoke('startup', true).startup.active, true);
   assert.equal(invoke('startup', false).startup.active, false);
 });

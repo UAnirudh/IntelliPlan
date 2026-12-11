@@ -31,6 +31,7 @@ const crypto = require('node:crypto');
 const updater = require('./updater');
 const { makeStudyAssistant } = require('./study-assistant');
 const { makePlaniSetup } = require('./plani-setup');
+const { OFFER_SETTING } = require('./study-offers');
 const { makeReminderWorker } = require('./reminder-worker');
 const { getLoginStartupStatus, isBackgroundLoginLaunch, setLoginStartup } = require('./login-startup');
 
@@ -70,6 +71,10 @@ const studyAssistant = makeStudyAssistant({
   openApp: showWindow,
   hideBar: () => setStudyBar(false),
   onScheduledStart: notifyScheduledStudyStart,
+  readProactive: () => readSetting(OFFER_SETTING)?.[targetOrigin()],
+  writeProactive: record => writeSetting(OFFER_SETTING, { ...readSetting(OFFER_SETTING), [targetOrigin()]: record }),
+  canNotifyStudyOffer: () => Notification.isSupported(),
+  notifyStudyOffer,
   readTextSize: () => readSetting('studyAssistantTextSize'),
   writeTextSize: value => writeSetting('studyAssistantTextSize', value),
 });
@@ -81,6 +86,7 @@ const planiSetup = makePlaniSetup({
   readSetting, writeSetting, openPath,
   getStartup: () => getLoginStartupStatus(app, process.platform),
   setStartup: enabled => setLoginStartup(app, process.platform, enabled),
+  onProactiveChange: studyAssistant.cancelProactive,
 });
 
 // ── Tiny settings store ─────────────────────────────────────────────
@@ -613,6 +619,18 @@ function notifyScheduledStudyStart() {
   });
   notification.on('click', openActive);
   notification.show();
+}
+
+function notifyStudyOffer(review) {
+  if (!Notification.isSupported()) return;
+  const notification = new Notification({
+    title: 'Study block coming up',
+    body: 'Select to review it in IntelliPlan.',
+    silent: true,
+  });
+  notification.on('click', review);
+  notification.show();
+  return () => notification.close();
 }
 
 /**

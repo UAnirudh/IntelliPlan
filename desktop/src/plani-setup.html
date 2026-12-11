@@ -50,6 +50,23 @@
       </div>
       <p id="scheduled-status" role="status">Checking your setting…</p>
     </section>
+    <section aria-labelledby="study-offers">
+      <h2 id="study-offers">Upcoming study offers</h2>
+      <p id="proactive-help">Plani can suggest reviewing a block from your saved plan when you use Ask me first.</p>
+      <div class="row">
+        <label for="proactive-mode">Study offers on this computer</label>
+        <div class="controls">
+          <select id="proactive-mode" aria-describedby="proactive-help proactive-status" disabled>
+            <option value="off">Off</option>
+            <option value="gentle">Gentle</option>
+            <option value="active">Active</option>
+          </select>
+          <button id="save-proactive-mode" type="button" disabled>Save</button>
+        </div>
+      </div>
+      <p>Gentle offers appear in the Study Bar up to 5 minutes before a block. Active offers can appear up to 15 minutes before and use a silent notification when the bar is closed. Select an offer to review the block.</p>
+      <p id="proactive-status" role="status">Checking your setting…</p>
+    </section>
     <section aria-labelledby="access">
       <h2 id="access">What Plani can access</h2>
       <dl>
@@ -78,6 +95,7 @@
         <button type="button" data-open="providers">AI settings</button>
         <button type="button" data-open="tutor">Manage tutor conversations</button>
         <button type="button" data-open="data">Privacy and account settings</button>
+        <button type="button" data-open="learningNotes">Learning notes</button>
         <button type="button" data-open="privacy">Privacy policy</button>
       </div>
     </details>

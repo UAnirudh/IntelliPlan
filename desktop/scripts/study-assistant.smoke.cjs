@@ -46,6 +46,8 @@ let selectedMovedAway = false;
 let moveOutcome = 'warning';
 let planState = 'next';
 let monitoringAllowed = false;
+const studyOfferScope = 'd'.repeat(64);
+let studyOfferCandidate;
 let monitoringFrameAvailable = false;
 let heldMonitoringReply;
 const monitoringFrames = [];
@@ -131,8 +133,13 @@ const server = http.createServer(async (req, res) => {
     return send(200, { session: current, supports_atomic_start: supportsAtomicStart });
   }
   if (req.url === '/api/active/scheduled-start' && req.method === 'POST') {
+    if (studyOfferCandidate) return send(200, { started: false });
     active = { id: 823, state: 'running', title: 'Synthetic automatic session', planned_minutes: 25 };
     return send(201, { started: true, session: active });
+  }
+  if (req.url === '/api/active/scheduled-offer' && req.method === 'GET') {
+    return send(200, { available: true, scope: studyOfferScope, manual_start: true,
+      offer: req.headers['x-intelliplan-study-offer-scope'] === studyOfferScope ? studyOfferCandidate : null });
   }
   if (req.url === '/api/active/focus-permission') return send(200, { allowed: monitoringAllowed });
   if (req.url === '/api/tutor/monitoring-frame' && req.method === 'GET') {
@@ -712,6 +719,7 @@ async function main() {
   tray.setToolTip('Synthetic IntelliPlan test');
   const opened = [];
   let selectedTextSize;
+  let proactiveSetting;
   const assistant = makeStudyAssistant({
     origin: () => origin,
     userAgent: () => 'IntelliPlanSyntheticDesktopTest',
@@ -726,7 +734,38 @@ async function main() {
       selectedTextSize = value;
       return true;
     },
+    readProactive: () => proactiveSetting,
+    writeProactive: value => { proactiveSetting = value; return true; },
   });
+  if (process.argv.includes('--study-offers-only')) {
+    active = null;
+    studyOfferCandidate = { block: 'synthetic-offer', date: '2026-12-11', revision: agendaRevision,
+      seconds_until: 180, seconds_remaining: 270 };
+    proactiveSetting = { scope: studyOfferScope, mode: 'gentle' };
+    assistant.setBar(true);
+    const bar = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'visible Study Bar');
+    assert.equal(await shownControl(bar, 'review-study-offer'), false);
+    await assistant.checkScheduled();
+    await until(() => shownControl(bar, 'review-study-offer'), 'real upcoming offer in Study Bar');
+    assert.equal(await readText(bar, '#review-study-offer'), 'Study soon');
+    assert.deepEqual(opened, []);
+    await script(bar, 'document.getElementById("review-study-offer").click()');
+    assert.deepEqual(opened, [], 'scripted click does not open the app');
+    await click(bar, '#review-study-offer');
+    await until(() => opened.length === 1, 'user review action');
+    assert.deepEqual(opened[0], { block: studyOfferCandidate.block, date: studyOfferCandidate.date,
+      revision: studyOfferCandidate.revision });
+    assert.equal(assistant.hasManagedSession(), false, 'the proactive offer does not start a session');
+    assert.equal(active, null);
+    assert.equal(await shownControl(bar, 'review-study-offer'), false);
+    await assistant.checkScheduled();
+    assert.equal(await shownControl(bar, 'review-study-offer'), false);
+    assistant.suspend();
+    assert.equal(bar.isDestroyed(), true);
+    tray.destroy();
+    console.log('PASS Study Bar shows a generic upcoming offer and only deliberate review opens the saved block');
+    return;
+  }
   if (process.argv.includes('--assignment-tutor-only')) {
     assistant.toggle();
     const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'assignment panel');

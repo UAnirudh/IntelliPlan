@@ -1,0 +1,186 @@
+"""Exercise opt-in notes through the same routes on both account stores."""
+import json
+from pathlib import Path
+import re
+from uuid import uuid4
+
+from jinja2 import ChoiceLoader, DictLoader, FileSystemLoader
+
+from intelliplan.api import learning_notes
+from intelliplan.api.learning_notes import learning_notes_bp
+from intelliplan.learning import policy
+from tests.test_accounts_repository import account_app
+
+
+PATH = '/settings/learning-notes'
+TEMPLATES = Path(__file__).resolve().parents[1] / 'Main_Project' / 'templates'
+
+
+def clients(account_app, monkeypatch):
+    app, repo, _passwords = account_app
+    app.register_blueprint(learning_notes_bp)
+    app.add_url_rule('/login', endpoint='login', view_func=lambda: 'Sign in')
+    app.add_url_rule('/settings', endpoint='settings', view_func=lambda: 'Settings')
+    app.jinja_loader = ChoiceLoader([
+        DictLoader({'base.html': '{% block head_extra %}{% endblock %}{% block content %}{% endblock %}'}),
+        FileSystemLoader(TEMPLATES),
+    ])
+    permitted = {'notes': True}
+    monkeypatch.setattr(policy, 'decision', lambda user, key: (permitted['notes'], 'synthetic'))
+    users = [repo.create(email=f'notes{number}@example.test', password_hash='synthetic') for number in (1, 2)]
+    browsers = [app.test_client(), app.test_client()]
+    for index, (browser, user) in enumerate(zip(browsers, users), 1):
+        with browser.session_transaction() as session:
+            session.update(_user_id=user.get_id(), _fresh=True, auth_time=index)
+    return app, repo, users, browsers, permitted
+
+
+def proof(browser):
+    response = browser.get(PATH)
+    assert response.status_code == 200
+    assert response.headers['Cache-Control'] == 'private, no-store'
+    token = re.search(r'name="proof" value="([^"]+)"', response.get_data(as_text=True))
+    assert token
+    return token.group(1)
+
+
+def post(browser, action, *, token=None, **fields):
+    return browser.post(PATH, data={'proof': token or proof(browser), 'action': action, **fields})
+
+
+def test_note_crud_and_disabling_preserve_user_control(account_app, monkeypatch):
+    _app, repo, (owner, other), (browser, other_browser), _permitted = clients(account_app, monkeypatch)
+    first_page = browser.get(PATH).get_data(as_text=True)
+    assert 'Saving is off' in first_page
+    assert 'copy the text into your question yourself' in first_page
+    note = {'title': '<b>Practice topic</b>', 'kind': 'concept', 'text': 'Explain the reasoning.\nTry an example.'}
+    assert post(browser, 'create', **note).status_code == 400
+    assert repo.learning_notes(owner.id) is None
+
+    assert post(browser, 'enable').status_code == 303
+    assert post(browser, 'create', **note).status_code == 303
+    owner_page = browser.get(PATH).get_data(as_text=True)
+    assert '&lt;b&gt;Practice topic&lt;/b&gt;' in owner_page
+    assert '<b>Practice topic</b>' not in owner_page
+    assert 'Explain the reasoning.' not in other_browser.get(PATH).get_data(as_text=True)
+    [saved] = json.loads(repo.learning_notes(owner.id))['items']
+    assert repo.learning_notes(other.id) is None
+
+    assert post(browser, 'edit', note_id=saved['id'], title='Revised topic',
+                kind='recap', text='Synthetic student-approved recap.').status_code == 303
+    assert 'Revised topic' in browser.get(PATH).get_data(as_text=True)
+    assert post(browser, 'disable').status_code == 303
+    assert 'Revised topic' in browser.get(PATH).get_data(as_text=True)
+    assert post(browser, 'edit', note_id=saved['id'], **note).status_code == 400
+    assert post(browser, 'delete', note_id=saved['id']).status_code == 303
+    assert json.loads(repo.learning_notes(owner.id))['items'] == []
+
+
+def test_notes_reject_other_account_session_and_stale_page(account_app, monkeypatch):
+    app, repo, (owner, other), (browser, other_browser), _permitted = clients(account_app, monkeypatch)
+    assert app.test_client().get(PATH).status_code == 401
+    initial = proof(browser)
+    assert post(other_browser, 'enable', token=initial).status_code == 409
+    with browser.session_transaction() as session:
+        session['auth_time'] = 500
+    assert post(browser, 'enable', token=initial).status_code == 409
+    assert repo.learning_notes(other.id) is None
+    assert repo.learning_notes(owner.id) is None
+
+    assert post(browser, 'enable').status_code == 303
+    stale = proof(browser)
+    assert post(browser, 'create', token=stale, title='First tab', text='Successful', kind='topic').status_code == 303
+    assert post(browser, 'create', token=stale, title='Second tab', text='Stale', kind='topic').status_code == 409
+    [saved] = json.loads(repo.learning_notes(owner.id))['items']
+    assert saved['title'] == 'First tab'
+
+
+def test_school_restriction_preserves_deletion_and_disabling(account_app, monkeypatch):
+    _app, repo, (owner, _other), (browser, _other_browser), permitted = clients(account_app, monkeypatch)
+    post(browser, 'enable')
+    note = {'title': 'Synthetic title', 'text': 'Synthetic content', 'kind': 'practice'}
+    post(browser, 'create', **note)
+    [saved] = json.loads(repo.learning_notes(owner.id))['items']
+    permitted['notes'] = False
+    assert post(browser, 'create', **note).status_code == 403
+    assert post(browser, 'edit', note_id=saved['id'], **note).status_code == 403
+    assert post(browser, 'delete', note_id=saved['id']).status_code == 303
+    assert post(browser, 'disable').status_code == 303
+    permitted['notes'] = True
+    old_permission = proof(browser)
+    permitted['notes'] = False
+    assert post(browser, 'enable', token=old_permission).status_code == 403
+
+
+def test_account_notes_cas_rejects_stale_revision_epoch_and_deleted_owner(account_app, monkeypatch):
+    _app, repo, (owner, other), _browsers, _permitted = clients(account_app, monkeypatch)
+    assert repo.replace_learning_notes(owner.id, 0, None, 'first')
+    assert not repo.replace_learning_notes(owner.id, 0, None, 'stale')
+    assert not repo.replace_learning_notes(owner.id, 1, 'first', 'old epoch')
+    assert not repo.replace_learning_notes(other.id, 0, 'first', 'different owner')
+    assert not repo.replace_learning_notes(999999, 0, None, 'deleted account')
+    assert repo.learning_notes(owner.id) == 'first'
+    assert repo.learning_notes(other.id) is None
+    assert 'learning_notes_json' not in vars(repo.get(owner.id))
+
+
+def test_corrupt_notes_are_unchanged_and_never_echoed(account_app, monkeypatch, caplog):
+    _app, repo, (owner, _other), (browser, _other_browser), _permitted = clients(account_app, monkeypatch)
+    token = proof(browser)
+    for invalid in ('{"text":"Synthetic damaged note"', '{"enabled":"Synthetic damaged note","items":[]}'):
+        previous = repo.learning_notes(owner.id)
+        assert repo.replace_learning_notes(owner.id, 0, previous, invalid)
+        for response in (browser.get(PATH), post(browser, 'enable', token=token)):
+            assert response.status_code == 503
+            assert response.headers['Cache-Control'] == 'private, no-store'
+            assert 'Synthetic damaged note' not in response.get_data(as_text=True)
+        assert repo.learning_notes(owner.id) == invalid
+    assert 'Synthetic damaged note' not in caplog.text
+
+
+def test_notes_limit_body_size_count_and_aggregate_storage(account_app, monkeypatch):
+    _app, repo, (owner, _other), (browser, _other_browser), _permitted = clients(account_app, monkeypatch)
+    assert post(browser, 'enable').status_code == 303
+    enabled = repo.learning_notes(owner.id)
+    oversized = {'title': 'Long entry', 'kind': 'topic', 'text': 'a' * 24_100}
+    assert post(browser, 'create', **oversized).status_code == 413
+    assert repo.learning_notes(owner.id) == enabled
+
+    monkeypatch.setattr(learning_notes, 'DOCUMENT_MAX_BYTES', 300)
+    assert post(browser, 'create', title='Too big to save', kind='topic', text='📝' * 100).status_code == 303
+    assert repo.learning_notes(owner.id) == enabled
+    assert browser.get(PATH + '?storage_full=1').status_code == 409
+
+    monkeypatch.setattr(learning_notes, 'MAX_NOTES', 1)
+    assert post(browser, 'create', title='First note', kind='topic', text='Short note.').status_code == 303
+    stored = repo.learning_notes(owner.id)
+    assert post(browser, 'create', title='Second note', kind='topic', text='No room.').status_code == 400
+    assert repo.learning_notes(owner.id) == stored
+
+
+def test_notes_page_renders_with_the_live_app_layout_and_server_session(monkeypatch):
+    import App
+
+    email = f'learning-notes-{uuid4().hex}@example.test'
+    monkeypatch.setattr(App.limiter, 'enabled', False)
+    with App.app.app_context():
+        App.db.create_all()
+        account = App.account_repository().create(
+            email=email, password_hash='synthetic', attributes={'birth_year': 2000},
+        )
+        account_id = account.id
+    browser = App.app.test_client()
+    try:
+        with browser.session_transaction() as sealed:
+            sealed.update(_user_id=str(account_id), _fresh=True, auth_time=1, session_epoch=0)
+        assert post(browser, 'enable').status_code == 303
+        assert post(browser, 'create', title='Synthetic geometry', text='Review bisectors.', kind='topic').status_code == 303
+        page = browser.get(PATH)
+        assert page.status_code == 200
+        content = page.get_data(as_text=True)
+        assert 'learning-notes.css' in content
+        assert 'Synthetic geometry' in content
+    finally:
+        with App.app.app_context():
+            App.db.session.query(App.User).filter_by(id=account_id).delete()
+            App.db.session.commit()

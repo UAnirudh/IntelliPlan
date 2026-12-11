@@ -1,3 +1,5 @@
+[hidden] { display: none !important; }
+
 body {
   display: flex;
   align-items: center;
@@ -57,6 +59,16 @@ button svg {
 #expand .mark { width: 17px; height: 17px; color: var(--active); }
 #expand .chevron { width: 13px; height: 13px; margin-left: auto; }
 #open-app, #hide { flex: 0 0 27px; }
+#review-study-offer {
+  flex: 1;
+  min-width: 0;
+  background: var(--tint);
+  color: var(--ink);
+  font-weight: 650;
+  font-size: 12px;
+}
+#review-study-offer:hover { background: var(--inset); }
+#dismiss-study-offer { flex: 0 0 26px; }
 
 .drag-handle {
   -webkit-app-region: drag;

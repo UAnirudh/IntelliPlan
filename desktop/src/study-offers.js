@@ -1,0 +1,127 @@
+'use strict';
+
+const { createHash } = require('node:crypto');
+
+const OFFER_ROUTE = '/api/active/scheduled-offer';
+const OFFER_SETTING = 'desktopStudyOffers';
+const SCOPE_HEADER = 'X-IntelliPlan-Study-Offer-Scope';
+const MODES = new Map([
+  ['off', null],
+  ['gentle', { lead: 5 * 60, cooldown: 60 * 60_000 }],
+  ['active', { lead: 15 * 60, cooldown: 30 * 60_000 }],
+]);
+const opaque = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+const day = 24 * 60 * 60_000;
+
+function setStudyOfferMode(read, write, scope, mode) {
+  if (!opaque(scope) || !MODES.has(mode)) return false;
+  const current = read();
+  return write({ ...(current?.scope === scope ? current : {}), scope, mode });
+}
+
+function sameBlock(a, b) {
+  return a?.block === b.block && a.date === b.date && a.revision === b.revision;
+}
+
+function validOffer(offer) {
+  return offer && typeof offer.block === 'string' && offer.block.trim() &&
+    offer.block.length <= 64 && /^\d{4}-\d{2}-\d{2}$/.test(offer.date) && opaque(offer.revision) &&
+    Number.isInteger(offer.seconds_until) && offer.seconds_until >= -90 &&
+    Number.isInteger(offer.seconds_remaining) && offer.seconds_remaining > 0 && offer.seconds_remaining <= 990;
+}
+
+function makeStudyOffers({
+  read, write, fetchOffer, showInBar, barVisible, canNotify, notify, openReview, now = Date.now,
+}) {
+  let pending;
+  let current;
+  let expire;
+  let closeNotification;
+
+  function clearOffer() {
+    if (!current) return;
+    current = null;
+    clearTimeout(expire);
+    showInBar(false);
+    closeNotification?.();
+    closeNotification = undefined;
+  }
+
+  function cancel() {
+    pending?.abort();
+    clearOffer();
+  }
+
+  async function review() {
+    if (!current || current.expires <= now()) {
+      clearOffer();
+      return;
+    }
+    const selected = current;
+    clearOffer();
+    pending?.abort();
+    const request = pending = new AbortController();
+    try {
+      const live = await fetchOffer(selected.scope, request.signal);
+      const setting = read();
+      if (!request.signal.aborted && now() < selected.expires && live.scope === selected.scope &&
+          setting?.scope === selected.scope && MODES.get(setting.mode) &&
+          validOffer(live.offer) && sameBlock(live.offer, selected.offer)) {
+        openReview({ block: selected.offer.block, date: selected.offer.date, revision: selected.offer.revision });
+      }
+    } catch {
+      // A failed recheck leaves the offer consumed and launches nothing.
+    } finally {
+      if (pending === request) pending = undefined;
+    }
+  }
+
+  async function check() {
+    if (pending) return;
+    const setting = read();
+    const mode = MODES.get(setting?.mode);
+    const bar = barVisible();
+    if (!mode || !opaque(setting.scope) || (!bar && (setting.mode !== 'active' || !canNotify()))) {
+      clearOffer();
+      return;
+    }
+    const checkedAt = now();
+    const request = pending = new AbortController();
+    try {
+      const live = await fetchOffer(setting.scope, request.signal);
+      const latest = read();
+      if (request.signal.aborted || latest?.scope !== setting.scope || latest.mode !== setting.mode) return;
+      const offer = live.offer;
+      if (live.scope !== setting.scope || !validOffer(offer) || offer.seconds_until > mode.lead) {
+        clearOffer();
+        return;
+      }
+      const time = now();
+      const expires = checkedAt + offer.seconds_remaining * 1000;
+      if (current && (!sameBlock(offer, current.offer) || current.expires <= time)) clearOffer();
+      const offerInBar = barVisible();
+      if (current || expires <= time || (!offerInBar && (setting.mode !== 'active' || !canNotify()))) return;
+      const history = Array.isArray(latest.history) ? latest.history.filter(entry =>
+        opaque(entry?.key) && Number.isFinite(entry.time) && time - entry.time < day).slice(-48) : [];
+      const key = createHash('sha256').update(JSON.stringify([setting.scope, offer.block, offer.date])).digest('hex');
+      if (history.some(entry => entry.key === key || time - entry.time < mode.cooldown)) return;
+      if (!write({ ...latest, history: [...history, { key, time }] })) return;
+      current = { offer, scope: setting.scope, expires, bar: offerInBar };
+      expire = setTimeout(clearOffer, expires - time);
+      expire.unref?.();
+      if (offerInBar) showInBar(true);
+      else closeNotification = notify(review);
+    } catch {
+      if (!request.signal.aborted) clearOffer();
+    } finally {
+      if (pending === request) pending = undefined;
+    }
+  }
+
+  return {
+    check, review, cancel, dismiss: clearOffer,
+    showingInBar: () => Boolean(current?.bar && current.expires > now()),
+  };
+}
+
+module.exports = { OFFER_ROUTE, OFFER_SETTING, SCOPE_HEADER, MODES, setStudyOfferMode, makeStudyOffers };

@@ -6,6 +6,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { studyClock, studyCounters, studyTransition } = require('./study-clock');
 const { makeScreenObservation } = require('./screen-observation');
+const { makeStudyOffers, OFFER_ROUTE, SCOPE_HEADER } = require('./study-offers');
 
 const PANEL_TITLE = 'IntelliPlan Study Assistant';
 const PAGE_PATH = path.join(__dirname, 'study-assistant.html');
@@ -61,6 +62,8 @@ function makeStudyAssistant({
   openPlanner = () => {}, openApp = () => {}, hideBar = () => {},
   readTextSize = () => undefined, writeTextSize = () => false,
   onScheduledStart = () => {},
+  readProactive = () => undefined, writeProactive = () => false,
+  canNotifyStudyOffer = () => false, notifyStudyOffer = () => undefined,
 }) {
   let panel;
   let barEnabled = false;
@@ -72,6 +75,22 @@ function makeStudyAssistant({
   const activeContext = { lifecycle: new AbortController() };
   let scheduledRequest;
   let scheduledSessionId;
+  const barVisible = () => panel?.mode === 'bar' && !panel.window.isDestroyed() && panel.window.isVisible();
+  const proactive = makeStudyOffers({
+    read: readProactive, write: writeProactive, barVisible,
+    canNotify: canNotifyStudyOffer, notify: notifyStudyOffer,
+    fetchOffer: async (scope, signal) => {
+      const target = origin();
+      const result = await api({ lifecycle: { signal } }, OFFER_ROUTE, { headers: { [SCOPE_HEADER]: scope } });
+      return target === origin() ? result : {};
+    },
+    showInBar: visible => {
+      if (barVisible()) panel.window.webContents.send('study-assistant:study-offer', visible);
+    },
+    openReview: target => {
+      if (!managed && !studyRequestPending) openActive(false, target);
+    },
+  });
 
   function destroy() {
     if (panel && !panel.window.isDestroyed()) panel.window.destroy();
@@ -131,6 +150,7 @@ function makeStudyAssistant({
 
   function setBar(enabled) {
     barEnabled = enabled;
+    if (!enabled && proactive.showingInBar()) proactive.dismiss();
     if (enabled) restoreBar();
     else if (panel?.mode === 'bar') destroy();
   }
@@ -145,6 +165,7 @@ function makeStudyAssistant({
   }
 
   function show(mode, displayId = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id) {
+    if (mode === 'panel' && proactive.showingInBar()) proactive.dismiss();
     const state = panel || create(bounds(mode, displayId));
     state.lifecycle?.abort();
     const lifecycle = new AbortController();
@@ -334,12 +355,18 @@ function makeStudyAssistant({
   }
 
   function cancelScheduled() {
+    proactive.cancel();
     scheduledRequest?.abort();
     if (scheduledSessionId && managed?.id === scheduledSessionId) stopManaging();
   }
 
   async function checkScheduled() {
-    if (scheduledRequest || managed || studyRequestPending) return;
+    if (managed || studyRequestPending) {
+      proactive.cancel();
+      return;
+    }
+    void proactive.check();
+    if (scheduledRequest) return;
     const lifecycle = new AbortController();
     const target = origin();
     scheduledRequest = lifecycle;
@@ -353,6 +380,7 @@ function makeStudyAssistant({
       if (lifecycle.signal.aborted || target !== origin() || managed ||
           current.session?.id !== row.id || current.session.state !== 'running') return;
       manage(current.session);
+      proactive.cancel();
       scheduledSessionId = row.id;
       if (panel?.mode === 'panel' && panel.window.isVisible()) {
         panel.window.webContents.send('study-assistant:scheduled-started');
@@ -1002,10 +1030,17 @@ function makeStudyAssistant({
   localHandler('expand', state => show('panel', state.displayId), 'bar');
   localHandler('open-app', openApp, 'bar');
   localHandler('hide-bar', hideBar, 'bar');
+  localHandler('study-offer-status', () => ({ visible: proactive.showingInBar() }), 'bar');
+  localHandler('review-study-offer', state => {
+    if (state.window.isFocused() && proactive.showingInBar()) return proactive.review();
+  }, 'bar');
+  localHandler('dismiss-study-offer', state => {
+    if (state.window.isFocused() && proactive.showingInBar()) proactive.dismiss();
+  }, 'bar');
 
   return { toggle, dismiss, handoff, releaseSession: stopManaging,
     hasManagedSession: () => Boolean(managed),
-    restoreBar, reposition, setBar, suspend, checkScheduled, cancelScheduled };
+    restoreBar, reposition, setBar, suspend, checkScheduled, cancelScheduled, cancelProactive: proactive.cancel };
 }
 
 module.exports = { makeStudyAssistant };

@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block head_extra %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/learning-notes.css') }}?v={{ asset_v }}">
+{% endblock %}
+{% macro fields(id_prefix, note=none) -%}
+  <label for="{{ id_prefix }}-kind">Note type</label>
+  <select id="{{ id_prefix }}-kind" name="kind" required>
+    {% for key, label in note_kinds.items() %}
+      <option value="{{ key }}"{% if note and note.kind == key %} selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <label for="{{ id_prefix }}-title">Title</label>
+  <input id="{{ id_prefix }}-title" name="title" required maxlength="{{ title_max }}" value="{{ note.title if note else '' }}">
+  <label for="{{ id_prefix }}-text">Note</label>
+  <textarea id="{{ id_prefix }}-text" name="text" rows="5" required maxlength="{{ body_max }}">{{ note.text if note else '' }}</textarea>
+{%- endmacro %}
+{% block content %}
+<div class="learning-notes">
+  <header>
+    <a href="{{ url_for('settings') }}#privacyCard">Back to Settings</a>
+    <h1>Learning notes</h1>
+    <p>Keep topics, explanations, practice goals or your own session recaps in your IntelliPlan account.</p>
+    <p>To use a saved note in tutoring, copy the text into your question yourself. This setting controls only these notes; it does not turn off existing adaptive tutor memory.</p>
+  </header>
+  {% if message %}<p class="learning-notes-status" role="status">{{ message }}</p>{% endif %}
+  <section class="learning-note-card" aria-label="Learning notes setting">
+    <strong>Saving is {{ 'on' if notes.enabled and can_write else 'off' }}</strong>
+    {% if not can_write %}
+      <p>Saving is unavailable under your current school settings. You can still review and delete saved notes.</p>
+    {% elif notes.enabled %}
+      <p>Turn off new saves anytime. You can still review and delete your saved notes.</p>
+    {% else %}
+      <p>Turn this on to save the notes you type here.</p>
+    {% endif %}
+    {% if notes.enabled or can_write %}
+      <form method="post" action="{{ url_for('.manage') }}">
+        <input type="hidden" name="proof" value="{{ proof }}">
+        <button type="submit" name="action" value="{{ 'disable' if notes.enabled else 'enable' }}"
+                class="{{ 'btn-secondary' if notes.enabled else 'btn-primary' }}">
+          {{ 'Turn off saving' if notes.enabled else 'Turn on saving' }}
+        </button>
+      </form>
+    {% endif %}
+  </section>
+  {% if can_write and notes.enabled and notes['items']|length < max_notes %}
+    <section class="learning-note-card" aria-labelledby="add-note">
+      <h2 id="add-note">Add a note</h2>
+      <form class="learning-note-form" method="post" action="{{ url_for('.manage') }}">
+        <input type="hidden" name="proof" value="{{ proof }}">
+        {{ fields('new-note') }}
+        <button class="btn-primary" type="submit" name="action" value="create">Save note</button>
+      </form>
+    </section>
+  {% endif %}
+  <section class="learning-notes-saved" aria-labelledby="saved-notes">
+    <h2 id="saved-notes">Saved notes</h2>
+    {% if not notes['items'] %}<p>No saved notes yet.</p>{% endif %}
+    {% if notes['items']|length >= max_notes %}<p>Delete a note to make room for a new one.</p>{% endif %}
+    {% for note in notes['items'] %}
+      <article class="learning-note-card">
+        <h3>{{ note.title }}</h3>
+        <p class="learning-note-meta">{{ note_kinds[note.kind] }} <span aria-hidden="true">·</span>
+          <time datetime="{{ note.updated_at }}">{{ note.updated_at[:10] }}</time></p>
+        <p class="learning-note-text">{{ note.text }}</p>
+        {% if can_write and notes.enabled %}
+          <details>
+            <summary>Edit note</summary>
+            <form class="learning-note-form" method="post" action="{{ url_for('.manage') }}">
+              <input type="hidden" name="proof" value="{{ proof }}">
+              <input type="hidden" name="note_id" value="{{ note.id }}">
+              {{ fields('edit-' ~ note.id, note) }}
+              <button class="btn-primary" type="submit" name="action" value="edit">Save changes</button>
+            </form>
+          </details>
+        {% endif %}
+        <details>
+          <summary>Delete note…</summary>
+          <form method="post" action="{{ url_for('.manage') }}">
+            <input type="hidden" name="proof" value="{{ proof }}">
+            <input type="hidden" name="note_id" value="{{ note.id }}">
+            <p>Delete this note from your IntelliPlan account?</p>
+            <button class="btn-secondary" type="submit" name="action" value="delete">Delete note</button>
+          </form>
+        </details>
+      </article>
+    {% endfor %}
+  </section>
+</div>
+{% endblock %}
