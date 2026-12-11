@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('studyAssistant', {
   chooseSource: id => call('choose-source', id),
   layout: mode => call('layout', mode),
   close: () => call('close'),
+  openMonitoring: () => call('open-monitoring'),
   openActive: review => call('active', review),
   openTutor: () => call('tutor'),
   openPlanner: () => call('planner'),

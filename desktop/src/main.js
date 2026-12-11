@@ -30,6 +30,7 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const updater = require('./updater');
 const { makeStudyAssistant } = require('./study-assistant');
+const { makePlaniSetup } = require('./plani-setup');
 const { makeReminderWorker } = require('./reminder-worker');
 const { getLoginStartupStatus, isBackgroundLoginLaunch, setLoginStartup } = require('./login-startup');
 
@@ -70,6 +71,13 @@ const studyAssistant = makeStudyAssistant({
 });
 const reminderWorker = makeReminderWorker({ BrowserWindow, origin: targetOrigin, userAgent,
   preloadPath: path.join(__dirname, 'reminder-preload.js') });
+const planiSetup = makePlaniSetup({
+  BrowserWindow, ipcMain, origin: targetOrigin,
+  fetch: (url, options) => session.defaultSession.fetch(url, options),
+  readSetting, writeSetting, openPath,
+  getStartup: () => getLoginStartupStatus(app, process.platform),
+  setStartup: enabled => setLoginStartup(app, process.platform, enabled),
+});
 
 // ── Tiny settings store ─────────────────────────────────────────────
 // A few kilobytes of JSON in userData. Deliberately not a dependency:
@@ -129,7 +137,7 @@ function iconPath(name) {
   return null;
 }
 
-function createWindow() {
+function createWindow({ firstRunSetup = false } = {}) {
   // Restore the size and position the student left it at. An app that
   // reopens as a default-sized rectangle in the middle of the screen every
   // time reads as a web page in a frame, which is what this is not.
@@ -164,6 +172,7 @@ function createWindow() {
   // page loads, which on a dark theme looks like a bug.
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
+    if (firstRunSetup && !quitting) planiSetup.showFirstRun();
   });
 
   mainWindow.loadURL(targetOrigin(), { userAgent: userAgent() });
@@ -448,6 +457,7 @@ function studyAssistantMenuItems() {
   return [
     { label: 'Study Assistant', ...(registered ? { accelerator: SHORTCUT_STUDY_ASSISTANT } : {}),
       click: studyAssistant.toggle },
+    { label: 'Plani setup…', click: planiSetup.show },
     { label: 'Show Study Bar', type: 'checkbox', checked: readSetting('studyBar') !== false,
       click: item => setStudyBar(item.checked) },
     { label: 'Enable Study Assistant shortcut', type: 'checkbox', checked: registered,
@@ -868,7 +878,7 @@ if (!app.requestSingleInstanceLock()) {
     // but loads only the small reminder poller rather than the full app.
     session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
     if (tray) reminderWorker.start();
-    if (!backgroundLoginLaunch || !tray) createWindow();
+    if (!backgroundLoginLaunch || !tray) createWindow({ firstRunSetup: !backgroundLoginLaunch });
     buildMenu();
     studyAssistant.setBar(readSetting('studyBar') !== false);
     screen.on('display-removed', studyAssistant.reposition);
@@ -910,6 +920,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('before-quit', () => {
     quitting = true;
+    planiSetup.close();
     reminderWorker.destroy();
     studyAssistant.suspend();
   });

@@ -923,6 +923,12 @@ $('cancel-study-move').addEventListener('click', cancelMove);
 $('show-agenda').addEventListener('click', event => {
   if (event.isTrusted) setAgendaOpen(agenda.hidden);
 });
+$('open-monitoring').hidden = !navigator.platform.startsWith('Win');
+$('open-monitoring').addEventListener('click', async event => {
+  if (!event.isTrusted) return;
+  const result = await assistant.openMonitoring();
+  if (result?.error) studyStatus(result.error, true);
+});
 for (const id of ['agenda-refresh', 'agenda-retry']) {
   $(id).addEventListener('click', event => {
     if (event.isTrusted && !agendaLoading && !sessionBusy && !reviewSelection) {

@@ -1,0 +1,120 @@
+'use strict';
+
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+const PAGE_PATH = path.join(__dirname, 'plani-setup.html');
+const PAGE_URL = pathToFileURL(PAGE_PATH).href;
+const SETTINGS_KEY = 'planiDesktopSetupSeen';
+const DESTINATIONS = Object.freeze({
+  signIn: '/login',
+  focus: '/settings#focusShieldCard',
+  data: '/settings#privacyCard',
+  privacy: '/legal#p-third',
+  providers: '/settings/ai',
+  tutor: '/tutor',
+});
+
+async function accountStatus(origin, fetch, signal) {
+  try {
+    const target = new URL(origin());
+    if (!['http:', 'https:'].includes(target.protocol)) return 'unavailable';
+    const response = await fetch(new URL('/api/auth/password/status', target).href, {
+      credentials: 'include',
+      redirect: 'error',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+    });
+    const data = await response.json();
+    if (signal.aborted || new URL(origin()).origin !== target.origin) return 'unavailable';
+    if (response.status === 401 && data?.status === 'error') return 'signed-out';
+    if (response.ok && data?.status === 'ok' && typeof data.has_password === 'boolean') return 'signed-in';
+  } catch {
+    // A transport or server failure cannot establish whether a session exists.
+  }
+  return 'unavailable';
+}
+
+function makePlaniSetup({ BrowserWindow, ipcMain, origin, fetch, readSetting, writeSetting,
+  getStartup, setStartup, openPath }) {
+  let current;
+
+  function close() {
+    current?.window.close();
+  }
+
+  function show() {
+    if (current && !current.window.isDestroyed()) {
+      if (current.window.isMinimized()) current.window.restore();
+      current.window.show();
+      current.window.focus();
+      return;
+    }
+    const window = new BrowserWindow({
+      title: 'Plani setup', width: 670, height: 740, minWidth: 350, minHeight: 420,
+      show: false, backgroundColor: '#fafbfa', autoHideMenuBar: true,
+      webPreferences: {
+        preload: path.join(__dirname, 'plani-setup-preload.js'),
+        partition: 'intelliplan-plani-setup',
+        contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false,
+      },
+    });
+    const lifecycle = new AbortController();
+    current = { window, lifecycle };
+    window.setMenu(null);
+    const contents = window.webContents;
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    contents.on('will-frame-navigate', event => event.preventDefault());
+    contents.on('will-redirect', event => event.preventDefault());
+    contents.on('will-attach-webview', event => event.preventDefault());
+    contents.session.setPermissionCheckHandler(() => false);
+    contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    contents.once('render-process-gone', () => { if (!window.isDestroyed()) window.destroy(); });
+    window.once('closed', () => { lifecycle.abort(); current = undefined; });
+    window.once('ready-to-show', () => window.show());
+    window.loadFile(PAGE_PATH).catch(() => { if (!window.isDestroyed()) window.destroy(); });
+  }
+
+  function handle(action, handler) {
+    ipcMain.handle('plani-setup:' + action, (event, value) => {
+      const state = current;
+      if (!state || state.window.isDestroyed() || event.sender !== state.window.webContents ||
+          event.senderFrame !== event.sender.mainFrame || event.senderFrame?.url !== PAGE_URL) {
+        return { error: 'Plani setup is unavailable.' };
+      }
+      return handler(state, value);
+    });
+  }
+
+  handle('status', async state => ({
+    startup: getStartup(),
+    account: await accountStatus(origin, fetch, state.lifecycle.signal),
+  }));
+  handle('startup', (_state, enabled) => {
+    if (typeof enabled !== 'boolean') return { error: 'Choose whether Plani starts at sign-in.' };
+    return { startup: setStartup(enabled) };
+  });
+  handle('open', (_state, name) => {
+    if (typeof name !== 'string' || !Object.hasOwn(DESTINATIONS, name)) {
+      return { error: 'That page is unavailable.' };
+    }
+    openPath(DESTINATIONS[name]);
+    return {};
+  });
+  handle('finish', () => {
+    if (!writeSetting(SETTINGS_KEY, true)) return { error: 'Could not save setup. Try again.' };
+    close();
+    return {};
+  });
+
+  return {
+    show,
+    showFirstRun() {
+      if (readSetting(SETTINGS_KEY) !== true) show();
+    },
+    close,
+  };
+}
+
+module.exports = { makePlaniSetup };

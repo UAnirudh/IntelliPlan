@@ -40,6 +40,7 @@ let supportsReviewedReschedule = false;
 let selectedMovedAway = false;
 let moveOutcome = 'warning';
 let planState = 'next';
+let monitoringAllowed = false;
 let finishResponse = 'confirmed';
 let agendaState = 'partial';
 let holdNextAgenda;
@@ -113,6 +114,7 @@ const server = http.createServer(async (req, res) => {
     if (planState === 'unavailable') return send(503, { message: 'Synthetic plan temporarily unavailable.' });
     return send(200, { session: active, supports_atomic_start: supportsAtomicStart });
   }
+  if (req.url === '/api/active/focus-permission') return send(200, { allowed: monitoringAllowed });
   if (req.url === '/api/active/next' && (planState === 'empty' || planState === 'done')) {
     return send(200, { all_done: planState === 'done' });
   }
@@ -568,6 +570,79 @@ async function main() {
     openApp: () => opened.push('app'),
     hideBar: () => assistant.setBar(false),
   });
+  if (process.argv.includes('--screen-monitoring-only')) {
+    const syntheticAuth = { url: origin, name: 'session', value: 'synthetic', httpOnly: true };
+    await session.defaultSession.cookies.set(syntheticAuth);
+    async function openFixture() {
+      const fixture = new BrowserWindow({ title: syntheticSource, width: 600, height: 420 });
+      await fixture.loadURL(origin + '/synthetic-source');
+      return fixture;
+    }
+    async function openIndicator(fixture) {
+      assistant.toggle();
+      const panel = await until(() => BrowserWindow.getAllWindows().find(window =>
+        window.isVisible() && window !== fixture), 'monitoring launcher');
+      await click(panel, '#open-monitoring');
+      return until(() => BrowserWindow.getAllWindows().find(window =>
+        window.isVisible() && window.getTitle() === 'Plani Screen Monitoring'), 'monitoring indicator');
+    }
+    const fixture = await openFixture();
+    const indicator = await openIndicator(fixture);
+    await until(async () => /unavailable for this account/.test(await readText(indicator, '#message')),
+      'server policy denies capture before source listing');
+    assert.equal(await script(indicator, 'Boolean(stream)'), false);
+    monitoringAllowed = true;
+    await click(indicator, '#refresh');
+    const selectFixture = monitor => until(() => script(monitor, '(() => {' +
+      'const picker = document.getElementById("source");' +
+      'const choice = Array.from(picker.options).find(o => o.textContent === ' +
+      JSON.stringify('Window · ' + syntheticSource) + ');' +
+      'if (!choice) return false; picker.value = choice.value; picker.dispatchEvent(new Event("change"));' +
+      'return !document.getElementById("start").disabled; })()'), 'synthetic capture source');
+    const expectActive = monitor => until(() => script(monitor, 'Boolean(stream && frame.width && frame.height && ' +
+      'document.getElementById("status").textContent === "Screen monitoring active")'), 'scoped native screen capture');
+    await selectFixture(indicator);
+    await script(indicator, 'document.getElementById("start").click()');
+    assert.equal(await readText(indicator, '#status'), 'Monitoring off');
+    await click(indicator, '#start');
+    await expectActive(indicator);
+    assert.equal(await script(indicator, 'stream.getAudioTracks().length'), 0);
+    assert.equal(await script(indicator, 'Math.max(frame.width, frame.height) <= 320'), true);
+    fixture.focus();
+    await until(() => !indicator.isFocused(), 'captured window is focused');
+    assistant.dismiss();
+    assert.equal(indicator.isVisible(), true, 'indicator remains open independently of the panel');
+    assert.equal(await readText(indicator, '#status'), 'Screen monitoring active');
+    await script(indicator, 'window.observedTrack = stream.getVideoTracks()[0]');
+    await click(indicator, '#pause');
+    assert.equal(await readText(indicator, '#status'), 'Monitoring paused');
+    assert.equal(await script(indicator, 'observedTrack.readyState === "ended" && frame.width === 0 && frame.height === 0'), true);
+    await click(indicator, '#start');
+    await until(async () => (await readText(indicator, '#status')) === 'Screen monitoring active', 'explicit resume');
+    fixture.destroy();
+    await until(async () => (await readText(indicator, '#status')) === 'Monitoring paused', 'source loss');
+    assert.equal(await script(indicator, 'Boolean(stream)'), false);
+    const newFixture = await openFixture();
+    await click(indicator, '#refresh');
+    await selectFixture(indicator);
+    await click(indicator, '#start');
+    await expectActive(indicator);
+    await session.defaultSession.cookies.remove(origin, 'session');
+    await until(() => indicator.isDestroyed(), 'logout during capture closes the indicator');
+
+    await session.defaultSession.cookies.set(syntheticAuth);
+    const secondIndicator = await openIndicator(newFixture);
+    await selectFixture(secondIndicator);
+    await click(secondIndicator, '#start');
+    await expectActive(secondIndicator);
+    assistant.suspend();
+    assert.equal(secondIndicator.isDestroyed(), true, 'suspend destroys the capture renderer immediately');
+    newFixture.destroy();
+    assert.equal(received.length, 0, 'observation never sends frames or audio to tutor routes');
+    console.log('PASS Windows monitoring consent, indicator, local frame bounds, pause/resume, source loss and auth teardown');
+    tray.destroy();
+    return;
+  }
   if (process.argv.includes('--study-starters-only')) {
     assistant.toggle();
     const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'study starters panel');

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Plani setup</title>
+  <link rel="stylesheet" href="study-assistant-theme.css">
+  <link rel="stylesheet" href="plani-setup.css">
+  <script src="plani-setup-renderer.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Set up Plani</h1>
+      <p>Sign in to bring your study plan and tutor into the desktop app.</p>
+    </header>
+    <section aria-labelledby="basics">
+      <h2 id="basics">Account and startup</h2>
+      <div class="row">
+        <div>
+          <strong>IntelliPlan account</strong>
+          <p id="account-status" role="status">Checking sign-in…</p>
+        </div>
+        <div class="controls">
+          <button type="button" data-open="signIn" id="sign-in" hidden>Sign in</button>
+          <button type="button" id="refresh" hidden>Check again</button>
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label for="startup">Start Plani when I sign in to this computer</label>
+          <p id="startup-status" role="status">Checking startup settings…</p>
+        </div>
+        <input type="checkbox" id="startup" aria-describedby="startup-status" disabled>
+      </div>
+    </section>
+    <section aria-labelledby="access">
+      <h2 id="access">What Plani can access</h2>
+      <dl>
+        <div>
+          <dt>Screen <span>On request</span></dt>
+          <dd>Screen monitoring requires Windows and a manual start. Choose <strong>Monitor screen</strong> in Study Assistant, then a window or display. Use the monitoring controls to pause, resume, or stop. Frames stay on this device and are unused by tutoring and proactive suggestions.</dd>
+          <dd>To share a screenshot with the tutor, take and review a single capture in Study Assistant. IntelliPlan sends it for cloud AI processing when you choose to send it.</dd>
+        </div>
+        <div>
+          <dt>Microphone <span>On request</span></dt>
+          <dd>Recording starts when you choose Record. Stop or cancel at any time. Sending the clip requests cloud transcription. Review the transcript before sending it to the tutor.</dd>
+        </div>
+        <div>
+          <dt>Study sessions <span>Start manually</span></dt>
+          <dd>Plani shows scheduled study blocks. You decide when to start a session.</dd>
+        </div>
+        <div>
+          <dt>Browser focus <span>Disconnected</span></dt>
+          <dd>Plani has no verified extension connection or active site enforcement. You can review your saved Focus Shield rules in IntelliPlan.</dd>
+          <dd><button type="button" data-open="focus">Focus Shield settings</button></dd>
+        </div>
+      </dl>
+    </section>
+    <details>
+      <summary>AI providers, saved data, and permissions</summary>
+      <p>IntelliPlan routes each request according to your account and school policy. Screenshots and voice clips can go to Groq or Gemini on Vertex. Text can use other permitted providers, including a linked OpenAI developer key where supported. Setup cannot show the provider used for an individual request.</p>
+      <p>The tutor conversation can save your question and answer. An attached image appears as a text marker in the chat history. A transcript can become part of the conversation if you send it as your question. Study-session records can retain progress and summaries. The retention period depends on the provider and service. See the privacy policy for data and deletion controls.</p>
+      <p>Discard a screenshot or recording before sending. To change device access, review IntelliPlan's screen and microphone permissions in your operating system. School and calendar integrations are managed separately in IntelliPlan Settings.</p>
+      <div class="controls">
+        <button type="button" data-open="providers">AI settings</button>
+        <button type="button" data-open="tutor">Manage tutor conversations</button>
+        <button type="button" data-open="data">Privacy and account settings</button>
+        <button type="button" data-open="privacy">Privacy policy</button>
+      </div>
+    </details>
+    <footer>
+      <p>You can review these options again from the Plani setup menu.</p>
+      <button type="button" id="finish" class="primary">Done</button>
+    </footer>
+    <p id="feedback" role="alert" hidden></p>
+  </main>
+</body>
+</html>

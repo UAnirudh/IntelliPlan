@@ -1,0 +1,143 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { pathToFileURL } = require('node:url');
+const test = require('node:test');
+const { makePlaniSetup } = require('../src/plani-setup');
+
+function fixture({ stored = false, canPersist = true } = {}) {
+  const windows = [];
+  const handlers = new Map();
+  const calls = [];
+  const visited = [];
+  let startup = { supported: true, configured: false, active: false };
+  let origin = 'https://planner.example';
+  let respond = () => Response.json({ status: 'ok', has_password: true });
+  class BrowserWindow extends EventEmitter {
+    constructor(options) {
+      super();
+      this.options = options;
+      this.webContents = Object.assign(new EventEmitter(), {
+        mainFrame: {},
+        setWindowOpenHandler: handler => { this.popup = handler; },
+        session: {
+          setPermissionCheckHandler: handler => { this.permissionCheck = handler; },
+          setPermissionRequestHandler: handler => { this.permissionRequest = handler; },
+        },
+      });
+      windows.push(this);
+    }
+    setMenu() {}
+    show() {}
+    focus() {}
+    isMinimized() { return false; }
+    isDestroyed() { return this.destroyed === true; }
+    close() { this.destroy(); }
+    destroy() { this.destroyed = true; this.emit('closed'); }
+    async loadFile(file) { this.webContents.mainFrame.url = pathToFileURL(file).href; }
+  }
+
+  const setup = makePlaniSetup({
+    BrowserWindow,
+    ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
+    origin: () => origin,
+    fetch: (url, options) => {
+      calls.push({ url, options });
+      return respond();
+    },
+    readSetting: () => stored,
+    writeSetting: (key, value) => {
+      assert.equal(key, 'planiDesktopSetupSeen');
+      if (canPersist) stored = value;
+      return canPersist;
+    },
+    getStartup: () => startup,
+    setStartup: enabled => (startup = { supported: true, configured: enabled, active: enabled }),
+    openPath: value => visited.push(value),
+  });
+  function invoke(action, value, event) {
+    const { webContents } = windows.at(-1);
+    return handlers.get('plani-setup:' + action)(
+      event || { sender: webContents, senderFrame: webContents.mainFrame }, value);
+  }
+  return {
+    setup, windows, calls, visited, invoke,
+    setResponse: response => { respond = response; },
+    setOrigin: value => { origin = value; },
+  };
+}
+
+test('first-run completion persists without enabling startup and setup can reopen later', () => {
+  const { setup, windows, invoke } = fixture();
+  setup.showFirstRun();
+  setup.showFirstRun();
+  assert.equal(windows.length, 1);
+  assert.deepEqual(invoke('finish'), {});
+  assert.equal(windows[0].destroyed, true);
+  setup.showFirstRun();
+  assert.equal(windows.length, 1);
+  setup.show();
+  assert.equal(windows.length, 2);
+});
+
+test('completion failure keeps setup open so the student can retry', () => {
+  const { setup, windows, invoke } = fixture({ canPersist: false });
+  setup.showFirstRun();
+  assert.equal(invoke('finish').error, 'Could not save setup. Try again.');
+  assert.equal(windows[0].isDestroyed(), false);
+});
+
+test('account status uses the desktop cookie session and returns only its verified state', async () => {
+  const { setup, invoke, calls, setResponse } = fixture();
+  setup.show();
+  assert.deepEqual(await invoke('status'), {
+    account: 'signed-in', startup: { supported: true, configured: false, active: false },
+  });
+  assert.equal(calls[0].url, 'https://planner.example/api/auth/password/status');
+  assert.equal(calls[0].options.credentials, 'include');
+  assert.equal(calls[0].options.redirect, 'error');
+  setResponse(() => Response.json({ status: 'error', message: 'Sign in first.' }, { status: 401 }));
+  assert.equal((await invoke('status')).account, 'signed-out');
+  setResponse(() => new Response('<html>Unauthorized</html>', { status: 401 }));
+  assert.equal((await invoke('status')).account, 'unavailable');
+  setResponse(() => { throw new Error('Offline'); });
+  assert.equal((await invoke('status')).account, 'unavailable');
+});
+
+test('account status discards responses for the old target or a closed setup window', async () => {
+  const { setup, invoke, calls, setResponse, setOrigin } = fixture();
+  setup.show();
+  let complete;
+  setResponse(() => new Promise(resolve => { complete = resolve; }));
+  const pending = invoke('status');
+  setOrigin('https://new.example');
+  complete(Response.json({ status: 'ok', has_password: true }));
+  assert.equal((await pending).account, 'unavailable');
+  const closing = invoke('status');
+  setup.close();
+  assert.equal(calls.at(-1).options.signal.aborted, true);
+  complete(Response.json({ status: 'ok', has_password: true }));
+  assert.equal((await closing).account, 'unavailable');
+});
+
+test('setup IPC rejects foreign frames and paths, and enables startup only on an explicit boolean', () => {
+  const { setup, windows, invoke, visited } = fixture();
+  setup.show();
+  const [window] = windows;
+  const { webContents } = window;
+  assert.equal(window.options.webPreferences.sandbox, true);
+  assert.equal(window.options.webPreferences.contextIsolation, true);
+  assert.equal(window.options.webPreferences.nodeIntegration, false);
+  assert.equal(window.permissionCheck(), false);
+  assert.deepEqual(window.popup(), { action: 'deny' });
+  assert.ok(invoke('startup', true, { sender: {}, senderFrame: webContents.mainFrame }).error);
+  assert.ok(invoke('startup', true, { sender: webContents, senderFrame: { ...webContents.mainFrame } }).error);
+  assert.ok(invoke('startup', 'true').error);
+  assert.ok(invoke('open', 'https://other.example').error);
+  assert.ok(invoke('open', 'constructor').error);
+  assert.deepEqual(invoke('open', 'signIn'), {});
+  assert.deepEqual(visited, ['/login']);
+  assert.equal(invoke('startup', true).startup.active, true);
+  assert.equal(invoke('startup', false).startup.active, false);
+});

@@ -5,6 +5,7 @@ const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { studyClock, studyCounters, studyTransition } = require('./study-clock');
+const { makeScreenObservation } = require('./screen-observation');
 
 const PANEL_TITLE = 'IntelliPlan Study Assistant';
 const PAGE_PATH = path.join(__dirname, 'study-assistant.html');
@@ -56,6 +57,7 @@ function makeStudyAssistant({
   let barEnabled = false;
   let managed;
   let clockTimer;
+  let observation;
   let studyRequestPending = false;
   const activeContext = { lifecycle: new AbortController() };
 
@@ -339,6 +341,7 @@ function makeStudyAssistant({
     // Release local timer ownership before suspend or lock, even if the network
     // cannot accept a final heartbeat. The saved session remains available.
     stopManaging();
+    observation?.stop();
     destroy();
   }
 
@@ -790,6 +793,13 @@ function makeStudyAssistant({
       height: target.height });
   });
   localHandler('close', dismiss);
+  localHandler('open-monitoring', state => {
+    if (!state.window.isFocused()) return { error: 'Open Study Assistant to set up monitoring.' };
+    observation ??= makeScreenObservation({ origin, checkPermission: signal => api(
+      { lifecycle: { signal } }, ACTIVE_API + '/focus-permission',
+    ) });
+    return observation.open();
+  });
   localHandler('active', async (state, review) => {
     const selection = state.agendaReviews.get(review);
     if (review !== undefined && !selection) return { error: 'Open Today again to review this session.' };

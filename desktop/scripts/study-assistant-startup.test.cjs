@@ -15,6 +15,7 @@ async function boot(args, options = {}) {
   const trays = [];
   const barPreferences = [];
   const reminderActions = [];
+  const setupActions = [];
   const notificationActions = [];
   const handlers = new Map();
   const workerContents = { mainFrame: { url: 'https://intelliplan.tech/static/desktop-reminders.html' } };
@@ -54,7 +55,7 @@ async function boot(args, options = {}) {
     }
 
     setToolTip() {}
-    setContextMenu() {}
+    setContextMenu(menu) { this.menu = menu; }
   }
   class Notification {
     static isSupported() { return true; }
@@ -88,6 +89,10 @@ async function boot(args, options = {}) {
         setBar: value => barPreferences.push(value),
         reposition() {}, suspend() {}, restoreBar() {},
       }) };
+      if (name === './plani-setup') return { makePlaniSetup: () => ({
+        showFirstRun: () => setupActions.push('first-run'), show: () => setupActions.push('show'),
+        close: () => setupActions.push('close'),
+      }) };
       return require(name.startsWith('.') ? path.resolve(path.dirname(mainPath), name) : name);
     },
     __dirname: path.dirname(mainPath),
@@ -96,15 +101,17 @@ async function boot(args, options = {}) {
     setTimeout() {}, clearTimeout() {}, setInterval() {},
   });
   await Promise.resolve();
-  return { windows, trays, barPreferences, reminderActions, notificationActions, handlers, workerContents };
+  return { windows, trays, barPreferences, reminderActions, setupActions, notificationActions, handlers, workerContents };
 }
 
 test('background login starts reminder polling without opening the main window', async () => {
-  const { windows, trays, barPreferences, reminderActions } = await boot(['--intelliplan-background'], { studyBar: false });
+  const { windows, trays, barPreferences, reminderActions, setupActions } =
+    await boot(['--intelliplan-background'], { studyBar: false });
   assert.equal(trays.length, 1);
   assert.equal(windows.length, 0);
   assert.deepEqual(reminderActions, ['start']);
   assert.deepEqual(barPreferences, [false]);
+  assert.deepEqual(setupActions, []);
 
   trays[0].emit('click');
   assert.equal(windows.length, 1);
@@ -119,11 +126,14 @@ test('background login can show the Study Bar without opening the main web app',
   assert.deepEqual(barPreferences, [true]);
 });
 
-test('normal startup shows the full app and offers the Study Bar by default', async () => {
-  const { windows, barPreferences } = await boot([]);
+test('normal startup offers the Study Bar and first-run setup, with tray re-entry', async () => {
+  const { windows, trays, barPreferences, setupActions } = await boot([]);
   assert.equal(windows.length, 1);
   assert.equal(windows[0].visible, true);
   assert.deepEqual(barPreferences, [true]);
+  assert.deepEqual(setupActions, ['first-run']);
+  trays[0].menu.find(item => item.label === 'Plani setup…').click();
+  assert.deepEqual(setupActions, ['first-run', 'show']);
 });
 
 test('without a tray the app does not leave an invisible reminder worker running', async () => {

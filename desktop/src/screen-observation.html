@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Plani Screen Monitoring</title>
+  <link rel="stylesheet" href="study-assistant-theme.css">
+  <link rel="stylesheet" href="screen-observation.css">
+  <script src="screen-observation-renderer.js" defer></script>
+</head>
+<body>
+  <header class="statusbar">
+    <strong id="status" role="status">Monitoring off</strong>
+    <div class="actions">
+      <button id="pause" type="button" hidden>Pause</button>
+      <button id="stop" type="button">Close</button>
+    </div>
+  </header>
+  <main>
+    <p id="scope">Choose a window or display. Monitoring can include private messages, notifications, or passwords in that source. Close sensitive content or pause monitoring before opening it.</p>
+    <p>Frames stay in memory on this device. This mode captures no audio and sends no screen content. Tutoring and proactive suggestions do not use these frames yet.</p>
+    <label for="source">Window or display</label>
+    <select id="source" aria-describedby="scope" disabled></select>
+    <div class="actions">
+      <button id="start" type="button" disabled>Start monitoring</button>
+      <button id="refresh" type="button">Refresh sources</button>
+    </div>
+    <p id="message" role="status"></p>
+  </main>
+</body>
+</html>
