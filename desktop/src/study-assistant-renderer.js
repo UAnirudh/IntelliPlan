@@ -24,6 +24,7 @@ let crop = null;
 let cropDrag = null;
 let layout = 'compact';
 let sessionView;
+let suggestedQuestion;
 let sessionBusy = false;
 let sessionClock;
 let agendaGeneration = 0;
@@ -337,6 +338,15 @@ function setAgendaOpen(open) {
 }
 
 function showSession(plan) {
+  if (suggestedQuestion &&
+      (plan.sessionId !== suggestedQuestion.sessionId || plan.title !== suggestedQuestion.title)) {
+    if (question.value === suggestedQuestion.draft) {
+      question.value = '';
+      feedback(plan.error ? 'The active session could not be confirmed. Refresh Active Study and try again.' :
+        'The active session changed. Choose a starter again or write a question.');
+    }
+    suggestedQuestion = null;
+  }
   sessionView = plan;
   studySection.dataset.state = plan.signIn ? 'signed-out' : plan.error ? 'error' : plan.kind;
   const sessionStates = { running: 'In progress', paused: 'Paused', next: 'Up next' };
@@ -784,6 +794,18 @@ function sendQuestion(event) {
   run(async () => {
     const draft = question.value.trim();
     if (!draft || recording || crop) return;
+    if (suggestedQuestion?.draft === draft) {
+      if (sessionBusy) {
+        feedback('Wait for Active Study to finish updating, then send your question.');
+        return;
+      }
+      feedback('Checking the active session…');
+      await refreshPlan();
+      if (question.value.trim() !== draft || suggestedQuestion?.draft !== draft) {
+        if (question.value.trim()) feedback('Review your question, then send it.');
+        return;
+      }
+    }
     feedback('Waiting for Plani…');
     const result = await assistant.ask(draft, screenshot || undefined);
     if (result.error) {
@@ -793,6 +815,7 @@ function sendQuestion(event) {
     addTurn('You', draft + (screenshot ? ' [screenshot attached]' : ''));
     addTurn('Plani', result.reply);
     if (question.value.trim() === draft) question.value = '';
+    suggestedQuestion = null;
     removeScreenshot();
     feedback('');
     question.focus();
@@ -906,7 +929,10 @@ $('agenda-sign-in').addEventListener('click', () => assistant.openLogin());
 $('agenda-planner').addEventListener('click', () => assistant.openPlanner());
 $('sign-in').addEventListener('click', () => assistant.openLogin());
 $('study-sign-in').addEventListener('click', () => assistant.openLogin());
-question.addEventListener('input', updateControls);
+question.addEventListener('input', () => {
+  suggestedQuestion = null;
+  updateControls();
+});
 document.addEventListener('keydown', event => {
   if (event.isTrusted && event.key === 'Escape') {
     const action = escapeAction();
@@ -943,8 +969,16 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) cance
 
 $('send-key').textContent = navigator.platform.startsWith('Mac') ? '⌘ + Enter' : 'Ctrl + Enter';
 for (const starter of document.querySelectorAll('[data-starter]')) {
-  starter.addEventListener('click', () => {
-    if (!question.value.trim()) question.value = starter.dataset.starter;
+  starter.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    if (!question.value.trim()) {
+      const { sessionId, title } = sessionView || {};
+      question.value = starter.dataset.starter;
+      if (sessionId && title?.trim()) {
+        question.value += '“' + title.trim().replace(/\s+/g, ' ') + '”';
+        suggestedQuestion = { sessionId, title, draft: question.value };
+      }
+    }
     updateControls();
     question.focus();
   });

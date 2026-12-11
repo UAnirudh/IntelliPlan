@@ -248,8 +248,10 @@ function makeStudyAssistant({
   function activeView(row) {
     const clock = sameClock(row) ? managed : null;
     const saved = studyClock(row);
+    const sessionId = Number.isSafeInteger(row.id) && row.id > 0 &&
+      (row.state === 'running' || row.state === 'paused') ? row.id : null;
     return { kind: saved.state === 'paused' ? 'paused' : 'running',
-      title: text(row.title, 512), course: text(row.course, 256), minutes: row.planned_minutes,
+      sessionId, title: text(row.title, 512), course: text(row.course, 256), minutes: row.planned_minutes,
       seconds: clock ? studyCounters(clock).active_seconds : saved.activeSeconds, managed: Boolean(clock) };
   }
 

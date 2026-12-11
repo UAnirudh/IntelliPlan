@@ -447,6 +447,64 @@ async function checkOverlayMove(reviewPanel) {
   console.log('PASS same-day fallback and exact reviewed date, start, and length changes');
 }
 
+async function checkStudyStarters(panel) {
+  const hint = '[data-starter^="Help"]';
+  const quiz = '[data-starter^="Quiz"]';
+  const draft = () => script(panel, 'document.querySelector("#question").value');
+  await until(async () => (await readText(panel, '#session-label')) === 'Up next', 'next session for starter');
+  await click(panel, hint);
+  assert.equal(await draft(), 'Help me get started with ');
+  assert.deepEqual(received, [], 'an idle starter does not send a tutor request');
+
+  const title = 'Synthetic <img src=x onerror="window.syntheticInjected=true">\n  "orbital" mechanics';
+  active = { id: 41, title, state: 'running', planned_minutes: 15 };
+  await click(panel, '#refresh-session');
+  await until(async () => (await readText(panel, '#session-title')) === title, 'active session for starter');
+  const expectedQuiz = 'Quiz me on “' + title.replace(/\s+/g, ' ') + '”';
+  await setQuestion(panel, 'My question about gravity');
+  await click(panel, quiz);
+  assert.equal(await draft(), 'My question about gravity');
+  await setQuestion(panel, '');
+  await script(panel, `document.querySelector(${JSON.stringify(quiz)}).click()`);
+  assert.equal(await draft(), '', 'a synthetic starter click cannot insert context');
+  await click(panel, quiz);
+  assert.equal(await draft(), expectedQuiz);
+  assert.equal(await script(panel, 'document.activeElement.id'), 'question');
+  assert.equal(await script(panel, 'document.querySelector(".session img") === null && !window.syntheticInjected'), true);
+  assert.deepEqual(received, [], 'preparing a contextual draft does not send it');
+
+  active.state = 'paused';
+  await click(panel, '#refresh-session');
+  await until(async () => (await readText(panel, '#session-label')) === 'Paused', 'paused session for starter');
+  assert.equal(await draft(), expectedQuiz, 'pausing retains the same session’s suggestion');
+  active.id = 42;
+  await click(panel, '#send');
+  await until(async () => /active session changed/.test(await readText(panel, '#status')), 'stale contextual draft rejected');
+  assert.equal(await draft(), '');
+  assert.deepEqual(received, [], 'a replacement session with the same title is still different');
+
+  await click(panel, hint);
+  assert.equal(await draft(), 'Help me get started with “' + title.replace(/\s+/g, ' ') + '”');
+  await setQuestion(panel, 'My revised question about gravity');
+  active = null;
+  await click(panel, '#refresh-session');
+  await until(async () => (await readText(panel, '#session-label')) === 'Up next', 'session ended before send');
+  assert.equal(await draft(), 'My revised question about gravity');
+
+  await setQuestion(panel, '');
+  active = { id: 43, title, state: 'paused', planned_minutes: 15 };
+  await click(panel, '#refresh-session');
+  await until(async () => (await readText(panel, '#session-label')) === 'Paused', 'current session to send');
+  await click(panel, quiz);
+  await click(panel, '#send');
+  await until(async () => (await readText(panel, '#conversation')).includes('Synthetic tutor response.'), 'sent starter reply');
+  assert.equal(received.length, 1);
+  assert.equal(received[0].body.messages[0].content, expectedQuiz);
+  assert.equal(await script(panel, 'document.querySelector("#conversation img") === null && !window.syntheticInjected'), true);
+  assert.deepEqual(studyWrites, [], 'study prompts do not write to the study session');
+  console.log('PASS active study starters, draft preservation, plain-text titles, stale session checks, and explicit send');
+}
+
 async function main() {
   const origin = await new Promise(resolve => {
     server.listen(0, '127.0.0.1', () => resolve('http://127.0.0.1:' + server.address().port));
@@ -467,6 +525,13 @@ async function main() {
     openApp: () => opened.push('app'),
     hideBar: () => assistant.setBar(false),
   });
+  if (process.argv.includes('--study-starters-only')) {
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'study starters panel');
+    await checkStudyStarters(panel);
+    tray.destroy();
+    return;
+  }
   if (process.argv.includes('--calendar-handoff-only')) {
     const localZone = calendarZone;
     calendarZone = localZone === 'UTC' ? 'America/Los_Angeles' : 'UTC';
