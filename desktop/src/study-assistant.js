@@ -15,6 +15,10 @@ const BAR_URL = pathToFileURL(BAR_PATH).href;
 const ACTIVE_API = '/api/active';
 const TIMELINE_MOVE_API = '/api/today/timeline/move';
 const HEARTBEAT_MS = 20_000;
+const MIN_PANEL_WIDTH = 350;
+const MIN_PANEL_HEIGHT = 420;
+const DEFAULT_PANEL_WIDTH = 390;
+const PANEL_HEIGHTS = { compact: 510, session: 550, expanded: 620 };
 const AUDIO_LIMIT = 2 * 1024 * 1024;
 const IMAGE_LIMIT = 2 * 1024 * 1024;
 const AGENDA_LIMIT = 6;
@@ -58,6 +62,7 @@ function makeStudyAssistant({
   let managed;
   let clockTimer;
   let observation;
+  let preferredSize;
   let studyRequestPending = false;
   const activeContext = { lifecycle: new AbortController() };
 
@@ -71,9 +76,9 @@ function makeStudyAssistant({
     const { workArea } = display;
     const centerX = anchorX ?? workArea.x + workArea.width / 2;
     const compact = mode === 'bar';
-    const width = Math.min(compact ? 246 : 390, workArea.width);
-    const panelHeights = { compact: 510, session: 550, expanded: 620 };
-    const height = Math.min(compact ? 40 : panelHeights[layout] || panelHeights.compact, workArea.height);
+    const size = compact ? { width: 246, height: 40 } : panelSize(layout);
+    const width = Math.min(size.width, workArea.width);
+    const height = Math.min(size.height, workArea.height);
     return {
       x: Math.round(Math.min(workArea.x + workArea.width - width,
         Math.max(workArea.x, centerX - width / 2))),
@@ -82,8 +87,29 @@ function makeStudyAssistant({
     };
   }
 
+  function panelSize(layout) {
+    return preferredSize || { width: DEFAULT_PANEL_WIDTH, height: PANEL_HEIGHTS[layout] || PANEL_HEIGHTS.compact };
+  }
+
+  function fitPanel(position, size, workArea) {
+    const width = Math.min(workArea.width, Math.max(MIN_PANEL_WIDTH, size.width));
+    const height = Math.min(workArea.height, Math.max(MIN_PANEL_HEIGHT, size.height));
+    return {
+      x: Math.max(workArea.x, Math.min(position.x, workArea.x + workArea.width - width)),
+      y: Math.max(workArea.y, Math.min(position.y, workArea.y + workArea.height - height)),
+      width, height,
+    };
+  }
+
   function reposition() {
-    if (panel) panel.window.setBounds(bounds(panel.mode, panel.displayId, panel.anchorX, panel.layout));
+    if (!panel || panel.window.isDestroyed()) return;
+    if (panel.mode === 'bar') {
+      panel.window.setBounds(bounds('bar', panel.displayId, panel.anchorX, panel.layout));
+      return;
+    }
+    const current = panel.window.getBounds();
+    const { workArea } = screen.getDisplayMatching(current);
+    panel.window.setBounds(fitPanel(current, panelSize(panel.layout), workArea));
   }
 
   function dismiss() {
@@ -783,14 +809,32 @@ function makeStudyAssistant({
   localHandler('layout', (state, layout) => {
     if (!['compact', 'session', 'expanded'].includes(layout) || state.layout === layout) return;
     state.layout = layout;
+    if (!preferredSize) reposition();
+  });
+  localHandler('resize', (state, change) => {
+    if (!state.window.isFocused()) return { error: 'Focus Study Assistant to resize it.' };
+    if (change?.reset === true) {
+      preferredSize = undefined;
+      reposition();
+      const { width, height } = state.window.getBounds();
+      return { width, height };
+    }
+    const { dx, dy } = change || {};
+    if (!Number.isSafeInteger(dx) || !Number.isSafeInteger(dy) ||
+        Math.abs(dx) > 32_768 || Math.abs(dy) > 32_768) {
+      return { error: 'Invalid panel size change.' };
+    }
     const current = state.window.getBounds();
-    const target = bounds(state.mode, state.displayId, state.anchorX, state.layout);
-    // Preserve a panel the student has dragged away from its initial anchor.
-    const display = screen.getDisplayMatching(current);
-    const { workArea } = display;
-    state.window.setBounds({ ...current,
-      y: Math.max(workArea.y, Math.min(current.y, workArea.y + workArea.height - target.height)),
-      height: target.height });
+    const { workArea } = screen.getDisplayMatching(current);
+    const next = fitPanel(current, { width: current.width + dx, height: current.height + dy }, workArea);
+    const resized = next.width !== current.width || next.height !== current.height;
+    if (resized) {
+      preferredSize = { width: next.width, height: next.height };
+    }
+    if (resized || next.x !== current.x || next.y !== current.y) {
+      state.window.setBounds(next);
+    }
+    return { width: next.width, height: next.height };
   });
   localHandler('close', dismiss);
   localHandler('open-monitoring', state => {

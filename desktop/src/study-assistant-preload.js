@@ -29,6 +29,8 @@ contextBridge.exposeInMainWorld('studyAssistant', {
   sources: () => call('sources'),
   chooseSource: id => call('choose-source', id),
   layout: mode => call('layout', mode),
+  resize: (dx, dy) => call('resize', { dx, dy }),
+  resetSize: () => call('resize', { reset: true }),
   close: () => call('close'),
   openMonitoring: () => call('open-monitoring'),
   openActive: review => call('active', review),

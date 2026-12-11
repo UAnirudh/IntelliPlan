@@ -940,6 +940,64 @@ $('agenda-sign-in').addEventListener('click', () => assistant.openLogin());
 $('agenda-planner').addEventListener('click', () => assistant.openPlanner());
 $('sign-in').addEventListener('click', () => assistant.openLogin());
 $('study-sign-in').addEventListener('click', () => assistant.openLogin());
+const resizeGrip = $('resize-panel');
+let resizePointer;
+let resizeFrame;
+let pendingWidth = 0;
+let pendingHeight = 0;
+
+resizeGrip.addEventListener('pointerdown', event => {
+  if (!event.isTrusted || event.button !== 0 || !event.isPrimary) return;
+  resizeGrip.setPointerCapture(event.pointerId);
+  resizePointer = { id: event.pointerId, x: window.screenX + event.clientX, y: window.screenY + event.clientY };
+});
+resizeGrip.addEventListener('pointermove', event => {
+  if (!event.isTrusted || !resizePointer || resizePointer.id !== event.pointerId) return;
+  // The panel can shift while clamping to its display. Measure the pointer
+  // in display coordinates so that translation does not become resize delta.
+  const x = window.screenX + event.clientX;
+  const y = window.screenY + event.clientY;
+  pendingWidth += x - resizePointer.x;
+  pendingHeight += y - resizePointer.y;
+  resizePointer.x = x;
+  resizePointer.y = y;
+  if (resizeFrame) return;
+  resizeFrame = requestAnimationFrame(() => {
+    const dx = Math.round(pendingWidth);
+    const dy = Math.round(pendingHeight);
+    pendingWidth -= dx;
+    pendingHeight -= dy;
+    resizeFrame = undefined;
+    if (dx || dy) assistant.resize(dx, dy);
+  });
+});
+resizeGrip.addEventListener('lostpointercapture', () => { resizePointer = undefined; });
+
+const resizeKeys = new Map([
+  ['ArrowLeft', [-24, 0]], ['ArrowRight', [24, 0]],
+  ['ArrowUp', [0, -24]], ['ArrowDown', [0, 24]],
+]);
+async function announceSize(action) {
+  const result = await action;
+  $('resize-panel-status').textContent = result?.error ||
+    'Panel size ' + result.width + ' by ' + result.height + ' pixels.';
+}
+resizeGrip.addEventListener('keydown', event => {
+  if (!event.isTrusted) return;
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    announceSize(assistant.resetSize());
+    return;
+  }
+  const delta = resizeKeys.get(event.key);
+  if (!delta) return;
+  event.preventDefault();
+  announceSize(assistant.resize(...delta));
+});
+resizeGrip.addEventListener('click', event => {
+  if (event.isTrusted && event.detail === 0) announceSize(assistant.resetSize());
+});
+
 question.addEventListener('input', () => {
   suggestedQuestion = null;
   updateControls();

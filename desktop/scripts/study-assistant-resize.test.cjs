@@ -1,0 +1,106 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
+const { createRequire } = require('node:module');
+const path = require('node:path');
+const test = require('node:test');
+const { pathToFileURL } = require('node:url');
+const { runInNewContext } = require('node:vm');
+
+const modulePath = path.join(__dirname, '../src/study-assistant.js');
+const loadModule = createRequire(modulePath);
+const source = fs.readFileSync(modulePath, 'utf8');
+
+function fixture() {
+  const handlers = new Map();
+  const display = { id: 1, workArea: { x: -1200, y: 30, width: 1200, height: 800 } };
+  let window;
+  class Window extends EventEmitter {
+    constructor({ x, y, width, height }) {
+      super();
+      this.setBounds({ x, y, width, height });
+      this.webContents = Object.assign(new EventEmitter(), {
+        setWindowOpenHandler() {},
+        session: {
+          setPermissionCheckHandler() {}, setPermissionRequestHandler() {},
+          setDisplayMediaRequestHandler() {},
+        },
+      });
+      window = this;
+    }
+    setMenu() {}
+    hide() {}
+    setBounds(bounds) { this.bounds = { ...bounds }; }
+    getBounds() { return this.bounds; }
+    setContentProtection() {}
+    isDestroyed() { return false; }
+    show() {}
+    focus() { this.focused = true; }
+    isFocused() { return this.focused; }
+    showInactive() {}
+    async loadFile(file) { this.webContents.mainFrame = { url: pathToFileURL(file).href }; }
+  }
+  const electron = {
+    BrowserWindow: Window,
+    ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
+    screen: {
+      getAllDisplays: () => [display],
+      getDisplayNearestPoint: () => display,
+      getDisplayMatching: () => display,
+      getCursorScreenPoint: () => ({ x: -600, y: 100 }),
+    },
+  };
+  const module = {};
+  runInNewContext(source, {
+    module, require: name => name === 'electron' ? electron : loadModule(name),
+    __dirname: path.dirname(modulePath), AbortController,
+  });
+  const assistant = module.exports.makeStudyAssistant({});
+  assistant.setBar(true);
+  const invoke = (name, args, senderFrame = window.webContents.mainFrame) =>
+    handlers.get('study-assistant:' + name)({ sender: window.webContents, senderFrame }, args);
+  return { assistant, display, invoke, window };
+}
+
+test('panel sizing honors work area limits and retains preferred size across compact and layout changes', async () => {
+  const { assistant, display, invoke, window } = fixture();
+  assert.equal(window.bounds.width, 246);
+  assert.ok((await invoke('resize', { dx: 100, dy: 100 })).error, 'bar cannot resize');
+  await invoke('expand');
+  assert.equal(window.bounds.width, 390);
+  assert.ok((await invoke('resize', { dx: 100, dy: 100 }, { url: window.webContents.mainFrame.url })).error);
+  assert.ok((await invoke('resize', { dx: Infinity, dy: 0 })).error);
+  await invoke('resize', { dx: 125, dy: -1000 });
+  assert.equal(window.bounds.width, 515);
+  assert.equal(window.bounds.height, 420);
+  await invoke('layout', 'expanded');
+  assert.equal(window.bounds.height, 420);
+  assistant.dismiss();
+  assert.equal(window.bounds.width, 246);
+  assert.equal(window.bounds.height, 40);
+  await invoke('expand');
+  assert.equal(window.bounds.width, 515);
+  assert.equal(window.bounds.height, 420);
+
+  display.workArea = { x: 90, y: 60, width: 300, height: 350 };
+  assistant.reposition();
+  assert.deepEqual(window.bounds, { x: 90, y: 60, width: 300, height: 350 });
+  display.workArea = { x: -1200, y: 30, width: 1200, height: 800 };
+  assistant.reposition();
+  assert.deepEqual(window.bounds, { x: -515, y: 60, width: 515, height: 420 });
+  await invoke('resize', { reset: true });
+  assert.equal(window.bounds.width, 390);
+  assert.equal(window.bounds.height, 510);
+});
+
+test('panel expansion near the screen edge keeps the whole window visible', async () => {
+  const { invoke, window } = fixture();
+  await invoke('expand');
+  window.setBounds({ x: -400, y: 300, width: 390, height: 510 });
+  await invoke('resize', { dx: 2000, dy: 2000 });
+  assert.deepEqual(window.bounds, { x: -1200, y: 30, width: 1200, height: 800 });
+  window.focused = false;
+  assert.ok((await invoke('resize', { dx: -25, dy: -25 })).error);
+});

@@ -8,7 +8,7 @@ const { mkdirSync, mkdtempSync, readFileSync, writeFileSync } = require('node:fs
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { app, BrowserWindow, Tray, ipcMain, nativeImage, nativeTheme, session } = require('electron');
+const { app, BrowserWindow, Tray, ipcMain, nativeImage, nativeTheme, screen, session } = require('electron');
 const { makeStudyAssistant } = require('../src/study-assistant');
 const { makeReminderWorker } = require('../src/reminder-worker');
 
@@ -570,6 +570,52 @@ async function main() {
     openApp: () => opened.push('app'),
     hideBar: () => assistant.setBar(false),
   });
+  if (process.argv.includes('--panel-resize-only')) {
+    assistant.setBar(true);
+    const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'compact bar');
+    const compact = panel.getSize();
+    const panelReady = () => panel.isVisible() && panel.webContents.getURL().endsWith('/study-assistant.html');
+    await click(panel, '#expand');
+    await until(panelReady, 'expanded resize control');
+    await until(async () => (await readText(panel, '#session-label')) === 'Up next', 'panel loaded');
+    const initial = panel.getSize();
+    const display = screen.getDisplayMatching(panel.getBounds()).workArea;
+    assert.ok(display.width > initial[0] + 100 && display.height > initial[1] + 80, 'test needs room to resize');
+
+    const contents = panel.webContents;
+    panel.focus();
+    await script(panel, 'document.querySelector("#resize-panel").focus()');
+    await until(() => script(panel, 'document.hasFocus() && document.activeElement.id === "resize-panel"'),
+      'resize grip keyboard focus');
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Right' });
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Right' });
+    await until(() => panel.getSize()[0] > initial[0], 'keyboard resize');
+    await until(async () => (await readText(panel, '#resize-panel-status')).includes(String(initial[0] + 24)),
+      'keyboard resize announcement');
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+    await until(() => panel.getSize()[0] === initial[0], 'keyboard size reset');
+
+    const point = await script(panel, '(() => { const grip = document.querySelector("#resize-panel");' +
+      'grip.scrollIntoView({ block: "nearest" }); const rect = grip.getBoundingClientRect();' +
+      'return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }; })()');
+    contents.sendInputEvent({ type: 'mouseMove', ...point });
+    contents.sendInputEvent({ type: 'mouseDown', ...point, button: 'left', clickCount: 1 });
+    const moved = { x: point.x + 12, y: point.y + 10 };
+    contents.sendInputEvent({ type: 'mouseMove', ...moved, modifiers: ['leftButtonDown'] });
+    await until(() => panel.getSize()[0] > initial[0] && panel.getSize()[1] > initial[1], 'drag resize');
+    contents.sendInputEvent({ type: 'mouseUp', ...moved, button: 'left', clickCount: 1 });
+    const larger = panel.getSize();
+    assistant.dismiss();
+    await until(() => panel.isVisible() && panel.getSize()[0] === compact[0], 'compact size after close');
+    assert.deepEqual(panel.getSize(), compact);
+    await click(panel, '#expand');
+    await until(panelReady, 'resized panel reopened');
+    assert.deepEqual(panel.getSize(), larger);
+    console.log('PASS trusted keyboard and drag resizing, size reset, fixed compact bar, and retained panel size');
+    tray.destroy();
+    return;
+  }
   if (process.argv.includes('--screen-monitoring-only')) {
     const syntheticAuth = { url: origin, name: 'session', value: 'synthetic', httpOnly: true };
     await session.defaultSession.cookies.set(syntheticAuth);
