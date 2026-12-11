@@ -411,8 +411,12 @@ function makeStudyAssistant({
           typeof item.id === 'string' && item.id.trim() === item.id && item.id.length > 0 &&
           item.id.length <= 64 && typeof data.plan_revision === 'string' && /^[a-f0-9]{64}$/.test(data.plan_revision)) {
         row.review = randomUUID();
+        const startMinute = item.start_minute;
+        const startTime = Number.isInteger(startMinute) && startMinute >= 0 && startMinute < 1440
+          ? [Math.floor(startMinute / 60), startMinute % 60].map(part => String(part).padStart(2, '0')).join(':')
+          : '';
         reviews.set(row.review, { block: item.id, date: data.date, revision: data.plan_revision,
-          moveZone, canChangeDateDuration });
+          moveZone, canChangeDateDuration, startTime });
       }
       if (zone && items.length < AGENDA_LIMIT && item.kind === 'busy') {
         const { start_minute: start, end_minute: end } = item;
@@ -494,6 +498,7 @@ function makeStudyAssistant({
     offer.canChangeDateDuration = Boolean(offer.moveZone) && selection.canChangeDateDuration;
     return { review: { title: text(next.title, 512), course: text(next.course, 256),
       minutes: offer.minutes, time: text(next.time_slot, 80), date: selection.date,
+      startTime: offer.moveZone ? selection.startTime : '',
       canStart: offer.canStart, moveZone: offer.moveZone, canChangeDateDuration: offer.canChangeDateDuration },
     ...(current.session?.title ? { view: activeView(current.session) } : {}) };
   });

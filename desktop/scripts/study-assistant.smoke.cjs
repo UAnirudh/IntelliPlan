@@ -196,6 +196,8 @@ const server = http.createServer(async (req, res) => {
     }
     selectedStudy.time_slot = block.label;
     agendaItems[2].label = block.label;
+    const [hour, minute] = body.start.split(':').map(Number);
+    agendaItems[2].start_minute = hour * 60 + minute;
     currentAgendaRevision = '4'.repeat(64);
     return send(200, { saved: true, block });
   }
@@ -326,6 +328,9 @@ async function checkOverlayMove(reviewPanel) {
       JSON.stringify(time) + '; input.dispatchEvent(new Event("input")); })()');
   };
   await beginMove();
+  assert.equal(await script(reviewPanel, 'document.getElementById("study-move-time").value'), '',
+    'a display label alone cannot seed the start time');
+  assert.equal(await script(reviewPanel, 'document.getElementById("preview-study-move").disabled'), true);
   assert.match(await readText(reviewPanel, '#study-move-scope'), /another day/);
   assert.equal(await shownControl(reviewPanel, 'study-move-date-field'), false, 'older move server stays on Today');
   assert.equal(await shownControl(reviewPanel, 'study-move-duration-field'), false, 'older move server keeps length');
@@ -358,6 +363,23 @@ async function checkOverlayMove(reviewPanel) {
   assert.equal(await script(reviewPanel, 'document.activeElement.id'), 'begin-study-move');
   await click(reviewPanel, '#cancel-study-review');
   await until(() => shownControl(reviewPanel, 'agenda-items'), 'Today after canceling the review');
+
+  agendaItems[2].start_minute = 1440;
+  await reloadToday();
+  await beginMove();
+  assert.equal(await script(reviewPanel, 'document.getElementById("study-move-time").value'), '',
+    'an out-of-range planner minute leaves manual entry available');
+  await setMoveTime('15:00');
+  const beforeStalePreview = moveRequests.length;
+  currentAgendaRevision = '2'.repeat(64);
+  await click(reviewPanel, '#preview-study-move');
+  await until(async () => (await shownControl(reviewPanel, 'agenda-items')) &&
+    /block changed/.test(await readText(reviewPanel, '#study-status')), 'stale preview reloads Today');
+  assert.equal(await shownControl(reviewPanel, 'confirm-study-move'), false);
+  assert.deepEqual(moveRequests.slice(beforeStalePreview).map(request => request.preview), [true],
+    'a stale revision never offers or sends a save');
+  currentAgendaRevision = initialRevision;
+  await reloadToday();
 
   await beginMove();
   await setMoveTime('15:00');
@@ -403,6 +425,10 @@ async function checkOverlayMove(reviewPanel) {
   await beginMove();
   assert.equal(await shownControl(reviewPanel, 'study-move-date-field'), true);
   assert.equal(await shownControl(reviewPanel, 'study-move-duration-field'), true);
+  assert.equal(await script(reviewPanel, 'document.getElementById("study-move-time").value'), '15:00',
+    'reschedule starts with the current planner time');
+  assert.equal(await script(reviewPanel, 'document.getElementById("preview-study-move").disabled'), true,
+    'unchanged values cannot be previewed as a move');
   assert.equal(await script(reviewPanel, 'document.querySelector("#study-move-date").value'), selectedStudy.date);
   assert.equal(await script(reviewPanel, 'document.querySelector("#study-move-duration").value'), '25');
   const setField = async (id, value) => script(reviewPanel, '(() => { const input = document.getElementById(' +
@@ -410,7 +436,23 @@ async function checkOverlayMove(reviewPanel) {
     '; input.dispatchEvent(new Event("input")); })()');
   await setField('study-move-date', '2026-12-07');
   await setField('study-move-duration', '40');
-  await setMoveTime('15:00');
+  await setMoveTime('16:00');
+  await click(reviewPanel, '#cancel-study-move');
+  await click(reviewPanel, '#begin-study-move');
+  assert.equal(await script(reviewPanel, 'document.getElementById("study-move-date").value'), '2026-12-07');
+  assert.equal(await script(reviewPanel, 'document.getElementById("study-move-duration").value'), '40');
+  assert.equal(await script(reviewPanel, 'document.getElementById("study-move-time").value'), '16:00',
+    'returning to Reschedule after Back preserves unconfirmed edits for the same session');
+  assert.equal(await shownControl(reviewPanel, 'confirm-study-move'), false);
+  await click(reviewPanel, '#cancel-study-move');
+  await click(reviewPanel, '#cancel-study-review');
+  await beginMove();
+  assert.equal(await script(reviewPanel, 'document.getElementById("study-move-date").value'), selectedStudy.date);
+  assert.equal(await script(reviewPanel, 'document.getElementById("study-move-duration").value'), '25');
+  assert.equal(await script(reviewPanel, 'document.getElementById("study-move-time").value'), '15:00',
+    'choosing a session again restores planner values');
+  await setField('study-move-date', '2026-12-07');
+  await setField('study-move-duration', '40');
   assert.equal(await shownControl(reviewPanel, 'confirm-study-move'), false, 'no save before previewing the exact slot');
   moveOutcome = 'mismatched';
   await click(reviewPanel, '#preview-study-move');
@@ -436,6 +478,7 @@ async function checkOverlayMove(reviewPanel) {
   const expanded = moveRequests.at(-1);
   assert.equal(expanded.preview, false);
   assert.equal(expanded.date, selectedStudy.date);
+  assert.equal(expanded.start, '15:00', 'changing the day and length preserves the current start time');
   assert.equal(expanded.destination_date, '2026-12-08');
   assert.equal(expanded.duration_minutes, 45);
   assert.equal(expanded.reviewed.details.block.end, '15:45');
