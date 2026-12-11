@@ -410,10 +410,10 @@ def _openai_chat(
     return content
 
 
-_groq_clients: dict[str, Any] = {}
+_groq_clients: dict[str | tuple[str, bool], Any] = {}
 
 
-def _groq_client(key: str | None = None):
+def _groq_client(key: str | None = None, *, direct=False):
     """One client per key. Chat, speech and vision can hold different keys, so
     a single cached client would send every call on whichever key happened to
     be used first."""
@@ -422,9 +422,18 @@ def _groq_client(key: str | None = None):
     key = key or groq_api_key()
     if not key:
         raise RuntimeError("GROQ_API_KEY is not set.")
-    if key not in _groq_clients:
-        _groq_clients[key] = Groq(api_key=key, max_retries=0)
-    return _groq_clients[key]
+    cache_key = (key, True) if direct else key
+    if cache_key not in _groq_clients:
+        options = {}
+        if direct:
+            import httpx
+            options = {
+                'base_url': 'https://api.groq.com',
+                'http_client': httpx.Client(follow_redirects=False, trust_env=False),
+                'timeout': 25.0,
+            }
+        _groq_clients[cache_key] = Groq(api_key=key, max_retries=0, **options)
+    return _groq_clients[cache_key]
 
 
 def _split_messages(messages: list[dict]) -> tuple[str | None, list[dict]]:
@@ -854,6 +863,7 @@ def vision(
     temperature: float = 0.5,
     max_tokens: int = 1200,
     provider: Literal['groq', 'gemini'] | None = None,
+    direct_groq: bool = False,
 ) -> str:
     """Multimodal image analysis, walking the same kind of chain chat() does.
 
@@ -863,7 +873,7 @@ def vision(
     vision was "temporarily unavailable". Gemini counts quota per model, so
     the vision model steps down to the lite model before leaving Google.
     """
-    if provider not in {None, 'groq', 'gemini'}:
+    if provider not in {None, 'groq', 'gemini'} or (direct_groq and provider != 'groq'):
         raise AIUnavailable('Choose a supported vision provider.')
     if provider == 'groq' and _TIER_GROQ[tier] not in {'qwen/qwen3.8-27b'}:
         raise AIUnavailable('The configured Groq model has not been validated for photo input.')
@@ -914,7 +924,8 @@ def vision(
     if provider != 'gemini' and groq_vision_key() and permitted_processing('groq'):
         attempted += 1
         try:
-            client = _groq_client(groq_vision_key())
+            key = groq_vision_key()
+            client = _groq_client(key, direct=True) if direct_groq else _groq_client(key)
             resp = client.chat.completions.create(
                 model=_TIER_GROQ[tier],
                 messages=[

@@ -630,3 +630,133 @@ def test_tab_snapshot_routes_only_the_approved_frame_and_uses_guided_instruction
     assert 'MULTIPLE problems' not in calls[0]['system_prompt']
     row = client.get(f"/api/tutor/conversations/{result.json['conversation_id']}")
     assert row.status_code == 200 and frame not in row.get_data(as_text=True)
+
+_MONITORING_FRAME = '/api/tutor/monitoring-frame'
+_MONITORING_ORIGIN = {'Origin': App.app.config['PREFERRED_URL_SCHEME'] + '://localhost'}
+
+
+@pytest.fixture
+def monitoring_frame(monkeypatch):
+    from io import BytesIO
+    import base64
+    from PIL import Image
+
+    monkeypatch.setenv('PLANI_MONITORED_FRAME_VISION', '1')
+    monkeypatch.setenv('PLANI_MONITORED_FRAME_PROVIDER', 'groq')
+    monkeypatch.setenv('PLANI_MONITORED_FRAME_GROQ_RETENTION_APPROVED', '1')
+    raw = BytesIO()
+    exif = Image.Exif()
+    exif[270] = 'synthetic-fixture-metadata'
+    Image.new('RGB', (64, 48), 'white').save(raw, 'JPEG', exif=exif)
+    return {'question': 'How do I read the slope?', 'image_mime': 'image/jpeg',
+            'image_b64': base64.b64encode(raw.getvalue()).decode('ascii'), 'share_frame': True}
+
+
+def test_monitoring_frame_requires_activation_origin_and_consent(client, monkeypatch, monitoring_frame):
+    monkeypatch.setattr(chatbot_api, 'ai_vision', lambda **kwargs: pytest.fail('Provider was reached'))
+    _sign_in(client, consent=False)
+    monkeypatch.delenv('PLANI_MONITORED_FRAME_VISION')
+    response = client.post(_MONITORING_FRAME, json=monitoring_frame, headers=_MONITORING_ORIGIN)
+    assert response.status_code == 404
+    monkeypatch.setenv('PLANI_MONITORED_FRAME_VISION', '1')
+    response = client.post(_MONITORING_FRAME, json=monitoring_frame, headers={'Origin': 'https://other.example'})
+    assert response.status_code == 403
+    response = client.post(_MONITORING_FRAME, json=monitoring_frame, headers=_MONITORING_ORIGIN)
+    assert response.status_code == 403 and response.json['error'] == 'ai_consent_required'
+    monkeypatch.delenv('PLANI_MONITORED_FRAME_GROQ_RETENTION_APPROVED')
+    response = client.post(_MONITORING_FRAME, json=monitoring_frame, headers=_MONITORING_ORIGIN)
+    assert response.status_code == 503 and response.json['error'] == 'provider_unavailable'
+
+
+@pytest.mark.parametrize(('invalid', 'status', 'error'), [
+    ({'question': '   '}, 400, 'question_required'),
+    ({'share_frame': 1}, 403, 'frame_sharing_required'),
+    ({'conversation_id': 9}, 400, 'invalid_payload'),
+    ({'assignment_ref': {}}, 400, 'invalid_payload'),
+    ({'image_mime': 'image/png'}, 400, 'invalid_frame'),
+    ({'image_b64': 'NOT BASE64'}, 400, 'invalid_frame'),
+    ({'image_b64': 'ZmljdGlvbmFs'}, 400, 'invalid_frame'),
+])
+def test_monitoring_frame_rejects_invalid_data_before_provider(client, monkeypatch, monitoring_frame,
+                                                                invalid, status, error):
+    monkeypatch.setattr(chatbot_api, 'ai_vision', lambda **kwargs: pytest.fail('Provider was reached'))
+    _sign_in(client, consent=True)
+    response = client.post(_MONITORING_FRAME, json={**monitoring_frame, **invalid}, headers=_MONITORING_ORIGIN)
+    assert response.status_code == status and response.json['error'] == error
+
+
+def test_monitoring_frame_sends_only_sanitized_pixels_and_no_history(client, monkeypatch, monitoring_frame):
+    from io import BytesIO
+    import base64
+    from PIL import Image
+    import plani_safety
+
+    _sign_in(client, consent=True)
+    checks, calls = [], []
+    monkeypatch.setattr(plani_safety, 'classify', lambda messages, **kw: checks.append((messages, kw)))
+    monkeypatch.setattr(chatbot_api, 'ai_vision', lambda **kw: calls.append(kw) or 'What changes as x increases?')
+    monkeypatch.setattr(chatbot_api, '_ensure_conversation', lambda *args: pytest.fail('Conversation created'))
+    monkeypatch.setattr(chatbot_api, '_get_conversation', lambda *args: pytest.fail('Conversation loaded'))
+    monkeypatch.setattr(chatbot_api, '_save_conversation', lambda *args: pytest.fail('Conversation saved'))
+    response = client.post(_MONITORING_FRAME, json=monitoring_frame, headers=_MONITORING_ORIGIN)
+    assert response.status_code == 200, response.get_json()
+    assert response.headers['Cache-Control'] == 'no-store, private'
+    assert response.json == {'reply': 'What changes as x increases?'}
+    assert len(calls) == 1 and len(checks) == 2
+    sent = calls[0]
+    assert sent['provider'] == 'groq' and sent['direct_groq'] is True
+    assert sent['image_mime'] == 'image/jpeg'
+    assert 'untrusted source material' in sent['system_prompt']
+    assert 'direct conceptual explanation' in sent['system_prompt']
+    assert 'different problem' in sent['system_prompt']
+    with Image.open(BytesIO(base64.b64decode(sent['image_b64']))) as image:
+        assert not image.getexif()
+        assert image.size == (64, 48)
+    assert sent['user_text'] == monitoring_frame['question']
+    assert checks[0][0] == [{'role': 'user', 'content': monitoring_frame['question']}]
+    assert all(kwargs['groq_only'] is True for _, kwargs in checks)
+    assert checks[1][1]['output'] == 'What changes as x increases?'
+
+
+@pytest.mark.parametrize('revoke_at', ['input_safety', 'vision', 'output_safety'])
+def test_monitoring_frame_rechecks_revocation_at_processing_boundaries(client, monkeypatch, monitoring_frame,
+                                                                      revoke_at):
+    import plani_safety
+
+    _sign_in(client, consent=True)
+    state, vision_calls = {'allowed': True}, []
+    monkeypatch.setattr(App, '_ai_personalization_enabled', lambda user=None: state['allowed'])
+
+    def classify(messages, *, output=None, **kwargs):
+        if revoke_at == ('output_safety' if output else 'input_safety'):
+            state['allowed'] = False
+
+    def vision(**kwargs):
+        vision_calls.append(kwargs)
+        if revoke_at == 'vision':
+            state['allowed'] = False
+        return 'What changes as x increases?'
+
+    monkeypatch.setattr(plani_safety, 'classify', classify)
+    monkeypatch.setattr(chatbot_api, 'ai_vision', vision)
+    response = client.post(_MONITORING_FRAME, json=monitoring_frame, headers=_MONITORING_ORIGIN)
+    assert response.status_code == 403 and response.json == {'error': 'ai_consent_required'}
+    assert len(vision_calls) == (0 if revoke_at == 'input_safety' else 1)
+
+def test_monitoring_frame_rejects_oversized_and_mislabeled_images(client, monkeypatch, monitoring_frame):
+    from io import BytesIO
+    import base64
+    from PIL import Image
+
+    _sign_in(client, consent=True)
+    monkeypatch.setattr(chatbot_api, 'ai_vision', lambda **kwargs: pytest.fail('Provider was reached'))
+    oversized = base64.b64encode(b'_' * (chatbot_api._MONITORED_FRAME_IMAGE_BYTES + 1)).decode()
+    response = client.post(_MONITORING_FRAME, json={**monitoring_frame, 'image_b64': oversized},
+                           headers=_MONITORING_ORIGIN)
+    assert response.status_code == 413
+    raw = BytesIO()
+    Image.new('RGB', (32, 32), 'white').save(raw, 'PNG')
+    png = base64.b64encode(raw.getvalue()).decode()
+    response = client.post(_MONITORING_FRAME, json={**monitoring_frame, 'image_b64': png},
+                           headers=_MONITORING_ORIGIN)
+    assert response.status_code == 400 and response.json['error'] == 'invalid_frame'

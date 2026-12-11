@@ -48,22 +48,23 @@ class InvalidPhoto(ValueError):
     """A safe, user-facing validation failure."""
 
 
-def prepare_image(data: bytes) -> tuple[str, str]:
+def prepare_image(data: bytes, *, formats=('JPEG', 'PNG', 'WEBP'),
+                  max_pixels=MAX_IMAGE_PIXELS, longest_side=1800) -> tuple[str, str]:
     if not data or len(data) > MAX_IMAGE_BYTES:
         raise InvalidPhoto('Choose a photo smaller than 6 MB.')
     try:
         with warnings.catch_warnings():
             warnings.simplefilter('error', Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(data)) as image:
-                if image.format not in {'JPEG', 'PNG', 'WEBP'}:
+                if image.format not in formats:
                     raise InvalidPhoto('Use a JPEG, PNG or WebP photo.')
                 if getattr(image, 'n_frames', 1) != 1:
                     raise InvalidPhoto('Choose one still photo, not an animation.')
-                if image.width * image.height > MAX_IMAGE_PIXELS:
+                if image.width * image.height > max_pixels:
                     raise InvalidPhoto('Choose a photo under 20 megapixels.')
                 image.load()
                 oriented = ImageOps.exif_transpose(image)
-                oriented.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
+                oriented.thumbnail((longest_side, longest_side), Image.Resampling.LANCZOS)
                 # Paste onto fresh pixels: EXIF, GPS and other file metadata are
                 # excluded from the provider request as well as our storage.
                 clean = Image.new('RGB', oriented.size, 'white')

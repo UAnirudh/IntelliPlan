@@ -572,3 +572,28 @@ def test_budget_never_drops_below_the_usable_floor():
         budget, ceiling = _effective(cap)
         assert budget >= MIN_USEFUL_THINKING
         assert ceiling - budget >= cap * (1 - THINKING_SHARE) - 1
+
+def test_monitored_frame_vision_has_one_pinned_processor(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(ai_provider, 'gemini_available', lambda: pytest.fail('Vision fallback ran'))
+    monkeypatch.setattr(ai_provider, '_apply_account_hooks', lambda plan: 'free')
+    monkeypatch.setattr(ai_provider, 'groq_vision_key', lambda: 'synthetic-test-key')
+    monkeypatch.setitem(ai_provider._TIER_GROQ, 'vision', 'qwen/qwen3.8-27b')
+    monkeypatch.setattr('intelliplan.learning.enforcement.permitted_processing',
+                        lambda provider: provider == 'groq')
+    calls = []
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        raise RuntimeError('Synthetic processor failure')
+
+    def client(key, *, direct):
+        assert key == 'synthetic-test-key' and direct is True
+        return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+    monkeypatch.setattr(ai_provider, '_groq_client', client)
+    with pytest.raises(ai_provider.AIUnavailable):
+        ai_provider.vision(provider='groq', direct_groq=True, image_b64='ZmljdGlvbmFs',
+                           system_prompt='Synthetic instructions', user_text='How do I read a graph?')
+    assert len(calls) == 1

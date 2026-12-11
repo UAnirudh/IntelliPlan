@@ -369,7 +369,7 @@ class Decision:
 
 
 def guard(user, *, prompts: list[str], want_output_tokens: int,
-          feature: str = "ai") -> Decision:
+          feature: str = "ai", log_prompt_match: bool = True) -> Decision:
     """Authorise one AI call, or raise AIBlocked.
 
     Counts the request immediately rather than after the provider answers: a
@@ -387,8 +387,11 @@ def guard(user, *, prompts: list[str], want_output_tokens: int,
 
     screen = screen_prompt(prompts, allowance)
     if not screen.ok:
-        logger.info("ai_firewall blocked %s on %s (%s) match=%r",
-                    subject, feature, screen.reason, screen.matched)
+        if log_prompt_match:
+            logger.info("ai_firewall blocked %s on %s (%s) match=%r",
+                        subject, feature, screen.reason, screen.matched)
+        else:
+            logger.info("ai_firewall blocked %s (%s)", feature, screen.reason)
         raise AIBlocked(screen.reason, screen.message, status=400)
 
     now = _now()

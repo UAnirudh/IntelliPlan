@@ -347,3 +347,37 @@ def test_school_policy_can_prevent_secondary_provider_use(monkeypatch, judge):
     with pytest.raises(safety.SafetyUnavailable):
         safety.classify(turns('Synthetic school prompt'), http=judge)
     secondary.assert_not_called()
+
+def test_monitored_frame_safety_stays_on_groq_and_rejects_redirects(monkeypatch, judge):
+    monkeypatch.setenv('PLANI_GEMINI_SAFETY_FALLBACK', '1')
+    monkeypatch.setattr('ai_provider.gemini_available', lambda: True)
+    secondary = Mock()
+    monkeypatch.setattr(safety, '_gemini_verdict', secondary)
+    judge.response.status_code = 307
+    with pytest.raises(safety.SafetyUnavailable):
+        safety.classify(turns('Synthetic visible graph question'), http=judge, groq_only=True)
+    secondary.assert_not_called()
+    judge.post.assert_called_once()
+    assert judge.post.call_args.args == ('https://api.groq.com/openai/v1/chat/completions',)
+    assert judge.post.call_args.kwargs['allow_redirects'] is False
+
+def test_monitored_frame_safety_ignores_environment_proxy(monkeypatch, judge):
+    monkeypatch.setenv('HTTPS_PROXY', 'http://proxy.example.invalid:8080')
+    monkeypatch.setenv('NO_PROXY', '')
+    sends = []
+
+    def send(_adapter, request, **kwargs):
+        sends.append((request.url, kwargs))
+        response = requests.Response()
+        response.status_code = 200
+        response.url = request.url
+        response._content = json.dumps(judge.response.json()).encode()
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, 'send', send)
+    assert safety.classify(turns('Synthetic graph question'), groq_only=True) is None
+    assert len(sends) == 1
+    (url, options), = sends
+    assert url == 'https://api.groq.com/openai/v1/chat/completions'
+    assert not options['proxies']
+    assert options['timeout'] == (4, 18)

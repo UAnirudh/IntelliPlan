@@ -151,7 +151,19 @@ def _gemini_verdict(messages):
     return _verified_category(response.text)
 
 
-def classify(messages, *, output=None, allowed_terms=(), http=None):
+def _post_safety_request(key, body, *, http, groq_only):
+    url = 'https://api.groq.com/openai/v1/chat/completions'
+    options = {'headers': {'Authorization': f'Bearer {key}'}, 'timeout': (4, 18), 'json': body}
+    if not groq_only:
+        return (http or requests).post(url, **options)
+    if http is not None:
+        return http.post(url, allow_redirects=False, **options)
+    with requests.Session() as direct:
+        direct.trust_env = False
+        return direct.post(url, allow_redirects=False, **options)
+
+
+def classify(messages, *, output=None, allowed_terms=(), http=None, groq_only=False):
     """Return a category or None. Raise on outages, invalid or truncated verdicts."""
     quick = fast_category(messages, output=output)
     if quick:
@@ -164,7 +176,7 @@ def classify(messages, *, output=None, allowed_terms=(), http=None):
     key = (os.getenv('GROQ_SAFETY_API_KEY') or os.getenv('GROQ_API_KEY')
            if permitted_processing('groq') else None)
     use_gemini = False
-    if os.getenv('PLANI_GEMINI_SAFETY_FALLBACK') == '1' and permitted_processing('gemini'):
+    if not groq_only and os.getenv('PLANI_GEMINI_SAFETY_FALLBACK') == '1' and permitted_processing('gemini'):
         from ai_provider import gemini_available
         use_gemini = gemini_available()
     if not (key or use_gemini):
@@ -200,11 +212,10 @@ def classify(messages, *, output=None, allowed_terms=(), http=None):
             if model != MODEL:
                 request_body['reasoning_effort'] = 'medium'
                 request_body['response_format'] = {'type': 'json_object'}
-            response = (http or requests).post(
-                'https://api.groq.com/openai/v1/chat/completions',
-                headers={'Authorization': f'Bearer {key}'}, timeout=(4, 18),
-                json=request_body)
+            response = _post_safety_request(key, request_body, http=http, groq_only=groq_only)
             response.raise_for_status()
+            if groq_only and 300 <= response.status_code < 400:
+                raise ValueError('Unexpected safety processor redirect')
             envelope = response.json()
             if not isinstance(envelope, dict) or not isinstance(envelope.get('choices'), list) or not envelope['choices']:
                 raise ValueError('Invalid moderation envelope')
