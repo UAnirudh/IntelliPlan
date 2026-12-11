@@ -560,6 +560,7 @@ async function main() {
     '../../static/icons/icon-512.png')).resize({ width: 18, height: 18 }));
   tray.setToolTip('Synthetic IntelliPlan test');
   const opened = [];
+  let selectedTextSize;
   const assistant = makeStudyAssistant({
     origin: () => origin,
     userAgent: () => 'IntelliPlanSyntheticDesktopTest',
@@ -569,7 +570,44 @@ async function main() {
     openLogin: () => opened.push('login'),
     openApp: () => opened.push('app'),
     hideBar: () => assistant.setBar(false),
+    readTextSize: () => selectedTextSize,
+    writeTextSize: value => {
+      selectedTextSize = value;
+      return true;
+    },
   });
+  if (process.argv.includes('--panel-text-size-only')) {
+    assistant.setBar(true);
+    const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'compact bar');
+    assert.equal(await script(panel, 'document.querySelector("#panel-text-size")'), null);
+    const openPanel = async () => {
+      await click(panel, '#expand');
+      await until(() => panel.isVisible() && panel.webContents.getURL().endsWith('/study-assistant.html'), 'panel shown');
+      await until(() => script(panel, '!document.querySelector("#panel-text-size").disabled'), 'loaded text size');
+    };
+    await openPanel();
+    const questionSize = () => script(panel, 'parseFloat(getComputedStyle(document.querySelector("#question")).fontSize)');
+    const initialSize = await questionSize();
+    assert.equal(initialSize, 13);
+    panel.focus();
+    await script(panel, 'document.querySelector("#panel-text-size").focus()');
+    await until(() => script(panel, 'document.hasFocus() && document.activeElement.id === "panel-text-size"'), 'keyboard focus');
+    panel.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' });
+    await until(() => selectedTextSize === 'large', 'large text selected with keyboard');
+    assert.equal(await questionSize(), 16);
+    panel.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' });
+    await until(() => selectedTextSize === 'extra-large', 'extra large text selected with keyboard');
+    assert.equal(await questionSize(), 19);
+    assert.equal(await script(panel, 'document.body.scrollWidth <= document.body.clientWidth + 1'), true);
+    assistant.dismiss();
+    await until(() => panel.isVisible() && panel.webContents.getURL().endsWith('/study-assistant-bar.html'), 'bar restored');
+    assert.equal(await script(panel, 'getComputedStyle(document.documentElement).fontSize'), '13px');
+    await openPanel();
+    assert.equal(await questionSize(), 19);
+    console.log('PASS keyboard-controlled text sizing, narrow panel fitting, fixed bar size, and saved preference reload');
+    tray.destroy();
+    return;
+  }
   if (process.argv.includes('--panel-resize-only')) {
     assistant.setBar(true);
     const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'compact bar');

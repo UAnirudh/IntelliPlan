@@ -940,6 +940,28 @@ $('agenda-sign-in').addEventListener('click', () => assistant.openLogin());
 $('agenda-planner').addEventListener('click', () => assistant.openPlanner());
 $('sign-in').addEventListener('click', () => assistant.openLogin());
 $('study-sign-in').addEventListener('click', () => assistant.openLogin());
+const textSize = $('panel-text-size');
+const textSizeStatus = $('panel-text-size-status');
+function showTextSize(value) {
+  textSize.value = value;
+  document.documentElement.dataset.textSize = value;
+}
+async function loadTextSize() {
+  try {
+    const saved = await assistant.textSize();
+    showTextSize(saved?.textSize || 'default');
+  } finally {
+    textSize.disabled = false;
+  }
+}
+textSize.addEventListener('change', async event => {
+  if (!event.isTrusted) return;
+  const result = await assistant.setTextSize(textSize.value);
+  textSizeStatus.textContent = result?.error || '';
+  showTextSize(result?.textSize || document.documentElement.dataset.textSize);
+});
+loadTextSize().catch(() => showTextSize('default'));
+
 const resizeGrip = $('resize-panel');
 let resizePointer;
 let resizeFrame;

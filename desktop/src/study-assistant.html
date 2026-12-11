@@ -202,6 +202,13 @@
     </form>
   </main>
   <footer><span><kbd>Esc</kbd> <span id="escape-action">Close</span></span><span class="send-shortcut"><kbd id="send-key">Ctrl + Enter</kbd> Send</span>
+    <label for="panel-text-size" class="panel-text-size">Text size
+      <select id="panel-text-size" disabled aria-describedby="panel-text-size-status">
+        <option value="default">Default</option>
+        <option value="large">Large</option>
+        <option value="extra-large">Extra large</option>
+      </select>
+    </label>
     <button id="open-planner" type="button" class="quiet">Open Planner
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg>
     </button>
@@ -211,6 +218,7 @@
     </button>
     <span id="resize-panel-help" class="sr-only">Drag to resize, or use the arrow keys to adjust the width and height. Press Enter to reset the size.</span>
     <span id="resize-panel-status" class="sr-only" role="status"></span>
+    <p id="panel-text-size-status" role="status"></p>
   </footer>
 </body>
 </html>

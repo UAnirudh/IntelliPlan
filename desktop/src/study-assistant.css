@@ -1,4 +1,6 @@
 [hidden] { display: none !important; }
+html[data-text-size="large"] { font-size: 16px; }
+html[data-text-size="extra-large"] { font-size: 19px; }
 html { height: 100%; overflow: hidden; }
 body {
   display: flex;
@@ -300,7 +302,22 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
 #open-planner { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; color: var(--accent); min-height: 28px; font-size: inherit; }
 #open-planner svg { width: 13px; height: 13px; }
 #resize-panel { cursor: nwse-resize; touch-action: none; user-select: none; }
+.panel-text-size { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+#panel-text-size { width: auto; min-height: 28px; padding: 2px 4px; }
+#panel-text-size-status { width: 100%; color: var(--alert); }
+#panel-text-size-status:empty { position: absolute; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (max-width: 510px) {
+  .send-shortcut { display: none; }
+  html:is([data-text-size="large"], [data-text-size="extra-large"]) .titlebar {
+    flex-wrap: wrap;
+  }
+  html:is([data-text-size="large"], [data-text-size="extra-large"]) .titlebar-actions {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+}
 
 @media (max-width: 365px) {
   .titlebar { padding-inline: 10px; }

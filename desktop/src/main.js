@@ -68,6 +68,8 @@ const studyAssistant = makeStudyAssistant({
   openCalendar: openPath,
   openApp: showWindow,
   hideBar: () => setStudyBar(false),
+  readTextSize: () => readSetting('studyAssistantTextSize'),
+  writeTextSize: value => writeSetting('studyAssistantTextSize', value),
 });
 const reminderWorker = makeReminderWorker({ BrowserWindow, origin: targetOrigin, userAgent,
   preloadPath: path.join(__dirname, 'reminder-preload.js') });

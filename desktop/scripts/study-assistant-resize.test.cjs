@@ -13,7 +13,7 @@ const modulePath = path.join(__dirname, '../src/study-assistant.js');
 const loadModule = createRequire(modulePath);
 const source = fs.readFileSync(modulePath, 'utf8');
 
-function fixture() {
+function fixture(options = {}) {
   const handlers = new Map();
   const display = { id: 1, workArea: { x: -1200, y: 30, width: 1200, height: 800 } };
   let window;
@@ -57,7 +57,7 @@ function fixture() {
     module, require: name => name === 'electron' ? electron : loadModule(name),
     __dirname: path.dirname(modulePath), AbortController,
   });
-  const assistant = module.exports.makeStudyAssistant({});
+  const assistant = module.exports.makeStudyAssistant(options);
   assistant.setBar(true);
   const invoke = (name, args, senderFrame = window.webContents.mainFrame) =>
     handlers.get('study-assistant:' + name)({ sender: window.webContents, senderFrame }, args);
@@ -93,6 +93,35 @@ test('panel sizing honors work area limits and retains preferred size across com
   await invoke('resize', { reset: true });
   assert.equal(window.bounds.width, 390);
   assert.equal(window.bounds.height, 510);
+});
+
+test('panel text size is validated, can be restored in a fresh assistant, and is isolated from the bar', async () => {
+  let saved = 'corrupt-setting';
+  let writable = true;
+  let writes = 0;
+  const preferences = {
+    readTextSize: () => saved,
+    writeTextSize(value) {
+      if (!writable) return false;
+      saved = value;
+      writes++;
+      return true;
+    },
+  };
+  const { invoke } = fixture(preferences);
+  assert.ok((await invoke('text-size', 'large')).error, 'compact bar cannot change text size');
+  await invoke('expand');
+  assert.equal((await invoke('text-size')).textSize, 'default');
+  assert.ok((await invoke('text-size', { value: 'large' })).error);
+  assert.ok((await invoke('text-size', '400px')).error);
+  assert.equal(writes, 0);
+  assert.equal((await invoke('text-size', 'extra-large')).textSize, 'extra-large');
+  const fresh = fixture(preferences);
+  await fresh.invoke('expand');
+  assert.equal((await fresh.invoke('text-size')).textSize, 'extra-large');
+  writable = false;
+  assert.match((await fresh.invoke('text-size', 'default')).error, /Could not save/);
+  assert.equal((await fresh.invoke('text-size')).textSize, 'extra-large');
 });
 
 test('panel expansion near the screen edge keeps the whole window visible', async () => {

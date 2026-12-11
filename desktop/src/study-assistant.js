@@ -19,6 +19,7 @@ const MIN_PANEL_WIDTH = 350;
 const MIN_PANEL_HEIGHT = 420;
 const DEFAULT_PANEL_WIDTH = 390;
 const PANEL_HEIGHTS = { compact: 510, session: 550, expanded: 620 };
+const TEXT_SIZES = new Set(['default', 'large', 'extra-large']);
 const AUDIO_LIMIT = 2 * 1024 * 1024;
 const IMAGE_LIMIT = 2 * 1024 * 1024;
 const AGENDA_LIMIT = 6;
@@ -56,6 +57,7 @@ function calendarZone(label) {
 function makeStudyAssistant({
   origin, userAgent, openActive, openTutor, openLogin, openCalendar,
   openPlanner = () => {}, openApp = () => {}, hideBar = () => {},
+  readTextSize = () => undefined, writeTextSize = () => false,
 }) {
   let panel;
   let barEnabled = false;
@@ -810,6 +812,15 @@ function makeStudyAssistant({
     if (!['compact', 'session', 'expanded'].includes(layout) || state.layout === layout) return;
     state.layout = layout;
     if (!preferredSize) reposition();
+  });
+  localHandler('text-size', (_state, value) => {
+    if (value === undefined) {
+      const textSize = readTextSize();
+      return { textSize: TEXT_SIZES.has(textSize) ? textSize : 'default' };
+    }
+    if (!TEXT_SIZES.has(value)) return { error: 'Choose a supported text size.' };
+    if (!writeTextSize(value)) return { error: 'Could not save the text size. Try again.' };
+    return { textSize: value };
   });
   localHandler('resize', (state, change) => {
     if (!state.window.isFocused()) return { error: 'Focus Study Assistant to resize it.' };
