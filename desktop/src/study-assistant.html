@@ -68,7 +68,12 @@
   </section>
 
   <section class="agenda" id="today-agenda" aria-labelledby="agenda-date" hidden>
-    <h2 id="agenda-date" tabindex="-1">Today’s schedule</h2>
+    <div class="agenda-heading">
+      <h2 id="agenda-date" tabindex="-1">Today’s schedule</h2>
+      <button id="agenda-refresh" type="button" class="quiet icon-button" aria-label="Refresh today’s schedule" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5m10-1a7 7 0 0 0-12-4m-2 6a7 7 0 0 0 12 4"/></svg>
+      </button>
+    </div>
     <p id="agenda-status" role="status" hidden></p>
     <ul id="agenda-items" tabindex="0" aria-label="Scheduled items" hidden></ul>
     <section id="study-review" aria-labelledby="study-review-heading" hidden>

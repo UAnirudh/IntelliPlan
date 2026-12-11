@@ -27,6 +27,7 @@ let sessionView;
 let sessionBusy = false;
 let sessionClock;
 let agendaGeneration = 0;
+let agendaLoading = false;
 let reviewSelection;
 let moveReady = false;
 
@@ -38,12 +39,17 @@ function feedback(message = '', error = false, signIn = false) {
 
 function escapeAction() {
   if (recording) return 'recording';
-  if (reviewSelection && !sessionBusy) return $('study-move').hidden ? 'review' : 'move';
+  if (!agenda.hidden) {
+    if (sessionBusy) return 'wait';
+    if (reviewSelection) return $('study-move').hidden ? 'review' : 'move';
+    return 'agenda';
+  }
   return 'close';
 }
 
 function updateEscapeHint() {
-  const labels = { recording: 'Cancel recording', review: 'Cancel review', move: 'Cancel move', close: 'Close' };
+  const labels = { recording: 'Cancel recording', review: 'Cancel review', move: 'Cancel move',
+    agenda: 'Back to Ask Plani', wait: 'Session update in progress', close: 'Close' };
   $('escape-action').textContent = labels[escapeAction()];
 }
 
@@ -144,6 +150,13 @@ function updateStudyControls() {
   $('start-study').hidden = Boolean(reviewSelection) || !sessionView?.canStart;
   $('open-active').hidden = Boolean(reviewSelection) ||
     !['running', 'paused', 'next'].includes(sessionView?.kind);
+  agenda.setAttribute('aria-busy', String(agendaLoading));
+  $('show-agenda').disabled = !agenda.hidden && sessionBusy;
+  for (const id of ['agenda-refresh', 'agenda-retry']) {
+    $(id).disabled = agendaLoading || sessionBusy;
+  }
+  $('agenda-refresh').hidden = Boolean(reviewSelection) ||
+    !$('agenda-retry').hidden || !$('agenda-sign-in').hidden;
   for (const review of $('agenda-items').querySelectorAll('button')) review.disabled = sessionBusy;
   updateEscapeHint();
 }
@@ -159,11 +172,10 @@ function agendaStatus(message) {
 }
 
 function resetAgenda() {
-  resetStudyReview();
-  $('agenda-date').textContent = 'Today’s schedule';
   $('agenda-items').replaceChildren();
   for (const id of ['agenda-items', 'agenda-retry', 'agenda-sign-in', 'agenda-planner']) $(id).hidden = true;
   agendaStatus('');
+  resetStudyReview();
 }
 
 function resetStudyReview() {
@@ -282,15 +294,15 @@ function showAgenda(result) {
   });
   $('agenda-items').replaceChildren(...rows);
   $('agenda-items').hidden = !rows.length;
-  updateStudyControls();
   $('agenda-planner').hidden = !result.more;
   agendaStatus(result.incomplete ? 'Some connected calendars could not refresh.' :
     rows.length ? '' : 'Nothing scheduled for today.');
-  updateControls();
 }
 
-async function loadAgenda() {
+async function loadAgenda({ focusHeading = false } = {}) {
   const generation = ++agendaGeneration;
+  agendaLoading = true;
+  if (focusHeading) $('agenda-date').focus();
   resetAgenda();
   agendaStatus('Loading today’s schedule…');
   try {
@@ -298,7 +310,30 @@ async function loadAgenda() {
     if (generation === agendaGeneration) showAgenda(result);
   } catch {
     if (generation === agendaGeneration) showAgenda({ error: 'Could not load today’s schedule.' });
+  } finally {
+    if (generation === agendaGeneration) {
+      agendaLoading = false;
+      updateStudyControls();
+      updateControls();
+    }
   }
+}
+
+function setAgendaOpen(open) {
+  agenda.hidden = !open;
+  $('tutor-panel').hidden = open;
+  $('show-agenda').setAttribute('aria-expanded', String(open));
+  if (open) {
+    loadAgenda({ focusHeading: true });
+  } else {
+    agendaGeneration++;
+    agendaLoading = false;
+    assistant.closeAgenda();
+    $('agenda-date').textContent = 'Today’s schedule';
+    resetAgenda();
+    $('show-agenda').focus();
+  }
+  updateControls();
 }
 
 function showSession(plan) {
@@ -857,27 +892,23 @@ $('confirm-study-move').addEventListener('click', async event => {
   if (!agenda.hidden && result?.refreshAgenda) $('agenda-date').focus();
 });
 $('cancel-study-move').addEventListener('click', cancelMove);
-$('show-agenda').addEventListener('click', () => {
-  agenda.hidden = !agenda.hidden;
-  $('tutor-panel').hidden = !agenda.hidden;
-  $('show-agenda').setAttribute('aria-expanded', String(!agenda.hidden));
-  if (agenda.hidden) {
-    agendaGeneration++;
-    assistant.closeAgenda();
-    resetAgenda();
-  } else {
-    loadAgenda();
-  }
-  updateControls();
+$('show-agenda').addEventListener('click', event => {
+  if (event.isTrusted) setAgendaOpen(agenda.hidden);
 });
-$('agenda-retry').addEventListener('click', loadAgenda);
+for (const id of ['agenda-refresh', 'agenda-retry']) {
+  $(id).addEventListener('click', event => {
+    if (event.isTrusted && !agendaLoading && !sessionBusy && !reviewSelection) {
+      loadAgenda({ focusHeading: true });
+    }
+  });
+}
 $('agenda-sign-in').addEventListener('click', () => assistant.openLogin());
 $('agenda-planner').addEventListener('click', () => assistant.openPlanner());
 $('sign-in').addEventListener('click', () => assistant.openLogin());
 $('study-sign-in').addEventListener('click', () => assistant.openLogin());
 question.addEventListener('input', updateControls);
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape') {
+  if (event.isTrusted && event.key === 'Escape') {
     const action = escapeAction();
     if (action === 'recording') {
       discardRecording('Recording canceled.');
@@ -886,7 +917,9 @@ document.addEventListener('keydown', event => {
       cancelMove();
     } else if (action === 'review') {
       cancelStudyReview();
-    } else {
+    } else if (action === 'agenda') {
+      setAgendaOpen(false);
+    } else if (action === 'close') {
       assistant.close();
     }
   }

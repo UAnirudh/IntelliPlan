@@ -42,6 +42,8 @@ let moveOutcome = 'warning';
 let planState = 'next';
 let finishResponse = 'confirmed';
 let agendaState = 'partial';
+let holdNextAgenda;
+let holdNextReview;
 let calendarZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const agendaRevision = '1'.repeat(64);
 let currentAgendaRevision = agendaRevision;
@@ -92,13 +94,17 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.url === '/api/scheduler/calendar') {
     agendaReads.push(req.method);
-    if (agendaState === 'unavailable') return send(503, { message: 'Synthetic calendar unavailable.' });
-    if (agendaState === 'signed-out') return send(401, { error: 'sign_in_required' });
+    const state = agendaState;
+    const pending = holdNextAgenda;
+    holdNextAgenda = null;
+    await pending;
+    if (state === 'unavailable') return send(503, { message: 'Synthetic calendar unavailable.' });
+    if (state === 'signed-out') return send(401, { error: 'sign_in_required' });
     return send(200, { status: 'ok', date: '2026-12-06', plan_revision: currentAgendaRevision,
       calendar_timezone_label: calendarZone,
       supports_reviewed_move: supportsReviewedMove, move_timezone_label: 'America/Los_Angeles',
       supports_reviewed_reschedule: supportsReviewedReschedule,
-      calendar_unavailable: agendaState === 'partial', items: agendaState === 'empty' ? [] :
+      calendar_unavailable: state === 'partial', items: state === 'empty' ? [] :
         agendaItems.filter(item => !selectedMovedAway || item.id !== selectedStudy.block_id),
       exams: [{ title: 'Synthetic unused exam' }] });
   }
@@ -117,6 +123,9 @@ const server = http.createServer(async (req, res) => {
   });
   if (req.url.startsWith('/api/active/next?')) {
     const selected = new URL(req.url, 'http://localhost').searchParams;
+    const pending = holdNextReview;
+    holdNextReview = null;
+    await pending;
     const matches = selected.get('block_id') === selectedStudy.block_id &&
       selected.get('date') === selectedStudy.date && selected.get('revision') === currentAgendaRevision;
     return send(200, { next: matches ? { ...selectedStudy, plan_revision: currentAgendaRevision } : null,
@@ -237,12 +246,13 @@ async function until(f, description) {
   throw new Error('Timed out waiting for ' + description);
 }
 
-async function click(window, selector) {
+async function click(window, selector, { allowDisabled = false } = {}) {
   window.focus();
   const contents = window.webContents;
   const point = await until(() => contents.executeJavaScript(
     '(async () => { const target = document.querySelector(' + JSON.stringify(selector) + ');' +
-    'if (!document.hasFocus() || !target || target.disabled || target.closest("[hidden]")) return null;' +
+    'if (!document.hasFocus() || !target || (target.disabled && !' + allowDisabled + ')' +
+    ' || target.closest("[hidden]")) return null;' +
     'target.scrollIntoView({ block: "nearest" });' +
     'await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));' +
     'const r = target.getBoundingClientRect();' +
@@ -583,11 +593,15 @@ async function main() {
   const readViewport = () => script(panel, '({ width: innerWidth, height: innerHeight })');
   const normalViewport = await readViewport();
   assert.deepEqual(agendaReads, [], 'opening the panel does not fetch the agenda');
+  await script(panel, 'document.getElementById("show-agenda").click()');
+  assert.deepEqual(agendaReads, [], 'a synthetic click cannot open Today');
+  await script(panel, 'document.getElementById("question").value = "Synthetic unsent draft"');
   await click(panel, '#show-agenda');
   await until(() => shownControl(panel, 'agenda-items'), 'Today agenda populated');
   assert.equal(await shownControl(panel, 'tutor-panel'), false);
   assert.deepEqual(agendaReads, ['GET']);
   assert.match(await readText(panel, '#agenda-date'), /Dec 6/);
+  assert.equal(await script(panel, 'document.activeElement.id'), 'agenda-date');
   const scheduled = await readText(panel, '#agenda-items');
   assert.match(scheduled, /Synthetic moved <b>geometry<\/b>11:30 AM/);
   assert.match(scheduled, /Synthetic completed review.*Completed/);
@@ -602,6 +616,44 @@ async function main() {
   assert.doesNotMatch(JSON.stringify(agenda), /unused|synthetic-class-id/);
   assert.ok(agenda.more && agenda.incomplete);
   await captureForReview(panel, 'study-assistant-today.png');
+
+  const readsBeforeRefresh = agendaReads.length;
+  await script(panel, 'document.getElementById("agenda-refresh").click()');
+  assert.equal(agendaReads.length, readsBeforeRefresh, 'a synthetic click cannot refresh Today');
+  let releaseOldAgenda;
+  holdNextAgenda = new Promise(resolve => { releaseOldAgenda = resolve; });
+  agendaState = 'unavailable';
+  await click(panel, '#agenda-refresh');
+  await until(() => agendaReads.length === readsBeforeRefresh + 1, 'refresh reads the schedule again');
+  assert.equal(await script(panel, 'document.activeElement.id'), 'agenda-date');
+  assert.equal(await script(panel, 'document.getElementById("agenda-refresh").disabled'), true);
+  assert.match(await readText(panel, '#agenda-status'), /Loading today/);
+  assert.equal(await script(panel, 'document.getElementById("today-agenda").getAttribute("aria-busy")'), 'true');
+  await click(panel, '#agenda-refresh', { allowDisabled: true });
+  assert.equal(agendaReads.length, readsBeforeRefresh + 1, 'loading schedule cannot be refreshed twice');
+  panel.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  await until(() => shownControl(panel, 'tutor-panel'), 'Escape returns to Ask Plani');
+  assert.equal(await script(panel, 'document.getElementById("today-agenda").getAttribute("aria-busy")'), 'false');
+  assert.equal(await script(panel, 'document.activeElement.id'), 'show-agenda');
+  assert.equal(await script(panel, 'document.getElementById("question").value'), 'Synthetic unsent draft');
+  await script(panel, 'document.getElementById("question").value = ""');
+  agendaState = 'complete';
+  await click(panel, '#show-agenda');
+  await until(() => shownControl(panel, 'agenda-items'), 'Today reopened before the earlier refresh finished');
+  releaseOldAgenda();
+  await pause(100);
+  assert.equal(await readText(panel, '#agenda-status'), '', 'a late error does not replace the current schedule');
+  assert.equal(await script(panel, 'document.getElementById("today-agenda").getAttribute("aria-busy")'), 'false');
+  assert.equal(await shownControl(panel, 'agenda-retry'), false);
+  assert.equal(await script(panel, 'document.getElementById("agenda-refresh").disabled'), false);
+  assert.equal(await shownControl(panel, 'open-planner'), false, 'Today shows its own Planner link');
+  agendaState = 'unavailable';
+  await click(panel, '#agenda-refresh');
+  await until(() => shownControl(panel, 'agenda-retry'), 'a failed refresh offers retry');
+  assert.equal(await shownControl(panel, 'open-planner'), true, 'the Planner remains reachable after a failed refresh');
+  agendaState = 'complete';
+  await click(panel, '#agenda-retry');
+  await until(() => shownControl(panel, 'agenda-items'), 'successful retry restores Today');
   panel.setBounds({ ...normalBounds, width: 330, height: 420 });
   await pause(150);
   assert.equal(await script(panel, 'document.body.scrollWidth <= document.body.clientWidth'), true);
@@ -627,14 +679,18 @@ async function main() {
   await click(panel, '#show-agenda');
   await until(() => shownControl(panel, 'agenda-retry'), 'Today agenda retry');
   assert.equal(await readText(panel, '#agenda-status'), 'Synthetic calendar unavailable.');
+  assert.equal(await shownControl(panel, 'agenda-refresh'), false);
   agendaState = 'empty';
   await click(panel, '#agenda-retry');
   await until(async () => (await readText(panel, '#agenda-status')) === 'Nothing scheduled for today.', 'Today agenda empty');
+  assert.equal(await script(panel, 'document.activeElement.id'), 'agenda-date');
+  assert.equal(await shownControl(panel, 'agenda-refresh'), true);
   await click(panel, '#show-agenda');
   agendaState = 'signed-out';
   await click(panel, '#show-agenda');
   await until(() => shownControl(panel, 'agenda-sign-in'), 'Today agenda sign-in');
   assert.equal(await shownControl(panel, 'agenda-retry'), false);
+  assert.equal(await shownControl(panel, 'agenda-refresh'), false);
   await click(panel, '#show-agenda');
   await until(async () => !(await shownControl(panel, 'today-agenda')), 'close Today');
   assert.equal(await shownControl(panel, 'tutor-panel'), true);
@@ -983,13 +1039,24 @@ async function main() {
     assert.equal(await readText(reviewPanel, '#escape-action'), 'Cancel review');
   };
   supportsAtomicStart = false;
-  await reviewSelected();
+  let releaseReview;
+  holdNextReview = new Promise(resolve => { releaseReview = resolve; });
+  const pendingReview = reviewSelected();
+  await until(() => !holdNextReview, 'selected review request is pending');
+  assert.equal(await script(reviewPanel, 'document.getElementById("agenda-refresh").disabled'), true);
+  await click(reviewPanel, '#show-agenda', { allowDisabled: true });
+  reviewPanel.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  assert.equal(await shownControl(reviewPanel, 'today-agenda'), true, 'pending review keeps Today open');
+  releaseReview();
+  await pendingReview;
+  assert.equal(await shownControl(reviewPanel, 'agenda-refresh'), false);
   assert.equal(await shownControl(reviewPanel, 'start-reviewed-study'), false, 'unsupported server hides Start');
   assert.equal(await shownControl(reviewPanel, 'begin-study-move'), false, 'unsupported server hides Reschedule');
   reviewPanel.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
   await until(async () => !(await shownControl(reviewPanel, 'study-review')), 'Escape cancels selected review');
   assert.equal(await script(reviewPanel, 'document.activeElement.classList.contains("agenda-review")'), true);
-  assert.equal(await readText(reviewPanel, '#escape-action'), 'Close');
+  assert.equal(await readText(reviewPanel, '#escape-action'), 'Back to Ask Plani');
+  assert.equal(await shownControl(reviewPanel, 'agenda-refresh'), true);
   assert.equal(await shownControl(reviewPanel, 'open-active'), true);
   await reviewSelected();
   await click(reviewPanel, '#cancel-study-review');

@@ -148,6 +148,10 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
 #study-status[data-error="true"] { color: var(--alert); }
 
 .agenda { background: var(--surface); }
+.agenda-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.agenda-heading h2 { overflow-wrap: anywhere; }
+#agenda-refresh { color: var(--muted); }
+#agenda-refresh:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #study-review { display: grid; gap: 6px; overflow-wrap: anywhere; }
 #study-review-heading { font-size: .9rem; }
 #study-review-info, #study-move-zone, #study-move-scope, #study-move-status { font-size: .88rem; }
