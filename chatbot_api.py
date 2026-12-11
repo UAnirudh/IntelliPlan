@@ -2205,6 +2205,24 @@ def _monitored_frame_moderate(messages, output=None):
     return classify(messages, output=output, allowed_terms=_approved_safety_terms(), groq_only=True)
 
 
+def _monitored_frame_gate():
+    if os.getenv('PLANI_MONITORED_FRAME_VISION') != '1':
+        return _monitored_frame_response(404, error='feature_unavailable')
+    if (os.getenv('PLANI_MONITORED_FRAME_PROVIDER') != 'groq'
+            or os.getenv('PLANI_MONITORED_FRAME_GROQ_RETENTION_APPROVED') != '1'):
+        return _monitored_frame_response(503, error='provider_unavailable')
+    if request.headers.get('Origin') != request.host_url.rstrip('/'):
+        return _monitored_frame_response(403, error='same_origin_required')
+    return _monitored_frame_access()
+
+
+@chatbot_bp.get('/api/tutor/monitoring-frame')
+def tutor_monitoring_frame_status():
+    """Expose eligibility without receiving a question or image."""
+    denied = _monitored_frame_gate()
+    return denied if denied else _monitored_frame_response(available=True, provider='groq')
+
+
 @chatbot_bp.post('/api/tutor/monitoring-frame')
 def tutor_monitoring_frame():
     """Answer one explicitly shared frame without history, account context, or tools."""
@@ -2214,14 +2232,7 @@ def tutor_monitoring_frame():
     from intelliplan.learning.photo_study import prepare_image
     from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 
-    if os.getenv('PLANI_MONITORED_FRAME_VISION') != '1':
-        return _monitored_frame_response(404, error='feature_unavailable')
-    if (os.getenv('PLANI_MONITORED_FRAME_PROVIDER') != 'groq'
-            or os.getenv('PLANI_MONITORED_FRAME_GROQ_RETENTION_APPROVED') != '1'):
-        return _monitored_frame_response(503, error='provider_unavailable')
-    if request.headers.get('Origin') != request.host_url.rstrip('/'):
-        return _monitored_frame_response(403, error='same_origin_required')
-    denied = _monitored_frame_access()
+    denied = _monitored_frame_gate()
     if denied:
         return denied
 

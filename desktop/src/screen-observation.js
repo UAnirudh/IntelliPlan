@@ -8,16 +8,32 @@ const { pathToFileURL } = require('node:url');
 const PAGE = path.join(__dirname, 'screen-observation.html');
 const PAGE_URL = pathToFileURL(PAGE).href;
 const TITLE = 'Plani Screen Monitoring';
+const LOCAL_PLANI_PAGES = new Set([PAGE_URL, ...[
+  'study-assistant.html', 'study-assistant-bar.html', 'plani-setup.html',
+].map(file => pathToFileURL(path.join(__dirname, file)).href)]);
 const AUTH_COOKIES = new Set(['session', 'remember_token']);
+const CLOUD_ROUTE = '/api/tutor/monitoring-frame';
+const MAX_FRAME_BASE64 = 512 * 1024;
+const CLOUD_ERRORS = new Map([
+  ['feature_unavailable', 'Screen tutoring is unavailable on this server.'],
+  ['sign_in_required', 'Sign in again to ask about your screen.'],
+  ['ai_consent_required', 'Your account needs AI personalization and age eligibility to use screen tutoring.'],
+  ['school_policy_block', 'Your school settings restrict screen tutoring.'],
+  ['provider_restricted', 'Your account policy restricts Groq processing.'],
+  ['provider_unavailable', 'Groq processing is unavailable for screen tutoring.'],
+]);
 const sourceOptions = {
   types: ['window', 'screen'], thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false,
 };
 
-function availableSources() {
+async function availableSources() {
   const timeout = AbortSignal.timeout(4_000);
-  return Promise.race([desktopCapturer.getSources(sourceOptions), new Promise((_, reject) => {
+  const sources = await Promise.race([desktopCapturer.getSources(sourceOptions), new Promise((_, reject) => {
     timeout.addEventListener('abort', () => reject(timeout.reason), { once: true });
   })]);
+  const localIds = new Set(BrowserWindow.getAllWindows().filter(window =>
+    LOCAL_PLANI_PAGES.has(window.webContents.getURL())).map(window => window.getMediaSourceId()));
+  return sources.filter(source => !localIds.has(source.id));
 }
 
 function makeScreenObservation({ origin, checkPermission }) {
@@ -25,6 +41,41 @@ function makeScreenObservation({ origin, checkPermission }) {
 
   function stop() {
     if (current && !current.window.isDestroyed()) current.window.destroy();
+  }
+
+  function endCapture(state) {
+    state.activeSource?.cloud?.controller.abort();
+    state.activeSource?.controller.abort();
+    state.activeSource = null;
+    state.grant = null;
+  }
+
+  async function cloudRequest(state, capture, signal, body) {
+    const target = state.target;
+    const secure = target.protocol === 'https:' || (target.protocol === 'http:' &&
+      ['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname));
+    if (!secure || new URL(origin()).origin !== target.origin) return {};
+    const lifecycle = AbortSignal.any([state.signal, capture.controller.signal, signal,
+      AbortSignal.timeout(body ? 60_000 : 8_000)]);
+    if (lifecycle.aborted) return {};
+    try {
+      const headers = { Accept: 'application/json', Origin: target.origin };
+      if (body) headers['Content-Type'] = 'application/json';
+      const response = await session.defaultSession.fetch(new URL(CLOUD_ROUTE, target.origin).href, {
+        method: body ? 'POST' : 'GET', credentials: 'include', redirect: 'error',
+        headers, cache: 'no-store', signal: lifecycle,
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      const result = await response.json();
+      if (lifecycle.aborted) return {};
+      if (!response.ok) return { error: CLOUD_ERRORS.get(result?.error) || 'Screen tutoring is temporarily unavailable.' };
+      return {
+        available: result?.available === true && result.provider === 'groq',
+        reply: typeof result?.reply === 'string' && result.reply.length <= 6000 ? result.reply.trim() : '',
+      };
+    } catch {
+      return lifecycle.aborted ? {} : { error: 'Could not reach screen tutoring. Try again.' };
+    }
   }
 
   function handler(name, action) {
@@ -60,7 +111,7 @@ function makeScreenObservation({ origin, checkPermission }) {
       const sources = await availableSources();
       if (state.activeSource !== activeSource || state.signal.aborted) return;
       if (!sources.some(source => source.id === activeSource.id)) {
-        state.activeSource = null;
+        endCapture(state);
         state.window.webContents.send('screen-observation:ended', 'The selected window or display is unavailable.');
         return;
       }
@@ -80,9 +131,11 @@ function makeScreenObservation({ origin, checkPermission }) {
       return {};
     }
     const lifecycle = new AbortController();
-    const host = new URL(origin()).hostname;
+    const target = new URL(origin());
+    const host = target.hostname;
     const window = new BrowserWindow({
-      title: TITLE, width: 385, height: 360, show: false, resizable: false, minimizable: false,
+      title: TITLE, width: 385, height: 380, minWidth: 300, minHeight: 260,
+      show: false, resizable: true, minimizable: false,
       maximizable: false, fullscreenable: false, alwaysOnTop: true,
       webPreferences: {
         preload: path.join(__dirname, 'screen-observation-preload.js'),
@@ -90,7 +143,7 @@ function makeScreenObservation({ origin, checkPermission }) {
         sandbox: true, devTools: false, backgroundThrottling: false,
       },
     });
-    const state = { window, signal: lifecycle.signal, sources: new Map(), checkedAt: 0 };
+    const state = { window, target, signal: lifecycle.signal, sources: new Map(), checkedAt: 0 };
     const closeWindow = () => { if (current === state) stop(); };
     const contents = window.webContents;
     current = state;
@@ -110,6 +163,7 @@ function makeScreenObservation({ origin, checkPermission }) {
     const timer = setInterval(() => void watch(state), 3_000);
     window.once('closed', () => {
       lifecycle.abort();
+      endCapture(state);
       clearInterval(timer);
       authCookies.removeListener('changed', onCookieChange);
       if (current === state) current = null;
@@ -129,7 +183,10 @@ function makeScreenObservation({ origin, checkPermission }) {
       const approved = grant && Date.now() < grant.expires && request.frame === contents.mainFrame &&
         request.frame.url === PAGE_URL && request.userGesture && request.videoRequested &&
         !request.audioRequested && window.isVisible() && window.isFocused();
-      state.activeSource = approved ? { id: grant.source.id } : null;
+      if (approved) {
+        endCapture(state);
+        state.activeSource = { id: grant.source.id, controller: new AbortController() };
+      }
       callback(approved ? { video: grant.source } : {});
     });
     window.loadFile(PAGE).then(() => {
@@ -161,12 +218,61 @@ function makeScreenObservation({ origin, checkPermission }) {
     state.grant = { source, expires: Date.now() + 5_000 };
     return { allowed: true };
   });
-  handler('pause', state => {
-    state.grant = null;
-    state.activeSource = null;
-  });
+  handler('pause', endCapture);
   handler('refresh-permission', async state => ({ allowed: (await refreshPermission(state)).allowed === true }));
   handler('stop', stop);
+  handler('cloud-status', async state => {
+    const capture = state.activeSource;
+    if (!capture || !state.window.isVisible()) return {};
+    if (!capture.id.startsWith('window:')) return { error: 'Choose a window to use screen tutoring. Display monitoring stays on this device.' };
+    const result = await cloudRequest(state, capture, capture.controller.signal);
+    return state.activeSource === capture ? result : {};
+  });
+  handler('cloud-consent', async (state, allowed) => {
+    const capture = state.activeSource;
+    if (!capture?.id.startsWith('window:') || typeof allowed !== 'boolean') return {};
+    capture.cloud?.controller.abort();
+    capture.cloud = null;
+    if (!allowed || !state.window.isFocused() || !state.window.isVisible()) return {};
+    const cloud = { controller: new AbortController(), allowed: false };
+    capture.cloud = cloud;
+    const result = await cloudRequest(state, capture, cloud.controller.signal);
+    if (capture.cloud !== cloud || state.activeSource !== capture || state.signal.aborted) return {};
+    cloud.allowed = result.available === true;
+    return { allowed: cloud.allowed, error: result.error };
+  });
+  handler('ask-screen', async (state, input) => {
+    const capture = state.activeSource;
+    const cloud = capture?.cloud;
+    if (!cloud?.allowed || cloud.pending || !state.window.isFocused() || !state.window.isVisible()) {
+      return { error: 'Enable cloud sharing for this source, then ask about the screen.' };
+    }
+    const question = typeof input?.question === 'string' && input.question.length <= 4000 ? input.question.trim() : '';
+    const image = input?.image;
+    if (!question || typeof image !== 'string' || image.length > MAX_FRAME_BASE64 ||
+        !/^\/9j\/[A-Za-z0-9+/]+=*$/.test(image)) return { error: 'A current screen frame and question are required.' };
+    cloud.pending = true;
+    try {
+      // Inspect source availability before transmitting any pixels.
+      const sources = await availableSources();
+      if (cloud.controller.signal.aborted || state.signal.aborted || state.activeSource !== capture) return {};
+      if (!sources.some(source => source.id === capture.id)) {
+        endCapture(state);
+        state.window.webContents.send('screen-observation:ended', 'The selected window or display is unavailable.');
+        return {};
+      }
+      const permission = await cloudRequest(state, capture, cloud.controller.signal);
+      if (cloud.controller.signal.aborted || state.activeSource !== capture) return {};
+      if (!permission.available) return { error: permission.error || 'Screen tutoring is unavailable for this source.' };
+      const result = await cloudRequest(state, capture, cloud.controller.signal, {
+        question, image_b64: image, image_mime: 'image/jpeg', share_frame: true,
+      });
+      if (cloud.controller.signal.aborted || state.activeSource !== capture) return {};
+      return result.reply ? { reply: result.reply } : { error: result.error || 'Screen tutoring did not return a reply.' };
+    } finally {
+      cloud.pending = false;
+    }
+  });
 
   return { open, stop };
 }

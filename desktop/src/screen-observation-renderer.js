@@ -15,6 +15,11 @@ let captureGeneration = 0;
 let pending = false;
 let paused = false;
 let loading = false;
+let frameSampledAt = -Infinity;
+let cloudGeneration = 0;
+let cloudAllowed = false;
+let checkingCloudConsent = false;
+let asking = false;
 
 function title(message) {
   $('status').textContent = message;
@@ -28,10 +33,27 @@ function controls() {
   $('start').textContent = paused ? 'Resume monitoring' : 'Start monitoring';
   $('pause').hidden = !pending && !capturing;
   $('stop').textContent = capturing || pending || paused ? 'Stop monitoring' : 'Close';
+  $('ask-screen').disabled = !capturing || pending || !cloudAllowed || asking || !$('screen-draft').value.trim();
+  $('cloud-progress').hidden = !asking;
+  $('cloud-progress').textContent = asking ? 'Sharing one frame for Groq processing…' : '';
+}
+
+function clearCloudReply() {
+  $('screen-reply').textContent = '';
+  $('screen-reply').hidden = true;
 }
 
 function release() {
   captureGeneration++;
+  cloudGeneration++;
+  cloudAllowed = checkingCloudConsent = asking = false;
+  $('cloud-consent').checked = false;
+  $('cloud-consent').disabled = false;
+  $('screen-tutor').hidden = true;
+  $('cloud-unavailable').textContent = '';
+  $('cloud-unavailable').hidden = true;
+  $('cloud-message').textContent = '';
+  clearCloudReply();
   pending = false;
   clearInterval(sampler);
   for (const track of stream?.getTracks() || []) track.stop();
@@ -39,6 +61,7 @@ function release() {
   video.srcObject = null;
   frame.width = 0;
   frame.height = 0;
+  frameSampledAt = -Infinity;
 }
 
 function pause(message = '') {
@@ -63,6 +86,94 @@ function sample() {
     frame.height = sampleHeight;
   }
   frame.getContext('2d').drawImage(video, 0, 0, sampleWidth, sampleHeight);
+  frameSampledAt = performance.now();
+}
+
+async function showCloudCapability(generation) {
+  try {
+    const result = await bridge.cloudStatus();
+    if (generation !== captureGeneration) return;
+    $('screen-tutor').hidden = result.available !== true;
+    $('cloud-unavailable').textContent = result.error || '';
+    $('cloud-unavailable').hidden = !result.error;
+  } catch {
+    // Local monitoring remains available.
+  }
+}
+
+async function setCloudConsent(event) {
+  if (!event.isTrusted || !stream || pending) return;
+  const allowed = event.target.checked;
+  const wasAsking = asking;
+  const generation = ++cloudGeneration;
+  cloudAllowed = asking = false;
+  checkingCloudConsent = allowed;
+  $('cloud-message').textContent = allowed ? 'Checking account permission…' :
+    wasAsking ? 'Sharing canceled. Groq may already have received the frame.' : 'Cloud sharing is off.';
+  clearCloudReply();
+  controls();
+  try {
+    const result = await bridge.cloudConsent(allowed);
+    if (generation !== cloudGeneration || !allowed) return;
+    cloudAllowed = result.allowed === true;
+    $('cloud-message').textContent = cloudAllowed ? 'Sharing is on for questions you send.' :
+      result.error || 'Could not enable sharing. Try again.';
+  } catch {
+    if (generation === cloudGeneration) $('cloud-message').textContent = 'Could not update sharing. Try again.';
+  } finally {
+    if (generation === cloudGeneration) {
+      checkingCloudConsent = false;
+      $('cloud-consent').checked = cloudAllowed;
+      controls();
+    }
+  }
+}
+
+function captureCloudFrame() {
+  const track = stream?.getVideoTracks()[0];
+  if (track?.readyState !== 'live' || track.muted || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+      performance.now() - frameSampledAt > 3_500) throw new Error('Current screen frame unavailable');
+  const upload = document.createElement('canvas');
+  const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
+  upload.width = Math.max(1, Math.round(video.videoWidth * scale));
+  upload.height = Math.max(1, Math.round(video.videoHeight * scale));
+  try {
+    upload.getContext('2d').drawImage(video, 0, 0, upload.width, upload.height);
+    return upload.toDataURL('image/jpeg', .82).slice('data:image/jpeg;base64,'.length);
+  } finally {
+    upload.width = upload.height = 0;
+  }
+}
+
+async function askAboutScreen(event) {
+  event.preventDefault();
+  if (!event.isTrusted || $('ask-screen').disabled || checkingCloudConsent || document.hidden) return;
+  const draft = $('screen-draft');
+  const question = draft.value.trim();
+  const generation = cloudGeneration;
+  asking = true;
+  $('cloud-message').textContent = '';
+  clearCloudReply();
+  controls();
+  try {
+    const result = await bridge.askScreen(question, captureCloudFrame());
+    if (generation !== cloudGeneration) return;
+    if (!result.reply) {
+      $('cloud-message').textContent = result.error || 'Could not complete your question. Try again.';
+      return;
+    }
+    $('screen-reply').textContent = result.reply;
+    $('screen-reply').hidden = false;
+    if (draft.value.trim() === question) draft.value = '';
+  } catch {
+    if (generation === cloudGeneration) $('cloud-message').textContent =
+      'Could not use the current screen frame. Check the source and try again.';
+  } finally {
+    if (generation === cloudGeneration) {
+      asking = false;
+      controls();
+    }
+  }
 }
 
 async function loadSources() {
@@ -140,6 +251,7 @@ async function start() {
     $('message').textContent = $('source').selectedOptions[0].textContent;
     controls();
     $('pause').focus();
+    void showCloudCapability(generation);
   } catch {
     if (generation === captureGeneration) pause('Screen capture could not start. Check permissions or choose another source.');
   }
@@ -149,6 +261,10 @@ $('start').addEventListener('click', event => { if (event.isTrusted) void start(
 $('pause').addEventListener('click', event => { if (event.isTrusted) pause(); });
 $('refresh').addEventListener('click', event => { if (event.isTrusted) void loadSources(); });
 $('source').addEventListener('change', controls);
+$('cloud-consent').addEventListener('change', event => void setCloudConsent(event));
+$('screen-question').addEventListener('submit', event => event.preventDefault());
+$('ask-screen').addEventListener('click', event => void askAboutScreen(event));
+$('screen-draft').addEventListener('input', controls);
 $('stop').addEventListener('click', event => {
   if (!event.isTrusted) return;
   release();

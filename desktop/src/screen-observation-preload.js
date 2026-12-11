@@ -8,5 +8,8 @@ contextBridge.exposeInMainWorld('screenObservation', {
   pause: () => invoke('pause'),
   refreshPermission: () => invoke('refresh-permission'),
   stop: () => invoke('stop'),
+  cloudStatus: () => invoke('cloud-status'),
+  cloudConsent: allowed => invoke('cloud-consent', allowed),
+  askScreen: (question, image) => invoke('ask-screen', { question, image }),
   onEnded: callback => ipcRenderer.on('screen-observation:ended', (_event, message) => callback(message)),
 });

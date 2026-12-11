@@ -668,6 +668,19 @@ def test_monitoring_frame_requires_activation_origin_and_consent(client, monkeyp
     assert response.status_code == 503 and response.json['error'] == 'provider_unavailable'
 
 
+def test_monitoring_frame_capability_checks_policy_without_provider(client, monkeypatch, monitoring_frame):
+    monkeypatch.setattr(chatbot_api, 'ai_vision', lambda **kwargs: pytest.fail('Provider was reached'))
+    monkeypatch.setattr(chatbot_api, '_monitored_frame_moderate', lambda *args: pytest.fail('Moderation was reached'))
+    _sign_in(client, consent=True)
+    response = client.get(_MONITORING_FRAME, headers=_MONITORING_ORIGIN)
+    assert response.status_code == 200
+    assert response.json == {'available': True, 'provider': 'groq'}
+    assert response.headers['Cache-Control'] == 'no-store, private'
+    assert client.get(_MONITORING_FRAME).status_code == 403
+    monkeypatch.delenv('PLANI_MONITORED_FRAME_VISION')
+    assert client.get(_MONITORING_FRAME, headers=_MONITORING_ORIGIN).status_code == 404
+
+
 @pytest.mark.parametrize(('invalid', 'status', 'error'), [
     ({'question': '   '}, 400, 'question_required'),
     ({'share_frame': 1}, 403, 'frame_sharing_required'),

@@ -41,6 +41,9 @@ let selectedMovedAway = false;
 let moveOutcome = 'warning';
 let planState = 'next';
 let monitoringAllowed = false;
+let monitoringFrameAvailable = false;
+let heldMonitoringReply;
+const monitoringFrames = [];
 let finishResponse = 'confirmed';
 let agendaState = 'partial';
 let holdNextAgenda;
@@ -115,6 +118,11 @@ const server = http.createServer(async (req, res) => {
     return send(200, { session: active, supports_atomic_start: supportsAtomicStart });
   }
   if (req.url === '/api/active/focus-permission') return send(200, { allowed: monitoringAllowed });
+  if (req.url === '/api/tutor/monitoring-frame' && req.method === 'GET') {
+    if (req.headers.origin !== 'http://' + req.headers.host) return send(403, { error: 'same_origin_required' });
+    return monitoringFrameAvailable ? send(200, { available: true, provider: 'groq' }) :
+      send(404, { error: 'feature_unavailable' });
+  }
   if (req.url === '/api/active/next' && (planState === 'empty' || planState === 'done')) {
     return send(200, { all_done: planState === 'done' });
   }
@@ -157,6 +165,20 @@ const server = http.createServer(async (req, res) => {
     return send(200, { text: 'Explain the synthetic parabola.' });
   }
   const body = JSON.parse(raw.toString('utf8'));
+  if (req.url === '/api/tutor/monitoring-frame') {
+    if (req.headers.origin !== 'http://' + req.headers.host) return send(403, { error: 'same_origin_required' });
+    monitoringFrames.push(body);
+    if (heldMonitoringReply) {
+      const hold = heldMonitoringReply;
+      heldMonitoringReply = undefined;
+      await new Promise(resolve => {
+        hold.release = resolve;
+        res.once('close', () => { hold.aborted = !res.writableFinished; resolve(); });
+      });
+      if (res.destroyed) return;
+    }
+    return send(200, { reply: 'What operation would you try on both sides?' });
+  }
   if (req.url === '/api/today/timeline/move') {
     moveRequests.push(body);
     if (body.expected_plan_revision !== currentAgendaRevision || moveOutcome === 'stale') {
@@ -672,6 +694,7 @@ async function main() {
     }
     const fixture = await openFixture();
     const indicator = await openIndicator(fixture);
+    assert.equal(indicator.isContentProtected(), false, 'the monitoring indicator is visible in capture');
     await until(async () => /unavailable for this account/.test(await readText(indicator, '#message')),
       'server policy denies capture before source listing');
     assert.equal(await script(indicator, 'Boolean(stream)'), false);
@@ -686,10 +709,17 @@ async function main() {
     const expectActive = monitor => until(() => script(monitor, 'Boolean(stream && frame.width && frame.height && ' +
       'document.getElementById("status").textContent === "Screen monitoring active")'), 'scoped native screen capture');
     await selectFixture(indicator);
+    assert.equal(await script(indicator, 'Array.from(document.getElementById("source").options)' +
+      '.some(option => /Plani Screen Monitoring|IntelliPlan Study Assistant|Plani setup/.test(option.textContent))'), false);
     await script(indicator, 'document.getElementById("start").click()');
     assert.equal(await readText(indicator, '#status'), 'Monitoring off');
     await click(indicator, '#start');
     await expectActive(indicator);
+    await until(async () => /unavailable on this server/.test(await readText(indicator, '#cloud-unavailable')),
+      'disabled route shows frame-free availability result');
+    assert.equal(await shownControl(indicator, 'screen-tutor'), false);
+    assert.equal((await script(indicator, 'screenObservation.askScreen("Synthetic test", "/9j/AAAA")')).reply, undefined);
+    assert.equal(monitoringFrames.length, 0, 'disabled capability never receives screen content');
     assert.equal(await script(indicator, 'stream.getAudioTracks().length'), 0);
     assert.equal(await script(indicator, 'Math.max(frame.width, frame.height) <= 320'), true);
     fixture.focus();
@@ -701,8 +731,48 @@ async function main() {
     await click(indicator, '#pause');
     assert.equal(await readText(indicator, '#status'), 'Monitoring paused');
     assert.equal(await script(indicator, 'observedTrack.readyState === "ended" && frame.width === 0 && frame.height === 0'), true);
+    monitoringFrameAvailable = true;
     await click(indicator, '#start');
     await until(async () => (await readText(indicator, '#status')) === 'Screen monitoring active', 'explicit resume');
+    await until(() => shownControl(indicator, 'screen-tutor'), 'eligible screen tutor controls');
+    const writeDraft = (monitor, value) => script(monitor, '(() => {const draft = document.getElementById("screen-draft");' +
+      'draft.value = ' + JSON.stringify(value) + '; draft.dispatchEvent(new Event("input")); })()');
+    const enableSharing = async monitor => {
+      await click(monitor, '#cloud-consent');
+      await until(async () => /Sharing is on/.test(await readText(monitor, '#cloud-message')), 'explicit cloud consent');
+    };
+    await writeDraft(indicator, 'How can I start solving this synthetic problem?');
+    assert.equal(await script(indicator, 'document.getElementById("ask-screen").disabled'), true);
+    await enableSharing(indicator);
+    await script(indicator, 'document.getElementById("screen-question").requestSubmit()');
+    assert.equal(monitoringFrames.length, 0, 'opting in and scripted submit send nothing');
+    monitoringFrameAvailable = false;
+    await click(indicator, '#ask-screen');
+    await until(async () => /unavailable on this server/.test(await readText(indicator, '#cloud-message')),
+      'policy is rechecked before each send');
+    assert.equal(monitoringFrames.length, 0, 'loss of capability after opt-in never receives frame bytes');
+    monitoringFrameAvailable = true;
+    await click(indicator, '#ask-screen');
+    await until(() => shownControl(indicator, 'screen-reply'), 'screen tutor response');
+    assert.equal(monitoringFrames.length, 1);
+    assert.deepEqual(Object.keys(monitoringFrames[0]).sort(), ['image_b64', 'image_mime', 'question', 'share_frame']);
+    assert.equal(monitoringFrames[0].share_frame, true);
+    assert.equal(monitoringFrames[0].question, 'How can I start solving this synthetic problem?');
+    assert.equal(monitoringFrames[0].image_mime, 'image/jpeg');
+    const frameSize = nativeImage.createFromBuffer(Buffer.from(monitoringFrames[0].image_b64, 'base64')).getSize();
+    assert.ok(frameSize.width > 0 && frameSize.height > 0 && Math.max(frameSize.width, frameSize.height) <= 960);
+    const heldReply = {};
+    heldMonitoringReply = heldReply;
+    await writeDraft(indicator, 'Help me reason through my next step.');
+    await click(indicator, '#ask-screen');
+    await until(() => heldReply.release, 'synthetic Groq response pending');
+    assert.match(await readText(indicator, '#cloud-progress'), /Groq processing/);
+    await click(indicator, '#cloud-consent');
+    await until(() => heldReply.aborted, 'revocation cancels the in-flight frame request');
+    assert.equal(await script(indicator, 'document.getElementById("screen-draft").value'), 'Help me reason through my next step.');
+    assert.equal(await shownControl(indicator, 'screen-reply'), false, 'a canceled response is discarded');
+    assert.equal(await shownControl(indicator, 'cloud-progress'), false);
+    assert.equal(monitoringFrames.length, 2);
     fixture.destroy();
     await until(async () => (await readText(indicator, '#status')) === 'Monitoring paused', 'source loss');
     assert.equal(await script(indicator, 'Boolean(stream)'), false);
@@ -711,8 +781,16 @@ async function main() {
     await selectFixture(indicator);
     await click(indicator, '#start');
     await expectActive(indicator);
+    await until(() => shownControl(indicator, 'screen-tutor'), 'eligible new source');
+    assert.equal(await script(indicator, 'document.getElementById("cloud-consent").checked'), false);
+    await enableSharing(indicator);
+    const logoutReply = {};
+    heldMonitoringReply = logoutReply;
+    await click(indicator, '#ask-screen');
+    await until(() => logoutReply.release, 'frame request before account cookie removal');
     await session.defaultSession.cookies.remove(origin, 'session');
     await until(() => indicator.isDestroyed(), 'logout during capture closes the indicator');
+    await until(() => logoutReply.aborted, 'logout cancels frame request in flight');
 
     await session.defaultSession.cookies.set(syntheticAuth);
     const secondIndicator = await openIndicator(newFixture);
@@ -723,7 +801,7 @@ async function main() {
     assert.equal(secondIndicator.isDestroyed(), true, 'suspend destroys the capture renderer immediately');
     newFixture.destroy();
     assert.equal(received.length, 0, 'observation never sends frames or audio to tutor routes');
-    console.log('PASS Windows monitoring consent, indicator, local frame bounds, pause/resume, source loss and auth teardown');
+    console.log('PASS Windows monitoring consent, local frames, explicit Groq sharing, revocation and logout cancellation');
     tray.destroy();
     return;
   }

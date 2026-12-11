@@ -16,10 +16,11 @@
       <button id="pause" type="button" hidden>Pause</button>
       <button id="stop" type="button">Close</button>
     </div>
+    <span id="cloud-progress" role="status" hidden></span>
   </header>
   <main>
     <p id="scope">Choose a window or display. Monitoring can include private messages, notifications, or passwords in that source. Close sensitive content or pause monitoring before opening it.</p>
-    <p>Frames stay in memory on this device. This mode captures no audio and sends no screen content. Tutoring and proactive suggestions do not use these frames yet.</p>
+    <p>Monitoring keeps frames in memory on this device and captures no audio. Cloud sharing requires your permission and a question you choose to send.</p>
     <label for="source">Window or display</label>
     <select id="source" aria-describedby="scope" disabled></select>
     <div class="actions">
@@ -27,6 +28,20 @@
       <button id="refresh" type="button">Refresh sources</button>
     </div>
     <p id="message" role="status"></p>
+    <p id="cloud-unavailable" class="muted" role="status" hidden></p>
+    <section id="screen-tutor" aria-labelledby="screen-tutor-title" hidden>
+      <h2 id="screen-tutor-title">Ask about your screen</h2>
+      <p id="cloud-disclosure">Each question you send includes one current frame from the selected source. IntelliPlan uses Groq to process the question and frame. Groq’s retention period is unverified here. Turn off sharing or pause to cancel, though a frame already received may still be processed.</p>
+      <label class="consent"><input id="cloud-consent" type="checkbox" aria-describedby="cloud-disclosure"> Allow cloud sharing for this monitoring session</label>
+      <p class="muted">Pause, Stop or a source change resets this permission.</p>
+      <form id="screen-question">
+        <label for="screen-draft">Your question</label>
+        <textarea id="screen-draft" rows="2" maxlength="4000" placeholder="What should I try next?" required></textarea>
+        <button id="ask-screen" type="button" disabled>Ask about screen</button>
+      </form>
+      <p id="cloud-message" role="status"></p>
+      <p id="screen-reply" role="status" hidden></p>
+    </section>
   </main>
 </body>
 </html>
