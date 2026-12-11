@@ -44,6 +44,7 @@ function fixture(options = {}) {
   }
   const electron = {
     BrowserWindow: Window,
+    session: { defaultSession: { cookies: new EventEmitter() } },
     ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
     screen: {
       getAllDisplays: () => [display],

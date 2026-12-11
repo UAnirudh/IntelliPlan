@@ -8,8 +8,13 @@ const startupStatus = byId('startup-status');
 const signIn = byId('sign-in');
 const refresh = byId('refresh');
 const finish = byId('finish');
+const scheduledMode = byId('scheduled-mode');
+const scheduledStatus = byId('scheduled-status');
+const saveScheduledMode = byId('save-scheduled-mode');
 let statusRequest = 0;
 let updatingStartup = false;
+let scheduledSetting;
+let savingScheduledMode = false;
 
 function showFeedback(message = '') {
   const feedback = byId('feedback');
@@ -40,7 +45,7 @@ function showStartup(state) {
 }
 
 async function refreshStatus() {
-  if (updatingStartup) return;
+  if (updatingStartup || savingScheduledMode) return;
   const request = ++statusRequest;
   showAccount('checking');
   try {
@@ -48,12 +53,67 @@ async function refreshStatus() {
     if (request !== statusRequest) return;
     showAccount(result.account || 'unavailable');
     showStartup(result.startup);
+    void refreshScheduledMode(result.account, request);
   } catch {
     if (request !== statusRequest) return;
     showAccount('unavailable');
     showStartup();
+    showScheduledMode(undefined, 'Sign in to manage scheduled study starts.');
   }
 }
+
+function showScheduledMode(setting, message) {
+  scheduledSetting = setting;
+  scheduledMode.value = setting?.mode || 'ask';
+  scheduledMode.options[1].disabled = setting?.available !== true;
+  scheduledMode.disabled = !setting || (!setting.available && setting.mode !== 'auto');
+  saveScheduledMode.disabled = true;
+  scheduledStatus.textContent = message || (setting?.available
+    ? (setting.mode === 'auto' ? 'Automatic start is enabled. Times use ' + setting.timezone + '.'
+      : 'Plani waits for you to start each session.')
+    : setting?.mode === 'auto' ? 'Automatic start is paused for this account or time zone.'
+      : 'Automatic start requires an available account and a saved time zone.');
+}
+
+async function refreshScheduledMode(accountState, request) {
+  if (accountState !== 'signed-in') {
+    showScheduledMode(undefined, 'Sign in to manage scheduled study starts.');
+    return;
+  }
+  showScheduledMode(undefined, 'Checking your setting…');
+  try {
+    const setting = await setup.scheduledPreference();
+    if (request !== statusRequest || savingScheduledMode) return;
+    showScheduledMode(setting?.error ? undefined : setting, setting?.error);
+  } catch {
+    if (request === statusRequest) showScheduledMode(undefined, 'Could not verify the scheduled start setting.');
+  }
+}
+
+scheduledMode.addEventListener('change', () => {
+  saveScheduledMode.disabled = !scheduledSetting || scheduledMode.value === scheduledSetting.mode;
+});
+saveScheduledMode.addEventListener('click', async event => {
+  if (!event.isTrusted || saveScheduledMode.disabled || savingScheduledMode) return;
+  savingScheduledMode = true;
+  ++statusRequest;
+  const mode = scheduledMode.value;
+  showScheduledMode(undefined, 'Saving your setting…');
+  let error;
+  try {
+    const result = await setup.setScheduledPreference(mode);
+    error = result?.error;
+    if (!error) showScheduledMode(result);
+  } catch {
+    error = 'Could not save the scheduled start setting.';
+  } finally {
+    savingScheduledMode = false;
+  }
+  if (error) {
+    showFeedback(error);
+    void refreshStatus();
+  }
+});
 
 startup.addEventListener('change', async () => {
   const enabled = startup.checked;

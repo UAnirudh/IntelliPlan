@@ -16,6 +16,8 @@ fs.writeFileSync(settingsFile, JSON.stringify({ studyBar: false }));
 app.isDefaultProtocolClient = () => true;
 globalShortcut.register = () => false;
 let startup = false;
+let scheduledMode = 'ask';
+const proof = '5'.repeat(64);
 app.getLoginItemSettings = () => ({ openAtLogin: startup, executableWillLaunchAtLogin: startup, status: 'enabled' });
 app.setLoginItemSettings = settings => { startup = settings.openAtLogin; };
 
@@ -24,6 +26,28 @@ const server = http.createServer((request, response) => {
     const signedIn = request.headers.cookie?.includes('synthetic_session=present');
     response.writeHead(signedIn ? 200 : 401, { 'Content-Type': 'application/json' });
     response.end(JSON.stringify(signedIn ? { status: 'ok', has_password: false } : { status: 'error' }));
+  } else if (request.url === '/api/active/scheduled-start/preference') {
+    if (!request.headers.cookie?.includes('synthetic_session=present')) {
+      response.writeHead(401, { 'Content-Type': 'application/json' });
+      response.end('{}');
+      return;
+    }
+    const sendPreference = () => {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ mode: scheduledMode, available: true, timezone: 'America/Los_Angeles', proof }));
+    };
+    if (request.method === 'GET') sendPreference();
+    else {
+      let body = '';
+      request.on('data', chunk => { body += chunk; });
+      request.on('end', () => {
+        const data = JSON.parse(body);
+        assert.equal(data.proof, proof);
+        assert.ok(['ask', 'auto'].includes(data.mode));
+        scheduledMode = data.mode;
+        sendPreference();
+      });
+    }
   } else if (request.url.startsWith('/api/')) {
     response.writeHead(200, { 'Content-Type': 'application/json' });
     response.end('{}');
@@ -61,6 +85,20 @@ server.listen(0, '127.0.0.1', async () => {
     await session.defaultSession.cookies.set({ url: origin, name: 'synthetic_session', value: 'present' });
     setup.focus();
     await until(async () => await account() === 'Signed in', 'current desktop session');
+    const scheduled = await until(() => run('!document.querySelector("#scheduled-mode").disabled'), 'scheduled setting');
+    assert.equal(scheduled, true);
+    assert.equal(await run('document.querySelector("#scheduled-mode").value'), 'ask');
+    await run('const select = document.querySelector("#scheduled-mode"); select.value = "auto"; ' +
+      'select.dispatchEvent(new Event("change"));');
+    assert.equal(scheduledMode, 'ask', 'changing the selection is not consent until Save');
+    const save = await run('(() => { const button = document.querySelector("#save-scheduled-mode");' +
+      'button.scrollIntoView({ block: "nearest" }); const rect = button.getBoundingClientRect();' +
+      'return { x: Math.floor(rect.left + rect.width / 2), y: Math.floor(rect.top + rect.height / 2) }; })()');
+    setup.webContents.sendInputEvent({ type: 'mouseDown', ...save, button: 'left', clickCount: 1 });
+    setup.webContents.sendInputEvent({ type: 'mouseUp', ...save, button: 'left', clickCount: 1 });
+    await until(() => scheduledMode === 'auto', 'explicit automatic-start opt-in');
+    await until(() => run('document.querySelector("#scheduled-status").textContent.includes("Automatic start is enabled")'),
+      'verified automatic-start status');
     if (['win32', 'darwin'].includes(process.platform)) {
       assert.equal(await run('document.querySelector("#startup").disabled'), false);
       await run('document.querySelector("#startup").click()');

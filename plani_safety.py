@@ -204,6 +204,8 @@ def classify(messages, *, output=None, allowed_terms=(), http=None, groq_only=Fa
     ]
     last_error = None
     for model in CLASSIFIERS if key else ():
+        if not permitted_processing('groq'):
+            break
         try:
             request_body = {'model': model, 'messages': judge_messages,
                 'temperature': 0,
@@ -244,7 +246,7 @@ def classify(messages, *, output=None, allowed_terms=(), http=None, groq_only=Fa
                            model, type(exc).__name__, status)
             last_error = exc
             break
-    if use_gemini:
+    if use_gemini and permitted_processing('gemini'):
         try:
             category = _gemini_verdict(judge_messages)
             logger.info('Plani safety used approved secondary provider')

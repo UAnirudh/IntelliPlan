@@ -185,6 +185,7 @@ def test_real_ai_firewall_blocks_injected_assignment_source_before_model_call(cl
     '/api/tutor/assignments',
     '/api/tutor/assignment-materials',
     '/api/tutor/assignment-study-set',
+    '/api/tutor',
 ])
 @pytest.mark.parametrize('disabled_feature,providers', [
     ('tutor', {'groq'}),
@@ -204,7 +205,10 @@ def test_school_policy_blocks_assignment_material_work_before_provider_reads(
                         lambda ref: loads.append(ref) or (None, None))
     monkeypatch.setattr(assignment_materials, 'list_assignments',
                         lambda *args: loads.append(args) or [])
-    payload = {'assignment_ref': {'course_id': '4', 'assignment_id': '8'}}
+    monkeypatch.setattr(chatbot_api, '_load_tutor_memory',
+                        lambda: pytest.fail('Restricted assignment requests must not open tutor memory'))
+    payload = {'assignment_ref': {'course_id': '4', 'assignment_id': '8'},
+               'messages': [{'role': 'user', 'content': 'Help me get started.'}]}
     result = client.post(path, json=payload) if path != '/api/tutor/assignments' else client.get(path)
     assert result.status_code == 403
     assert result.json['error'] in {'school_policy_block', 'provider_restricted', 'school_disabled'}
@@ -240,7 +244,8 @@ def test_schoolwork_waits_for_age_and_under_13_parent_consent(client, monkeypatc
     assert len(calls) == 1
 
 
-def test_selected_assignment_reaches_tutor_without_entering_saved_messages(client, monkeypatch):
+@pytest.mark.parametrize('desktop', [False, True])
+def test_selected_assignment_reaches_tutor_without_entering_saved_messages(client, monkeypatch, desktop):
     _sign_in(client, consent=True)
     context = {'title': 'Fractions', 'description': 'Compare two fractions.',
                'materials': [{'name': 'worksheet.txt', 'text': 'SECRET SCHOOL TEXT'}],
@@ -268,10 +273,17 @@ def test_selected_assignment_reaches_tutor_without_entering_saved_messages(clien
     monkeypatch.setattr(chatbot_api, '_llm_chat',
                         lambda **kwargs: seen.extend(kwargs['messages']) or 'What do you know about common denominators?')
 
-    result = client.post('/api/tutor', json={
+    payload = {
         'messages': [{'role': 'user', 'content': 'Help me get started.'}],
         'assignment_ref': {'course_id': '4', 'assignment_id': '8'},
-    })
+    }
+    if desktop:
+        monkeypatch.setattr(assignment_materials, 'list_assignments',
+                            lambda *args: [{'id': '8', 'course_id': '4'}])
+        listing = client.get('/api/tutor/assignments?desktop=1')
+        assert listing.status_code == 200
+        payload['assignment_selection'] = listing.json['assignment_selection']
+    result = client.post('/api/tutor', json=payload)
     assert result.status_code == 200, result.json
     assert result.json['assignment_context']['files_read'] == ['worksheet.txt']
     assert any('SECRET SCHOOL TEXT' in message['content'] for message in seen)
@@ -279,6 +291,81 @@ def test_selected_assignment_reaches_tutor_without_entering_saved_messages(clien
     assert 'Ask one manageable question per turn' in system
     assert 'Give the final answer in one line' not in system
     assert all('SECRET SCHOOL TEXT' not in message['content'] for message in saved)
+
+
+@pytest.mark.parametrize('change', ['session', 'canvas', 'invalid_scope'])
+def test_stale_desktop_assignment_selection_stops_before_memory_and_canvas_reads(client, monkeypatch, change):
+    _sign_in(client, consent=True)
+    monkeypatch.setattr(assignment_materials, 'list_assignments',
+                        lambda *args: [{'id': '8', 'course_id': '4'}])
+    monkeypatch.setattr(chatbot_api, '_load_assignment_ref',
+                        lambda *args, **kwargs: pytest.fail('A stale selection must not fetch any assignment'))
+    monkeypatch.setattr(chatbot_api, '_load_tutor_memory',
+                        lambda: pytest.fail('A stale selection must not open tutor memory'))
+    listing = client.get('/api/tutor/assignments?desktop=1')
+    assert listing.status_code == 200
+    scope = listing.json['assignment_selection']
+    if change == 'session':
+        with client.session_transaction() as auth_session:
+            auth_session['auth_time'] = 123456
+    elif change == 'canvas':
+        monkeypatch.setattr(App, 'get_active_account', lambda: {
+            'login_type': 'canvas', 'canvas_url': 'https://other-school.instructure.com',
+            'canvas_token': 'other-synthetic-token',
+        })
+    else:
+        scope += 'xyz'
+
+    response = client.post('/api/tutor', json={
+        'messages': [{'role': 'user', 'content': 'Help me practice fractions.'}],
+        'assignment_ref': {'course_id': '4', 'assignment_id': '8'},
+        'assignment_selection': scope,
+    })
+    assert response.status_code == 409
+    assert response.json['error'] == 'assignment_selection_changed'
+
+
+@pytest.mark.parametrize('change,status', [('logout', 401), ('canvas', 409), ('school', 403)])
+def test_desktop_assignment_revocation_after_material_load_stops_model_call(
+        client, monkeypatch, change, status):
+    from flask import current_app, session
+    from intelliplan.learning import policy
+
+    _sign_in(client, consent=True)
+    monkeypatch.setattr(assignment_materials, 'list_assignments',
+                        lambda *args: [{'id': '8', 'course_id': '4'}])
+    selection = client.get('/api/tutor/assignments?desktop=1').json['assignment_selection']
+    monkeypatch.setattr(chatbot_api, '_safety_check_user_message', lambda *args: None)
+    monkeypatch.setattr(chatbot_api, '_with_student_documents', lambda context, course: context)
+    monkeypatch.setattr(chatbot_api, '_llm_chat',
+                        lambda **kwargs: pytest.fail('Revoked assignment material reached the model'))
+    monkeypatch.setattr(chatbot_api, '_premium_tutor_turn',
+                        lambda *args: pytest.fail('Revoked assignment material reached the premium path'))
+    reads = []
+
+    def material_then_revoke(*args):
+        reads.append(args)
+        if change == 'logout':
+            interface = current_app.session_interface
+            interface._delete_session(interface._get_store_id(session.sid))
+        elif change == 'canvas':
+            monkeypatch.setattr(App, 'get_active_account', lambda: None)
+        else:
+            monkeypatch.setattr(policy, 'permitted_providers', lambda user: set())
+        return {'title': 'Synthetic fractions', 'description': 'Synthetic course material',
+                'materials': [], 'skipped_count': 0}
+
+    monkeypatch.setattr(assignment_materials, 'load_assignment', material_then_revoke)
+    response = client.post('/api/tutor', json={
+        'messages': [{'role': 'user', 'content': 'Help me practice fractions.'}],
+        'assignment_ref': {'course_id': '4', 'assignment_id': '8'},
+        'assignment_selection': selection,
+    })
+    assert response.status_code == status, response.json
+    assert 'reply' not in response.json
+    assert len(reads) == 1
+    if change == 'logout':
+        assert client.get('/api/tutor/assignments?desktop=1').status_code == 401
 
 
 def test_explicit_test_prep_retrieves_only_the_students_notes_and_returns_citations(client, monkeypatch):

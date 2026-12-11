@@ -23,6 +23,8 @@ const TEXT_SIZES = new Set(['default', 'large', 'extra-large']);
 const AUDIO_LIMIT = 2 * 1024 * 1024;
 const IMAGE_LIMIT = 2 * 1024 * 1024;
 const AGENDA_LIMIT = 6;
+const ASSIGNMENTS_API = '/api/tutor/assignments?desktop=1';
+const AUTH_COOKIES = new Set(['session', 'remember_token']);
 const agendaTitles = new Map([
   ['class', 'Class'], ['study', 'Study block'], ['break', 'Break'],
   ['busy', 'Busy'], ['commitment', 'Weekly activity'],
@@ -58,6 +60,7 @@ function makeStudyAssistant({
   origin, userAgent, openActive, openTutor, openLogin, openCalendar,
   openPlanner = () => {}, openApp = () => {}, hideBar = () => {},
   readTextSize = () => undefined, writeTextSize = () => false,
+  onScheduledStart = () => {},
 }) {
   let panel;
   let barEnabled = false;
@@ -67,6 +70,8 @@ function makeStudyAssistant({
   let preferredSize;
   let studyRequestPending = false;
   const activeContext = { lifecycle: new AbortController() };
+  let scheduledRequest;
+  let scheduledSessionId;
 
   function destroy() {
     if (panel && !panel.window.isDestroyed()) panel.window.destroy();
@@ -146,7 +151,8 @@ function makeStudyAssistant({
     Object.assign(state, { mode, displayId, lifecycle, layout: 'compact', audioUntil: 0, answerPending: false,
       voicePending: false, conversationId: null, startOffer: null, agendaRequest: null,
       agendaReviews: new Map(), calendarIntervals: new Map(), reviewedOffer: null, sources: [],
-      selectedSource: null, screenUntil: 0 });
+      selectedSource: null, screenUntil: 0, assignmentLoading: false,
+      assignmentChoices: null, assignment: null });
     const { window } = state;
     window.hide();
     window.setBounds(bounds(mode, displayId, state.anchorX, state.layout));
@@ -188,8 +194,24 @@ function makeStudyAssistant({
       if (current.y !== snapped.y || current.x !== snapped.x) window.setBounds(snapped);
     });
     const contents = window.webContents;
+    const cookies = session.defaultSession.cookies;
+    const onCookieChange = (_event, cookie, cause, removed) => {
+      if (state.mode !== 'panel' || !(state.assignmentLoading || state.assignmentChoices || state.assignment) ||
+          !AUTH_COOKIES.has(cookie?.name)) return;
+      // Chromium pairs the overwrite removal with an insertion. An insertion
+      // reporting the same value is a session refresh, with no account change.
+      if ((removed && cause === 'overwrite') || cause === 'inserted-no-change-overwrite' ||
+          cause === 'inserted-no-value-change-overwrite') return;
+      const domain = cookie.domain?.replace(/^\./, '').toLowerCase();
+      const hostname = new URL(origin()).hostname;
+      if (domain && (hostname === domain || (!cookie.hostOnly && hostname.endsWith('.' + domain)))) {
+        dismiss();
+      }
+    };
+    cookies?.on('changed', onCookieChange);
     window.once('closed', () => {
       state.lifecycle?.abort();
+      cookies?.removeListener('changed', onCookieChange);
       panel = null;
     });
     contents.once('render-process-gone', destroy);
@@ -265,8 +287,11 @@ function makeStudyAssistant({
         return changedStudyBlock();
       }
       if (response.status === 401) return { error: 'Sign in to IntelliPlan and try again.', signIn: true };
-      const error = text(data?.message || data?.reply, 450);
+      const error = text(data?.message || data?.reply || (pathname === ASSIGNMENTS_API ? data?.error : ''), 450);
       return { error: error || 'IntelliPlan could not complete that request. Try again.',
+        ...(pathname === '/api/tutor' && (response.status === 403 || data?.error === 'assignment_selection_changed') && {
+          assignmentChanged: true,
+        }),
         ...(pathname === TIMELINE_MOVE_API && {
           unsaved: data?.saved === false, stale: data?.error_code === 'move_review_changed',
         }) };
@@ -293,6 +318,7 @@ function makeStudyAssistant({
   function stopManaging() {
     clearInterval(clockTimer);
     managed = null;
+    scheduledSessionId = undefined;
   }
 
   function manage(row, now) {
@@ -305,6 +331,36 @@ function makeStudyAssistant({
     return api(context, ACTIVE_API + path, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
     });
+  }
+
+  function cancelScheduled() {
+    scheduledRequest?.abort();
+    if (scheduledSessionId && managed?.id === scheduledSessionId) stopManaging();
+  }
+
+  async function checkScheduled() {
+    if (scheduledRequest || managed || studyRequestPending) return;
+    const lifecycle = new AbortController();
+    const target = origin();
+    scheduledRequest = lifecycle;
+    try {
+      const state = { lifecycle };
+      const result = await activePost(state, '/scheduled-start', {});
+      const row = result?.session;
+      if (lifecycle.signal.aborted || target !== origin() || result?.started !== true ||
+          !Number.isSafeInteger(row?.id) || row.state !== 'running') return;
+      const current = await api(state, ACTIVE_API + '/current');
+      if (lifecycle.signal.aborted || target !== origin() || managed ||
+          current.session?.id !== row.id || current.session.state !== 'running') return;
+      manage(current.session);
+      scheduledSessionId = row.id;
+      if (panel?.mode === 'panel' && panel.window.isVisible()) {
+        panel.window.webContents.send('study-assistant:scheduled-started');
+      }
+      onScheduledStart();
+    } finally {
+      scheduledRequest = undefined;
+    }
   }
 
   async function updateManaged(operation, completed) {
@@ -368,6 +424,7 @@ function makeStudyAssistant({
   function suspend() {
     // Release local timer ownership before suspend or lock, even if the network
     // cannot accept a final heartbeat. The saved session remains available.
+    cancelScheduled();
     stopManaging();
     observation?.stop();
     destroy();
@@ -404,10 +461,11 @@ function makeStudyAssistant({
 
   localHandler('plan', async (state) => {
     const { signal } = state.lifecycle;
+    const clockBeforeRead = managed;
     state.startOffer = null;
     const current = await api(state, ACTIVE_API + '/current');
     if (signal.aborted || current.error) return current;
-    if (managed && !sameClock(current.session)) stopManaging();
+    if (clockBeforeRead && managed === clockBeforeRead && !sameClock(current.session)) stopManaging();
     if (current.session?.title) return activeView(current.session);
 
     const next = await api(state, ACTIVE_API + '/next');
@@ -710,7 +768,62 @@ function makeStudyAssistant({
     return { error: 'Choose a study session action.' };
   });
 
+  localHandler('list-assignments', async (state) => {
+    if (state.answerPending || !state.window.isFocused()) {
+      return { error: 'Open Ask Plani when it is ready to choose an assignment.' };
+    }
+    state.answerPending = true;
+    state.assignmentLoading = true;
+    state.assignmentChoices = null;
+    const { signal } = state.lifecycle;
+    try {
+      const result = await api(state, ASSIGNMENTS_API, {}, 25_000);
+      if (signal.aborted) return { cancelled: true };
+      if (result.error) return result;
+      if (!Array.isArray(result.assignments) ||
+          typeof result.assignment_selection !== 'string' || !result.assignment_selection ||
+          result.assignment_selection.length > 512) {
+        return { error: 'Canvas assignment selection is unavailable on this server.' };
+      }
+      const choices = new Map();
+      for (const row of result.assignments.slice(0, 100)) {
+        if (typeof row?.course_id !== 'string' || !/^[0-9]{1,24}$/.test(row.course_id) ||
+            typeof row.id !== 'string' || !/^[0-9]{1,24}$/.test(row.id)) continue;
+        const title = text(row.title, 160).trim();
+        if (!title) continue;
+        const due = text(row.due_date, 11);
+        const view = { selection: randomUUID(), title, course: text(row.course, 120).trim(),
+          dueDate: /^\d{4}-\d{2}-\d{2}$/.test(due) ? due : '' };
+        choices.set(view.selection, { view, ref: { course_id: row.course_id, assignment_id: row.id },
+          scope: result.assignment_selection });
+      }
+      state.assignmentChoices = choices;
+      return { assignments: Array.from(choices.values(), ({ view }) => view) };
+    } finally {
+      if (!signal.aborted) state.answerPending = state.assignmentLoading = false;
+    }
+  });
+
+  localHandler('choose-assignment', (state, selection) => {
+    const assignment = state.assignmentChoices?.get(selection);
+    if (state.answerPending || !state.window.isFocused() || !assignment) {
+      return { error: 'Open Canvas assignments and choose an assignment again.' };
+    }
+    state.assignment = assignment;
+    state.assignmentChoices = null;
+    state.conversationId = null;
+    return { assignment: assignment.view };
+  });
+
+  localHandler('clear-assignment', (state) => {
+    if (state.answerPending) return { error: 'Wait for Plani to finish replying, then remove the assignment.' };
+    if (state.assignment) state.conversationId = null;
+    state.assignment = state.assignmentChoices = null;
+    return { cleared: true };
+  });
+
   localHandler('recent-chat', async (state) => {
+    if (state.assignment) return { error: 'Remove the assignment to open a recent chat.' };
     if (state.answerPending || state.conversationId) return { error: 'The current chat is already open.' };
     state.answerPending = true;
     const { signal } = state.lifecycle;
@@ -733,6 +846,13 @@ function makeStudyAssistant({
     const question = text(payload?.question, 4001).trim();
     if (!question || question.length > 4000) return { error: 'Enter a question of 1 to 4,000 characters.' };
     const image = payload?.image;
+    const assignment = state.assignment;
+    if (payload?.assignment !== assignment?.view.selection) {
+      return { error: 'Choose the Canvas assignment again before sending.' };
+    }
+    if (assignment && (image !== undefined || !state.window.isFocused())) {
+      return { error: 'Open Ask Plani and send a text question about the assignment.' };
+    }
     if (image !== undefined && (typeof image !== 'string' || image.length > IMAGE_LIMIT ||
         !/^\/9j\/[A-Za-z0-9+/]+=*$/.test(image))) {
       return { error: 'Capture a new screenshot and try again.' };
@@ -741,6 +861,10 @@ function makeStudyAssistant({
       ? { question, image_b64: image, image_mime: 'image/jpeg', source: 'tab_snapshot' }
       : { messages: [{ role: 'user', content: question }] };
     data.conversation_id = state.conversationId;
+    if (assignment) {
+      data.assignment_ref = assignment.ref;
+      data.assignment_selection = assignment.scope;
+    }
     state.answerPending = true;
     const { signal } = state.lifecycle;
     try {
@@ -748,7 +872,13 @@ function makeStudyAssistant({
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
       }, 90_000);
-      if (signal.aborted || result.error) return result;
+      if (signal.aborted) return { cancelled: true };
+      if (assignment && (result.assignmentChanged || result.signIn)) {
+        state.assignment = state.assignmentChoices = null;
+        state.conversationId = null;
+        return { ...result, assignmentChanged: true };
+      }
+      if (result.error) return result;
       const reply = text(result.reply, 20_000);
       if (!reply) return { error: 'Plani returned an empty reply. Try again.' };
       if (Number.isSafeInteger(result.conversation_id)) state.conversationId = result.conversation_id;
@@ -875,7 +1005,7 @@ function makeStudyAssistant({
 
   return { toggle, dismiss, handoff, releaseSession: stopManaging,
     hasManagedSession: () => Boolean(managed),
-    restoreBar, reposition, setBar, suspend };
+    restoreBar, reposition, setBar, suspend, checkScheduled, cancelScheduled };
 }
 
 module.exports = { makeStudyAssistant };

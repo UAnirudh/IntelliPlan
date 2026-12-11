@@ -95,6 +95,41 @@ function makePlaniSetup({ BrowserWindow, ipcMain, origin, fetch, readSetting, wr
     if (typeof enabled !== 'boolean') return { error: 'Choose whether Plani starts at sign-in.' };
     return { startup: setStartup(enabled) };
   });
+  async function scheduledPreference(state, mode) {
+    const error = { error: 'Could not verify the scheduled start setting.' };
+    try {
+      const target = new URL(origin());
+      if (!['http:', 'https:'].includes(target.protocol)) return error;
+      const signal = state.lifecycle.signal;
+      let options = {};
+      if (mode !== undefined) {
+        if (!['ask', 'auto'].includes(mode) || state.scheduledGrant?.origin !== target.origin) return error;
+        options = { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode, proof: state.scheduledGrant.proof }) };
+      }
+      state.scheduledGrant = undefined;
+      const response = await fetch(new URL('/api/active/scheduled-start/preference', target).href, {
+        credentials: 'include', redirect: 'error', cache: 'no-store', ...options,
+        headers: { Accept: 'application/json', ...options.headers },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+      });
+      const data = await response.json();
+      if (signal.aborted || new URL(origin()).origin !== target.origin) return error;
+      if (response.status === 409) return { error: 'Your account changed. Check the setting again.' };
+      if (!response.ok || !['ask', 'auto'].includes(data?.mode) || typeof data.available !== 'boolean' ||
+          !/^[a-f0-9]{64}$/.test(data.proof)) return error;
+      state.scheduledGrant = { origin: target.origin, proof: data.proof };
+      return { mode: data.mode, available: data.available,
+        timezone: typeof data.timezone === 'string' ? data.timezone.slice(0, 64) : null };
+    } catch {
+      return error;
+    }
+  }
+  handle('scheduled-preference', state => scheduledPreference(state));
+  handle('set-scheduled-preference', (state, mode) => {
+    if (!['ask', 'auto'].includes(mode)) return { error: 'Choose a scheduled study start option.' };
+    return scheduledPreference(state, mode);
+  });
   handle('open', (_state, name) => {
     if (typeof name !== 'string' || !Object.hasOwn(DESTINATIONS, name)) {
       return { error: 'That page is unavailable.' };

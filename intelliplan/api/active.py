@@ -25,6 +25,7 @@ and the whole surface is testable with fakes.
 
 from __future__ import annotations
 
+import hmac
 import logging
 import re
 from collections.abc import Mapping
@@ -32,11 +33,12 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Callable
 
-from flask import Blueprint, abort, jsonify, render_template, request
+from flask import Blueprint, abort, current_app, jsonify, render_template, request, session
 
-from intelliplan.repositories.active_sessions import ActiveSessionInProgress
+from intelliplan.repositories.active_sessions import ActiveSessionInProgress, ScheduledStartSkipped
+from intelliplan.services.scheduled_study import due_study_block
 from intelliplan.services.timeline import stable_block_id
-from time_utils import utcnow
+from time_utils import utcnow, valid_timezone
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +75,9 @@ class ActiveDeps:
     on_session_finished: Callable[[Any], str | None] = field(default=lambda row: None)
     emit_signal: Callable[..., Any] = field(default=lambda *a, **k: None)
     focus_allowed: Callable[[], bool] = field(default=lambda: True)
+    get_scheduled_config: Callable[[int], tuple[str, str]] = field(default=lambda uid: ('ask', ''))
+    set_scheduled_mode: Callable[[int, str], Any] = field(default=lambda uid, mode: None)
+    scheduled_allowed: Callable[[], bool] = field(default=lambda: False)
 
 
 def create_active_blueprint(deps: ActiveDeps, *, companion: bool = False) -> Blueprint:
@@ -248,6 +253,84 @@ def create_active_blueprint(deps: ActiveDeps, *, companion: bool = False) -> Blu
         deps.emit_signal(kind="active_session_started", subject_ref=str(row.id))
         return jsonify({"session": _session_payload(row), "focus_allowed": focus_allowed,
                         "focus_reason": _focus_reason(focus_allowed)}), 201
+
+    def scheduled_start_preference():
+        _require_flag()
+        uid = deps.current_user_id()
+        no_store = {'Cache-Control': 'no-store'}
+        if uid is None:
+            return jsonify(error='sign_in_required'), 401, no_store
+        try:
+            key = current_app.secret_key
+            binding = getattr(session, 'sid', None) or session.get('_id', '')
+            if not key or not binding:
+                return jsonify(error='automatic_start_unavailable'), 503, no_store
+            secret = key.encode() if isinstance(key, str) else key
+            proof = hmac.digest(secret, f'scheduled-start:{uid}:{binding}'.encode(), 'sha256').hex()
+            mode, zone = deps.get_scheduled_config(uid)
+            zone = valid_timezone(zone)
+            allowed = bool(zone and deps.scheduled_allowed())
+            if request.method == 'POST':
+                payload = _payload()
+                requested = payload.get('mode')
+                supplied = payload.get('proof')
+                if requested not in ('ask', 'auto'):
+                    return jsonify(error='invalid_start_mode'), 400, no_store
+                if (not isinstance(supplied, str) or not re.fullmatch(r'[a-f0-9]{64}', supplied)
+                        or not hmac.compare_digest(proof, supplied)):
+                    return jsonify(error='scheduled_account_changed'), 409, no_store
+                if requested == 'auto' and not allowed:
+                    return jsonify(error='automatic_start_unavailable'), 403, no_store
+                deps.set_scheduled_mode(uid, requested)
+                mode = requested
+            return jsonify(mode='auto' if mode == 'auto' else 'ask', available=allowed,
+                           timezone=zone, proof=proof), 200, no_store
+        except Exception as exc:
+            logger.warning('Scheduled study preference unavailable: %s', type(exc).__name__)
+            return jsonify(error='automatic_start_unavailable'), 503, no_store
+
+    def scheduled_start():
+        _require_flag()
+        no_store = {'Cache-Control': 'no-store'}
+        uid = deps.current_user_id()
+        if uid is None:
+            return jsonify(error='sign_in_required'), 401, no_store
+
+        def due_now():
+            mode, zone = deps.get_scheduled_config(uid)
+            if mode != 'auto' or not valid_timezone(zone) or not deps.scheduled_allowed():
+                return None, None
+            plan = deps.get_plan()
+            due = due_study_block(plan.data.get('schedule'), zone, utcnow()) if plan else None
+            offer = _reviewed_offer(plan, due.block_id, due.day, plan.revision) if due else None
+            return due, offer
+
+        try:
+            due, offer = due_now()
+            if not offer:
+                return jsonify(started=False), 200, no_store
+            title = offer.get('title')
+            duration = offer.get('planned_minutes')
+            if not isinstance(title, str) or not title.strip() or type(duration) is not int or not 1 <= duration <= 300:
+                return jsonify(started=False), 200, no_store
+            row = deps.get_repository().start(
+                user_id=uid, guest_id=None, title=title.strip(), planned_minutes=duration,
+                block_id=due.block_id, task_id=_short(offer.get('task_id'), 128),
+                course=_short(offer.get('course'), 256) or '',
+                kind=_short(offer.get('kind'), 32) or 'homework',
+                difficulty=_short(offer.get('difficulty'), 16) or 'medium',
+                due_date=_parse_date(offer.get('due_date')),
+                focus_enabled=False, replace_active=False,
+                scheduled_day=(due.started_after, due.started_before),
+                confirm_scheduled=lambda: due_now() == (due, offer),
+            )
+        except (ActiveSessionInProgress, ScheduledStartSkipped):
+            return jsonify(started=False), 200, no_store
+        except Exception as exc:
+            logger.warning('Scheduled study start unavailable: %s', type(exc).__name__)
+            return jsonify(error='automatic_start_unavailable'), 503, no_store
+        deps.emit_signal(kind='active_session_started', subject_ref=str(row.id))
+        return jsonify(started=True, session=_session_payload(row)), 201, no_store
 
     @bp.route(prefix + "/current", methods=["GET"])
     def current_session():
@@ -475,6 +558,9 @@ def create_active_blueprint(deps: ActiveDeps, *, companion: bool = False) -> Blu
         bp.add_url_rule(prefix + "/<int:session_id>/forfeit", view_func=forfeit, methods=["POST"])
         bp.add_url_rule(prefix + "/stats", view_func=stats)
         bp.add_url_rule(prefix + "/next", view_func=next_session)
+        bp.add_url_rule(prefix + "/scheduled-start/preference", view_func=scheduled_start_preference,
+                        methods=["GET", "POST"])
+        bp.add_url_rule(prefix + "/scheduled-start", view_func=scheduled_start, methods=["POST"])
     return bp
 
 

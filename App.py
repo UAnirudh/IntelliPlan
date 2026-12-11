@@ -771,6 +771,7 @@ class User(UserMixin, db.Model):
     #: changeable in Settings. Default is off — an app that starts blaring
     #: at someone who never asked it to is an app they uninstall.
     focus_enforcement = db.Column(db.String(16), default="off")
+    scheduled_study_start = db.Column(db.String(8), default="ask")
     #: Path under /uploads/focus_alarms for a sound the student uploaded,
     #: or empty for the built-in tone.
     focus_alarm_file = db.Column(db.String(255), nullable=True)
@@ -23972,6 +23973,9 @@ limiter.limit("6 per hour")(app.view_functions["notifications.send_test_notifica
 # budget would throttle a single student mid-session.
 limiter.limit("60 per minute")(app.view_functions["active.heartbeat"])
 limiter.limit("30 per hour")(app.view_functions["active.start_session"])
+limiter.limit("240 per hour", key_func=lambda: (
+    f"user:{current_user.id}" if current_user.is_authenticated else get_remote_address()
+))(app.view_functions["active.scheduled_start"])
 limiter.limit("60 per minute")(app.view_functions["extension_active.heartbeat"])
 limiter.limit("30 per hour")(app.view_functions["extension_active.start_session"])
 limiter.limit("20 per minute")(app.view_functions["extension_pair.approve"])
@@ -24047,6 +24051,7 @@ def _migrate_user_columns():
         ("student_links", "share_scopes_json", "VARCHAR(128)"),
         # users — Active-study focus enforcement
         ("users", "focus_enforcement", "VARCHAR(16) DEFAULT 'off'"),
+        ("users", "scheduled_study_start", "VARCHAR(8) DEFAULT 'ask'"),
         ("users", "focus_alarm_file", "VARCHAR(255)"),
         ("users", "focus_grace_seconds", "INTEGER DEFAULT 25"),
         # users — plan, referral rewards, streak email (intelliplan/growth)

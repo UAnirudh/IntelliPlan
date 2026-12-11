@@ -20,7 +20,7 @@ from copy import deepcopy
 import logging
 from typing import Any
 
-from flask import g, jsonify, request
+from flask import current_app, g, jsonify, request, session
 from flask_login import current_user
 
 from intelliplan.api.active import ActiveDeps, ActivePlan, create_active_blueprint
@@ -86,6 +86,58 @@ def _get_repository() -> ActiveSessionRepository:
     from App import ActiveFocusSample, ActiveSession, db
 
     return ActiveSessionRepository(ActiveSession, ActiveFocusSample, db.session)
+
+
+def _scheduled_account(user_id: int):
+    from App import User, account_repository
+
+    account = account_repository().get(user_id)
+    if isinstance(account, User):
+        # The request's Flask-Login model can predate a concurrent consent update.
+        account = User.query.populate_existing().filter_by(id=user_id).first()
+    return account
+
+
+def _scheduled_config(user_id: int) -> tuple[str, str]:
+    from App import UserStreak
+
+    row = UserStreak.query.populate_existing().filter_by(user_id=user_id).first()
+    account = _scheduled_account(user_id)
+    return getattr(account, 'scheduled_study_start', 'ask'), (row.timezone or '') if row else ''
+
+
+def _set_scheduled_mode(user_id: int, mode: str) -> None:
+    from App import account_repository
+
+    with _get_repository().serialize_start_preference(user_id):
+        account_repository().set_preferences(user_id, {'scheduled_study_start': mode})
+
+
+def _scheduled_allowed() -> bool:
+    from child_privacy import hold_reason
+    from intelliplan.api.roles import adult_home
+    from intelliplan.learning import policy
+
+    uid = _current_user_id()
+    sid = getattr(session, 'sid', None)
+    if uid is None or str(session.get('_user_id')) != str(uid) or not sid:
+        return False
+    account = _scheduled_account(uid)
+    if account is None:
+        return False
+    epoch = int(getattr(account, 'session_epoch', 0) or 0)
+    if int(session.get('session_epoch') or 0) != epoch:
+        return False
+    # Reload the persisted cookie session because ordinary sign-out deletes it
+    # without changing the account epoch. No cookie values leave this request.
+    store = current_app.session_interface
+    saved = store._retrieve_session_data(store._get_store_id(sid))
+    if not saved or str(saved.get('_user_id')) != str(uid) or int(saved.get('session_epoch') or 0) != epoch:
+        return False
+    policy.invalidate_cache()
+    return (adult_home(account) is None
+            and not hold_reason(account, require_known_age=True)
+            and policy.decision(account, 'study')[0])
 
 
 # ── plan access ───────────────────────────────────────────────────────
@@ -395,6 +447,9 @@ active_bp = create_active_blueprint(
         on_session_finished=_on_session_finished,
         emit_signal=_emit_signal,
         focus_allowed=_focus_allowed,
+        get_scheduled_config=_scheduled_config,
+        set_scheduled_mode=_set_scheduled_mode,
+        scheduled_allowed=_scheduled_allowed,
     )
 )
 

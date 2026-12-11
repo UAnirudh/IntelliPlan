@@ -77,6 +77,7 @@ def account_app(request, monkeypatch):
             reminder_lead_minutes = db.Column(db.Integer, default=60)
             sms_carrier = db.Column(db.String, default='tmobile')
             focus_enforcement = db.Column(db.String, default='off')
+            scheduled_study_start = db.Column(db.String, default='ask')
             focus_grace_seconds = db.Column(db.Integer, default=25)
             focus_alarm_file = db.Column(db.String)
             premium_model_pref = db.Column(db.String, default='auto')
@@ -744,6 +745,18 @@ def test_focus_premium_and_lms_preferences_use_partial_writes(account_app):
     with pytest.raises(ValueError):
         repo.set_lms_sources(user.id, {'user_id': 999})
     assert json.loads(repo.get(user.id).lms_preferences)['grade_source'] == 'canvas'
+
+
+def test_scheduled_study_preference_persists_only_for_the_selected_account(account_app):
+    _, repo, *_ = account_app
+    first = repo.create(email='auto-schedule@example.test', password_hash='synthetic-hash')
+    second = repo.create(email='other-schedule@example.test', password_hash='synthetic-hash')
+    assert repo.get(first.id).scheduled_study_start == repo.get(second.id).scheduled_study_start == 'ask'
+    repo.set_preferences(first.id, {'scheduled_study_start': 'auto'})
+    assert repo.get(first.id).scheduled_study_start == 'auto'
+    assert repo.get(second.id).scheduled_study_start == 'ask'
+    repo.set_preferences(first.id, {'scheduled_study_start': 'ask'})
+    assert repo.get(first.id).scheduled_study_start == 'ask'
 
 
 def test_native_lms_preferences_preserve_compressed_unknown_fields(account_app):

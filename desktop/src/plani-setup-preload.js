@@ -5,6 +5,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('planiSetup', {
   status: () => ipcRenderer.invoke('plani-setup:status'),
   setStartup: enabled => ipcRenderer.invoke('plani-setup:startup', enabled),
+  scheduledPreference: () => ipcRenderer.invoke('plani-setup:scheduled-preference'),
+  setScheduledPreference: mode => ipcRenderer.invoke('plani-setup:set-scheduled-preference', mode),
   open: destination => ipcRenderer.invoke('plani-setup:open', destination),
   finish: () => ipcRenderer.invoke('plani-setup:finish'),
 });

@@ -58,6 +58,7 @@ let mainWindow = null;
 let tray = null;
 let pollTimer = null;
 let quitting = false;
+let scheduledAwake = true;
 const studyAssistant = makeStudyAssistant({
   origin: targetOrigin,
   userAgent,
@@ -68,6 +69,7 @@ const studyAssistant = makeStudyAssistant({
   openCalendar: openPath,
   openApp: showWindow,
   hideBar: () => setStudyBar(false),
+  onScheduledStart: notifyScheduledStudyStart,
   readTextSize: () => readSetting('studyAssistantTextSize'),
   writeTextSize: value => writeSetting('studyAssistantTextSize', value),
 });
@@ -586,6 +588,9 @@ async function completeGoogleSignIn(code) {
 // Use the default session's cookie jar directly. A background login can
 // keep the tray updated without starting the web renderer.
 async function pollNext() {
+  if (!quitting && scheduledAwake && powerMonitor.getSystemIdleState?.(120) === 'active') {
+    void studyAssistant.checkScheduled();
+  }
   if (!tray) return;
   try {
     const response = await session.defaultSession.fetch(targetOrigin() + '/api/active/next', {
@@ -598,6 +603,16 @@ async function pollNext() {
   } catch {
     // The next polling interval will retry a temporary network failure.
   }
+}
+
+function notifyScheduledStudyStart() {
+  if (!Notification.isSupported()) return;
+  const notification = new Notification({
+    title: 'Plani started a scheduled study session',
+    body: 'Open Active Study to pause or end the session.',
+  });
+  notification.on('click', openActive);
+  notification.show();
 }
 
 /**
@@ -879,6 +894,18 @@ if (!app.requestSingleInstanceLock()) {
     // The reminder renderer shares the authenticated session and storage,
     // but loads only the small reminder poller rather than the full app.
     session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+    session.defaultSession.cookies?.on('changed', (_event, cookie, cause, removed) => {
+      if (!['session', 'remember_token'].includes(cookie?.name)) return;
+      // The removal half of an overwrite is followed by an insertion.
+      // Same-value insertions only refresh the current login.
+      if ((removed && cause === 'overwrite') || cause === 'inserted-no-change-overwrite' ||
+          cause === 'inserted-no-value-change-overwrite') return;
+      const hostname = new URL(targetOrigin()).hostname;
+      const domain = cookie.domain?.replace(/^\./, '').toLowerCase();
+      if (domain && (hostname === domain || (!cookie.hostOnly && hostname.endsWith('.' + domain)))) {
+        studyAssistant.cancelScheduled();
+      }
+    });
     if (tray) reminderWorker.start();
     if (!backgroundLoginLaunch || !tray) createWindow({ firstRunSetup: !backgroundLoginLaunch });
     buildMenu();
@@ -907,13 +934,21 @@ if (!app.requestSingleInstanceLock()) {
     // A laptop that wakes from sleep has a stale plan on screen. Refresh the
     // tray so "up next" is not yesterday's answer.
     powerMonitor.on('resume', () => {
+      scheduledAwake = true;
       studyAssistant.restoreBar();
       reminderWorker.reload();
       setTimeout(pollNext, 3_000);
     });
-    powerMonitor.on('lock-screen', studyAssistant.suspend);
-    powerMonitor.on('unlock-screen', studyAssistant.restoreBar);
-    powerMonitor.on('suspend', studyAssistant.suspend);
+    const suspendStudyAssistant = () => {
+      scheduledAwake = false;
+      studyAssistant.suspend();
+    };
+    powerMonitor.on('lock-screen', suspendStudyAssistant);
+    powerMonitor.on('unlock-screen', () => {
+      scheduledAwake = true;
+      studyAssistant.restoreBar();
+    });
+    powerMonitor.on('suspend', suspendStudyAssistant);
 
     app.on('activate', () => {
       showWindow();

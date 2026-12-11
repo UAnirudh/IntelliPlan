@@ -1,9 +1,11 @@
-from flask import Blueprint, current_app, g, request, jsonify, session
+from flask import Blueprint, current_app, g, has_request_context, request, jsonify, session
 from flask_login import current_user
+from itsdangerous import BadData, URLSafeTimedSerializer
 from adaptive_tutor.pedagogy import QUESTION_LED_GUIDANCE
 from plani_safety import SafetyUnavailable, context_window
 from sqlalchemy import Column, DateTime, Integer, MetaData, String, Table, Text, select
 import os
+import hmac
 import re
 import json
 import uuid
@@ -108,6 +110,9 @@ def _llm_chat(model, messages, temperature=0.7, max_tokens=512, response_format=
     main tutor path surfaces the error to the user).
     """
     if _use_ollama():
+        check = getattr(g, 'desktop_assignment_check', None) if has_request_context() else None
+        if check and check():
+            raise AIProcessingDenied('Canvas assignment permission changed during the request.')
         return _ollama_chat(model, messages, temperature, max_tokens, response_format)
 
     # Availability is plan- and tier-specific. A platform Anthropic key is
@@ -1235,33 +1240,35 @@ def _record_adaptive_turn(adaptive_turn, history, user_message, reply):
         print(f'[adaptive-tutor] record failed: {e}')
 
 
-def _schoolwork_access_error():
+def _schoolwork_access_error(user=None):
     """Require an established age and the existing AI and parent consent gates."""
     from App import _ai_personalization_enabled
-    if not current_user.is_authenticated:
+    user = user if user is not None else current_user
+    if not user.is_authenticated:
         return jsonify({'error': 'Sign in to connect school assignments.'}), 401
-    birth_year = getattr(current_user, 'birth_year', None)
+    birth_year = getattr(user, 'birth_year', None)
     if birth_year is None:
         return jsonify({'error': 'Complete the age check before studying school work.',
                         'age_check_url': '/account/age?next=/tutor'}), 403
-    if datetime.utcnow().year - int(birth_year) < 13 and not getattr(current_user, 'parent_consent_granted', False):
+    if datetime.utcnow().year - int(birth_year) < 13 and not getattr(user, 'parent_consent_granted', False):
         return jsonify({'error': 'A parent must approve this account before school work can be used.'}), 403
-    if not _ai_personalization_enabled():
+    if not _ai_personalization_enabled(user):
         return jsonify({'error': 'Enable AI personalization in Settings to use school work.'}), 403
 
 
-def _schoolwork_policy_error():
+def _schoolwork_policy_error(user=None):
     """Apply effective school controls before reading or sending class material."""
     try:
         from intelliplan.learning import policy
+        user = user if user is not None else current_user
         for feature in ('tutor', 'uploads', 'canvas'):
-            allowed, _reason = policy.decision(current_user, feature)
+            allowed, _reason = policy.decision(user, feature)
             if not allowed:
                 return jsonify({
                     'error': 'school_policy_block',
                     'message': 'Your school settings do not allow AI study with connected class materials.',
                 }), 403
-        if not policy.permitted_providers(current_user):
+        if not policy.permitted_providers(user):
             return jsonify({
                 'error': 'provider_restricted',
                 'message': 'Your school has not enabled an AI provider for class materials.',
@@ -1378,7 +1385,7 @@ def _with_student_documents(context, course=''):
         return context
 
 
-def _load_assignment_ref(ref):
+def _load_assignment_ref(ref, *, canvas_account=None):
     """Resolve an ``assignment_ref`` to ``(context, None)`` or ``(None, error)``.
 
     Two kinds of reference:
@@ -1417,7 +1424,7 @@ def _load_assignment_ref(ref):
             return None, (jsonify({'error': 'Your documents could not be searched right now.'}), 502)
         return document_matcher.context_from_documents(title, course, description, found['documents']), None
 
-    account = get_active_account()
+    account = canvas_account if canvas_account is not None else get_active_account()
     if not account or account.get('login_type') != 'canvas' or not account.get('canvas_token'):
         return None, (jsonify({'error': 'Connect Canvas before studying this assignment.'}), 409)
     try:
@@ -1430,6 +1437,79 @@ def _load_assignment_ref(ref):
         print(f'[tutor/materials] assignment failed: {type(exc).__name__}')
         return None, (jsonify({'error': 'Canvas could not provide this assignment right now.'}), 502)
     return _with_student_documents(context, _clean_ref_text(ref.get('course'), 200)), None
+
+
+def _assignment_selection_signer():
+    return URLSafeTimedSerializer(current_app.secret_key, salt='desktop-tutor-assignment-v1')
+
+
+def _assignment_selection_fingerprint(account):
+    # Bind to the signed-in session and active Canvas credentials without
+    # disclosing the session ID, school URL or credentials in the signed token.
+    binding = json.dumps([
+        current_user.get_id(), getattr(session, 'sid', None),
+        session.get('auth_time'), session.get('session_epoch'),
+        account.get('canvas_url'), account.get('canvas_token'),
+    ]).encode()
+    key = current_app.secret_key
+    return hmac.digest(key.encode() if isinstance(key, str) else key, binding, 'sha256').hex()
+
+
+def _checked_assignment_account(selection, ref):
+    from App import get_active_account
+    changed = (jsonify(error='assignment_selection_changed',
+                       message='Your Canvas selection expired or changed. Choose the assignment again.'), 409)
+    if (not isinstance(selection, str) or len(selection) > 512 or
+            not isinstance(ref, dict) or not all(
+                isinstance(ref.get(key), str) and re.fullmatch(r'[0-9]{1,24}', ref[key])
+                for key in ('course_id', 'assignment_id')
+            )):
+        return None, changed
+    try:
+        fingerprint = _assignment_selection_signer().loads(selection, max_age=1800)
+    except BadData:
+        return None, changed
+    account = get_active_account()
+    if (not account or account.get('login_type') != 'canvas' or not account.get('canvas_token') or
+            not isinstance(fingerprint, str) or
+            not hmac.compare_digest(fingerprint, _assignment_selection_fingerprint(account))):
+        return None, changed
+    return account, None
+
+
+def _desktop_assignment_authority(selection, ref):
+    """Check the persisted session and current school permissions for this turn."""
+    from App import User, account_repository
+    from intelliplan.learning import policy
+
+    try:
+        persisted = current_app.session_interface.open_session(current_app, request)
+        session_keys = ('_user_id', 'auth_time', 'session_epoch')
+        if (not persisted or not getattr(session, 'sid', None) or
+                getattr(persisted, 'sid', None) != session.sid or
+                persisted.get('_user_id') != current_user.get_id() or
+                any(persisted.get(key) != session.get(key) for key in session_keys)):
+            # A late response must not save the stale Flask session back over
+            # the logout or the replacement sign-in.
+            session.clear()
+            session.modified = False
+            return None, (jsonify(error='sign_in_required'), 401)
+        user_id = current_user.id
+        user = (account_repository().get(user_id) if current_app.extensions.get('mongo_store') is not None
+                else _get_db().session.get(User, user_id, populate_existing=True))
+        if user is None or int(user.session_epoch or 0) != int(persisted.get('session_epoch', -1)):
+            session.clear()
+            session.modified = False
+            return None, (jsonify(error='sign_in_required'), 401)
+        policy.invalidate_cache()
+        error = _schoolwork_access_error(user) or _schoolwork_policy_error(user)
+        if error:
+            return None, error
+        g.learning_actor = user
+        return _checked_assignment_account(selection, ref)
+    except Exception:
+        return None, (jsonify(error='assignment_check_unavailable',
+                              message='Could not verify your Canvas selection. Try again.'), 503)
 
 
 @chatbot_bp.route('/api/tutor/assignments', methods=['GET'])
@@ -1447,7 +1527,12 @@ def tutor_assignments():
         return jsonify({'error': 'Connect Canvas to study an assignment.'}), 409
     try:
         from assignment_materials import list_assignments
-        return jsonify({'assignments': list_assignments(account.get('canvas_url'), account['canvas_token'])})
+        response = {'assignments': list_assignments(account.get('canvas_url'), account['canvas_token'])}
+        if request.args.get('desktop') == '1':
+            response['assignment_selection'] = _assignment_selection_signer().dumps(
+                _assignment_selection_fingerprint(account)
+            )
+        return jsonify(response)
     except Exception as exc:
         print(f'[tutor/materials] assignment listing failed: {type(exc).__name__}')
         return jsonify({'error': 'Canvas assignments are unavailable right now.'}), 502
@@ -1672,6 +1757,11 @@ def extension_tutor():
 
 def _tutor_turn(*, extension=False):
     quota_reservation = None
+
+    def assignment_error():
+        check = getattr(g, 'desktop_assignment_check', None)
+        return check() if check else None
+
     try:
         data = request.get_json()
         if not data:
@@ -1687,6 +1777,21 @@ def _tutor_turn(*, extension=False):
         if not incoming_messages:
             return jsonify({'error': 'No messages provided'}), 400
 
+        assignment_ref = data.get('assignment_ref')
+        canvas_account = None
+        if 'assignment_selection' in data:
+            selection = data['assignment_selection']
+            canvas_account, error = _desktop_assignment_authority(selection, assignment_ref)
+            if error:
+                return error
+            g.desktop_assignment_check = lambda: _desktop_assignment_authority(selection, assignment_ref)[1]
+        elif assignment_ref is not None:
+            access_error = _schoolwork_access_error()
+            if access_error:
+                return access_error
+            policy_error = _schoolwork_policy_error()
+            if policy_error:
+                return policy_error
         convo_id = data.get('conversation_id')
         convo_row = _get_conversation(convo_id) if extension and convo_id else None
         if extension:
@@ -1718,6 +1823,8 @@ def _tutor_turn(*, extension=False):
         # 1. Regex keyword filter (fast)
         # 2. Multilingual LLM classifier (catches obfuscated / non-English unsafe content)
         category = _safety_check_user_message(messages)
+        if denied := assignment_error():
+            return denied
         if category:
             reply, refusal = _refusal_reply(category)
             # Persist the refusal so the user sees it in their history.
@@ -1731,14 +1838,15 @@ def _tutor_turn(*, extension=False):
             })
 
         assignment_context = None
-        assignment_ref = data.get('assignment_ref')
         if assignment_ref is not None:
-            access_error = _schoolwork_access_error()
-            if access_error:
-                return access_error
-            assignment_context, error = _load_assignment_ref(assignment_ref)
+            assignment_context, error = (
+                _load_assignment_ref(assignment_ref, canvas_account=canvas_account)
+                if canvas_account is not None else _load_assignment_ref(assignment_ref)
+            )
             if error:
                 return error
+            if denied := assignment_error():
+                return denied
 
         recent = context_window(messages)
         memory_prompt = _build_tutor_memory_prompt(profile)
@@ -1791,10 +1899,19 @@ def _tutor_turn(*, extension=False):
         # Premium (or a linked AI account): route the question, maybe ask for
         # clarification, then answer on Claude or the student's own key.
         # Anything that goes wrong there falls through to the normal path.
+        if denied := assignment_error():
+            _refund_tutor_message(quota_reservation)
+            return denied
         premium = _premium_tutor_turn(system_messages, recent, bool(data.get('skip_clarify')))
+        if denied := assignment_error():
+            _refund_tutor_message(quota_reservation)
+            return denied
         if premium and premium.get('kind') == 'clarify':
             out_category = _safety_check_assistant_reply(json.dumps({
                 'reply': premium['reply'], 'questions': premium.get('questions', [])}), messages)
+            if denied := assignment_error():
+                _refund_tutor_message(quota_reservation)
+                return denied
             if out_category:
                 reply, refusal = _refusal_reply(out_category)
                 return jsonify(reply=reply, refusal=refusal)
@@ -1829,6 +1946,9 @@ def _tutor_turn(*, extension=False):
             ).strip()
         if not reply:
             raise AIUnavailable('Tutor generation returned an empty reply.')
+        if denied := assignment_error():
+            _refund_tutor_message(quota_reservation)
+            return denied
         ai_firewall.record_tokens(
             decision,
             sum(len(m.get('content', '')) for m in system_messages + recent),
@@ -1837,6 +1957,9 @@ def _tutor_turn(*, extension=False):
 
         # Output-side safety: audit the model reply to catch jailbreak-compliant or unsafe output.
         out_category = _safety_check_assistant_reply(reply, messages)
+        if denied := assignment_error():
+            _refund_tutor_message(quota_reservation)
+            return denied
         if out_category:
             print(f'[moderation/output] Blocking reply, category={out_category}')
             reply, refusal = _refusal_reply(out_category)
@@ -1906,6 +2029,8 @@ def _tutor_turn(*, extension=False):
 
     except SafetyUnavailable:
         _refund_tutor_message(quota_reservation)
+        if denied := assignment_error():
+            return denied
         return jsonify(error='safety_unavailable', retryable=True,
             reply="Plani's safety check is temporarily unavailable. Please try again shortly."), 503
     except AIBlocked as e:
@@ -1929,6 +2054,8 @@ def _tutor_turn(*, extension=False):
         }), 503, {'Retry-After': str(wait)} if wait else {}
     except AIUnavailable as e:
         _refund_tutor_message(quota_reservation)
+        if denied := assignment_error():
+            return denied
         print(f'Plani tutor has no AI backend: {e}')
         return jsonify({
             'reply': "Plani's AI is not reachable right now. This is on our side, not yours.",

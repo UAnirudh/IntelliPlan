@@ -88,6 +88,28 @@ test('completion failure keeps setup open so the student can retry', () => {
   assert.equal(windows[0].isDestroyed(), false);
 });
 
+test('scheduled preferences require the cookie session proof, kept out of the renderer', async () => {
+  const { setup, invoke, calls, setResponse, setOrigin } = fixture();
+  setup.show();
+  assert.ok((await invoke('set-scheduled-preference', 'auto')).error);
+  assert.equal(calls.length, 0);
+  const proof = 'b'.repeat(64);
+  const data = { mode: 'ask', available: true, timezone: 'America/Los_Angeles', proof };
+  setResponse(() => Response.json(data));
+  assert.deepEqual(await invoke('scheduled-preference'), {
+    mode: data.mode, timezone: data.timezone, available: data.available,
+  });
+  assert.ok((await invoke('set-scheduled-preference', 'invalid')).error);
+  setResponse(() => Response.json({ ...data, mode: 'auto' }));
+  assert.equal((await invoke('set-scheduled-preference', 'auto')).mode, 'auto');
+  assert.equal(calls.at(-1).options.method, 'POST');
+  assert.deepEqual(JSON.parse(calls.at(-1).options.body), { mode: 'auto', proof });
+  assert.equal(calls.at(-1).options.credentials, 'include');
+  setOrigin('https://other.example');
+  assert.ok((await invoke('set-scheduled-preference', 'ask')).error);
+  assert.equal(calls.length, 2);
+});
+
 test('account status uses the desktop cookie session and returns only its verified state', async () => {
   const { setup, invoke, calls, setResponse } = fixture();
   setup.show();

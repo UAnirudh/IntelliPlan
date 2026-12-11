@@ -252,8 +252,15 @@ textarea:focus-visible { outline-offset: -1px; }
 .composer-actions, .feedback { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .tool-button { color: var(--muted); }
 #send { margin-left: auto; }
-#attachment { padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--inset); }
-#source-picker, #snapshot-preview, #voice-preview { display: grid; gap: 6px; }
+#attachment, #assignment-picker, #assignment-selected {
+  padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--inset);
+}
+#source-picker, #snapshot-preview, #voice-preview, #assignment-picker, #assignment-selected {
+  display: grid; gap: 6px;
+}
+#assignment-selected { overflow-wrap: anywhere; }
+#assignment-selected p { margin: 0; }
+#remove-assignment { justify-self: start; }
 #snapshot-frame { position: relative; justify-self: start; max-width: 100%; }
 #snapshot { display: block; max-width: 100%; max-height: 180px; }
 #crop-area { position: absolute; inset: 0; cursor: crosshair; touch-action: none; }

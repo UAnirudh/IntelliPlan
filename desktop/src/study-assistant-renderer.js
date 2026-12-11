@@ -20,12 +20,14 @@ let capturingScreen = false;
 let clip = null;
 let screenshot = null;
 let fullScreenshot = null;
+let assignment = null;
 let crop = null;
 let cropDrag = null;
 let layout = 'compact';
 let sessionView;
 let suggestedQuestion;
 let sessionBusy = false;
+let scheduledRefreshPending = false;
 let sessionClock;
 let agendaGeneration = 0;
 let agendaLoading = false;
@@ -40,6 +42,7 @@ function feedback(message = '', error = false, signIn = false) {
 
 function escapeAction() {
   if (recording) return 'recording';
+  if (!$('assignment-picker').hidden && agenda.hidden) return busy ? 'wait' : 'assignment';
   if (!agenda.hidden) {
     if (sessionBusy) return 'wait';
     if (reviewSelection) return $('study-move').hidden ? 'review' : 'move';
@@ -50,7 +53,8 @@ function escapeAction() {
 
 function updateEscapeHint() {
   const labels = { recording: 'Cancel recording', review: 'Cancel review', move: 'Cancel move',
-    agenda: 'Back to Ask Plani', wait: 'Session update in progress', close: 'Close' };
+    assignment: 'Cancel assignment selection', agenda: 'Back to Ask Plani',
+    wait: 'Update in progress', close: 'Close' };
   $('escape-action').textContent = labels[escapeAction()];
 }
 
@@ -71,11 +75,20 @@ function updateControls() {
   updateEscapeHint();
   $('open-planner').hidden = sessionView?.kind === 'done' || sessionView?.kind === 'empty' ||
     (!agenda.hidden && !$('agenda-planner').hidden);
-  $('send').disabled = busy || Boolean(recording || crop) || !question.value.trim();
-  $('resume-chat').disabled = busy || Boolean(recording);
+  const choosingAssignment = !$('assignment-picker').hidden;
+  $('send').disabled = busy || choosingAssignment || Boolean(recording || crop) || !question.value.trim();
+  $('resume-chat').disabled = busy || Boolean(recording || assignment);
   $('mic').disabled = !recordingNow && (busy || Boolean(recording || crop || clip) ||
     !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder);
-  $('screen').disabled = busy || Boolean(recording || crop) || !navigator.mediaDevices?.getDisplayMedia;
+  $('screen').disabled = busy || choosingAssignment || Boolean(recording || crop || assignment) ||
+    !navigator.mediaDevices?.getDisplayMedia;
+  $('open-assignments').hidden = Boolean(assignment);
+  $('open-assignments').disabled = busy || choosingAssignment || Boolean(recording || crop || screenshot) ||
+    !$('source-picker').hidden;
+  $('assignment-options').disabled = busy;
+  $('choose-assignment').disabled = busy || !$('assignment-options').value;
+  $('cancel-assignment').disabled = busy;
+  $('remove-assignment').disabled = busy;
   $('mic').dataset.recording = String(recordingNow);
   $('mic-label').textContent = recordingNow ? 'Stop recording' : 'Record';
   $('capture').disabled = busy || Boolean(recording || crop) || !sourceSelect.value;
@@ -87,8 +100,8 @@ function updateControls() {
   $('restore-snapshot').disabled = busy || !snapshot.complete;
   sourceSelect.disabled = busy;
   $('attachment').hidden = ['source-picker', 'snapshot-preview', 'voice-preview'].every(id => $(id).hidden);
-  const needsRoom = Boolean(captureMessage) || !$('attachment').hidden || $('empty-chat').hidden ||
-    !$('finish-confirmation').hidden || !agenda.hidden;
+  const needsRoom = Boolean(captureMessage || assignment) || choosingAssignment || !$('attachment').hidden ||
+    $('empty-chat').hidden || !$('finish-confirmation').hidden || !agenda.hidden;
   const nextLayout = needsRoom ? 'expanded' : sessionView?.managed ? 'session' : 'compact';
   if (layout !== nextLayout) {
     layout = nextLayout;
@@ -126,6 +139,31 @@ function addTurn(speaker, message) {
   $('empty-chat').hidden = true;
   conversation.append(entry);
   conversation.scrollTop = conversation.scrollHeight;
+}
+
+function showAssignment(value) {
+  assignment = value;
+  $('assignment-selected').hidden = !value;
+  $('assignment-title').textContent = value?.title || '';
+  $('assignment-details').textContent = value ? assignmentDetails(value) : '';
+  if (value) $('send').setAttribute('aria-describedby', 'assignment-disclosure');
+  else $('send').removeAttribute('aria-describedby');
+  conversation.querySelectorAll('.turn').forEach(turn => turn.remove());
+  $('empty-chat').hidden = false;
+}
+
+function assignmentDetails(item) {
+  const deadline = item.dueDate && new Date(item.dueDate + 'T00:00:00Z');
+  const due = deadline && !Number.isNaN(deadline.getTime()) ? 'Due ' + agendaDate.format(deadline) : 'No due date';
+  return [item.course, due].filter(Boolean).join(' · ');
+}
+
+function closeAssignmentPicker() {
+  $('assignment-options').replaceChildren();
+  $('assignment-picker').hidden = true;
+  $('open-assignments').setAttribute('aria-expanded', 'false');
+  feedback();
+  updateControls();
 }
 
 function studyStatus(message = '', error = false) {
@@ -396,6 +434,7 @@ function showSession(plan) {
 
 async function refreshPlan() {
   if (sessionBusy) return;
+  scheduledRefreshPending = false;
   sessionBusy = true;
   updateStudyControls();
   try {
@@ -405,6 +444,7 @@ async function refreshPlan() {
   } finally {
     sessionBusy = false;
     updateStudyControls();
+    if (scheduledRefreshPending) void refreshPlan();
   }
 }
 
@@ -426,7 +466,7 @@ async function studyAction(action) {
     updateStudyControls();
   }
   if (result?.refreshAgenda && !agenda.hidden) loadAgenda();
-  if (result?.refresh) await refreshPlan();
+  if (result?.refresh || scheduledRefreshPending) await refreshPlan();
   return result;
 }
 
@@ -798,7 +838,7 @@ function sendQuestion(event) {
   if (!event.isTrusted) return;
   run(async () => {
     const draft = question.value.trim();
-    if (!draft || recording || crop) return;
+    if (!draft || recording || crop || !$('assignment-picker').hidden) return;
     if (suggestedQuestion?.draft === draft) {
       if (sessionBusy) {
         feedback('Wait for Active Study to finish updating, then send your question.');
@@ -812,7 +852,13 @@ function sendQuestion(event) {
       }
     }
     feedback('Waiting for Plani…');
-    const result = await assistant.ask(draft, screenshot || undefined);
+    const result = await assistant.ask(draft, screenshot || undefined, assignment?.selection);
+    if (result.cancelled) return;
+    if (result.assignmentChanged) {
+      showAssignment(null);
+      question.value = '';
+      suggestedQuestion = null;
+    }
     if (result.error) {
       showProblem(result);
       return;
@@ -826,6 +872,54 @@ function sendQuestion(event) {
     question.focus();
   });
 }
+
+$('open-assignments').addEventListener('click', async event => {
+  if (!event.isTrusted || $('open-assignments').disabled || assignment) return;
+  await run(async () => {
+    feedback('Loading Canvas assignments…');
+    const result = await assistant.listAssignments();
+    if (result.cancelled || !agenda.hidden) return;
+    if (result.error) { showProblem(result); return; }
+    if (!result.assignments?.length) {
+      feedback('No Canvas assignments are available.');
+      return;
+    }
+    const options = $('assignment-options');
+    options.replaceChildren(new Option('Select an assignment', ''));
+    for (const item of result.assignments) {
+      options.add(new Option(item.title + ' · ' + assignmentDetails(item), item.selection));
+    }
+    $('assignment-picker').hidden = false;
+    $('open-assignments').setAttribute('aria-expanded', 'true');
+    feedback();
+  });
+  if (!$('assignment-picker').hidden) $('assignment-options').focus();
+});
+$('assignment-options').addEventListener('change', updateControls);
+$('choose-assignment').addEventListener('click', event => {
+  if (!event.isTrusted || $('choose-assignment').disabled) return;
+  run(async () => {
+    const result = await assistant.chooseAssignment($('assignment-options').value);
+    if (result.error) { showProblem(result); return; }
+    showAssignment(result.assignment);
+    closeAssignmentPicker();
+    question.focus();
+  });
+});
+$('cancel-assignment').addEventListener('click', () => {
+  closeAssignmentPicker();
+  $('open-assignments').focus();
+});
+$('remove-assignment').addEventListener('click', async event => {
+  if (!event.isTrusted || $('remove-assignment').disabled) return;
+  await run(async () => {
+    const result = await assistant.clearAssignment();
+    if (result.error) { showProblem(result); return; }
+    showAssignment(null);
+    feedback();
+  });
+  if (!assignment) $('open-assignments').focus();
+});
 
 $('cancel-source').addEventListener('click', () => {
   sourceSelect.replaceChildren();
@@ -1034,6 +1128,9 @@ document.addEventListener('keydown', event => {
       cancelMove();
     } else if (action === 'review') {
       cancelStudyReview();
+    } else if (action === 'assignment') {
+      closeAssignmentPicker();
+      $('open-assignments').focus();
     } else if (action === 'agenda') {
       setAgendaOpen(false);
     } else if (action === 'close') {
@@ -1075,4 +1172,9 @@ for (const starter of document.querySelectorAll('[data-starter]')) {
   });
 }
 updateControls();
+const unsubscribeScheduledStart = assistant.onScheduledStart(() => {
+  scheduledRefreshPending = true;
+  void refreshPlan();
+});
+window.addEventListener('pagehide', unsubscribeScheduledStart, { once: true });
 refreshPlan();

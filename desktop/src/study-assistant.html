@@ -137,6 +137,22 @@
     <form id="composer">
       <label for="question" class="sr-only">Your question for Plani</label>
       <textarea id="question" rows="2" maxlength="4000" placeholder="Enter your question…"></textarea>
+      <div id="assignment-picker" hidden>
+        <label for="assignment-options">Canvas assignments</label>
+        <select id="assignment-options"></select>
+        <div class="capture-actions">
+          <button type="button" id="choose-assignment">Use assignment</button>
+          <button type="button" class="quiet" id="cancel-assignment">Cancel</button>
+        </div>
+      </div>
+      <div id="assignment-selected" hidden>
+        <div>
+          <strong id="assignment-title"></strong>
+          <p id="assignment-details" class="muted"></p>
+        </div>
+        <p id="assignment-disclosure">When you send, Plani can share assignment instructions and matching connected files with its AI provider.</p>
+        <button type="button" class="quiet" id="remove-assignment">Remove assignment</button>
+      </div>
       <div id="attachment" hidden>
         <div id="source-picker" hidden>
           <label for="screen-source">Choose a window or display</label>
@@ -191,6 +207,8 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
           <span>Screenshot</span>
         </button>
+        <button id="open-assignments" type="button" class="quiet" aria-expanded="false"
+                aria-controls="assignment-picker">Canvas assignment</button>
         <button id="send" class="primary text-button" type="submit" disabled>Send
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
         </button>

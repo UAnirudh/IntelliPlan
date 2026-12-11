@@ -35,6 +35,21 @@
         <input type="checkbox" id="startup" aria-describedby="startup-status" disabled>
       </div>
     </section>
+    <section aria-labelledby="studying">
+      <h2 id="studying">Scheduled study sessions</h2>
+      <p id="scheduled-help">Choose whether to start sessions manually or let the desktop app start a due block while it is running and you are using your computer. Automatic starts apply to your account on desktop, including when this window is closed.</p>
+      <div class="row">
+        <label for="scheduled-mode">Start behavior</label>
+        <div class="controls">
+          <select id="scheduled-mode" aria-describedby="scheduled-help scheduled-status" disabled>
+            <option value="ask">Ask me first</option>
+            <option value="auto">Start automatically</option>
+          </select>
+          <button id="save-scheduled-mode" type="button" disabled>Save</button>
+        </div>
+      </div>
+      <p id="scheduled-status" role="status">Checking your setting…</p>
+    </section>
     <section aria-labelledby="access">
       <h2 id="access">What Plani can access</h2>
       <dl>
@@ -46,10 +61,6 @@
         <div>
           <dt>Microphone <span>On request</span></dt>
           <dd>Recording starts when you choose Record. Stop or cancel at any time. Sending the clip requests cloud transcription. Review the transcript before sending it to the tutor.</dd>
-        </div>
-        <div>
-          <dt>Study sessions <span>Start manually</span></dt>
-          <dd>Plani shows scheduled study blocks. You decide when to start a session.</dd>
         </div>
         <div>
           <dt>Browser focus <span>Disconnected</span></dt>

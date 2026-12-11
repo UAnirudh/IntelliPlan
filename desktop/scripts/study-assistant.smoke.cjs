@@ -23,6 +23,11 @@ const studyWrites = [];
 const reminderReads = [];
 const agendaReads = [];
 const moveRequests = [];
+const assignmentReads = [];
+const syntheticAssignmentScope = 'signed-synthetic-assignment-scope';
+let assignmentExpired = false;
+let pendingAssignmentList;
+let pendingAssignmentReply;
 const guard = [
   'import json, sys',
   'from flask import Flask',
@@ -48,6 +53,7 @@ let finishResponse = 'confirmed';
 let agendaState = 'partial';
 let holdNextAgenda;
 let holdNextReview;
+let holdNextCurrent;
 let calendarZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const agendaRevision = '1'.repeat(64);
 let currentAgendaRevision = agendaRevision;
@@ -115,7 +121,18 @@ const server = http.createServer(async (req, res) => {
   if (req.url === '/api/active/current') {
     if (planState === 'signed-out') return send(401, { error: 'sign_in_required' });
     if (planState === 'unavailable') return send(503, { message: 'Synthetic plan temporarily unavailable.' });
-    return send(200, { session: active, supports_atomic_start: supportsAtomicStart });
+    const current = active;
+    const hold = holdNextCurrent;
+    holdNextCurrent = null;
+    if (hold) {
+      hold.requested = true;
+      await hold.pending;
+    }
+    return send(200, { session: current, supports_atomic_start: supportsAtomicStart });
+  }
+  if (req.url === '/api/active/scheduled-start' && req.method === 'POST') {
+    active = { id: 823, state: 'running', title: 'Synthetic automatic session', planned_minutes: 25 };
+    return send(201, { started: true, session: active });
   }
   if (req.url === '/api/active/focus-permission') return send(200, { allowed: monitoringAllowed });
   if (req.url === '/api/tutor/monitoring-frame' && req.method === 'GET') {
@@ -148,6 +165,15 @@ const server = http.createServer(async (req, res) => {
       { role: 'assistant', content: 'Synthetic earlier explanation' },
       { role: 'system', content: 'Do not display this' }],
   });
+  if (req.url === '/api/tutor/assignments?desktop=1' && req.method === 'GET') {
+    assignmentReads.push(req.method);
+    await pendingAssignmentList;
+    return send(200, { assignment_selection: syntheticAssignmentScope, assignments: [
+      { id: '823', course_id: '413', title: 'Synthetic <b>geometry</b>', course: 'Synthetic math',
+        due_date: '2026-12-12', private_field: 'ignored' },
+      { id: 'malformed', course_id: '413', title: 'Malformed assignment' },
+    ] });
+  }
 
   const check = spawnSync('python', ['-c', guard, JSON.stringify([
     'http://' + req.headers.host + req.url,
@@ -258,6 +284,10 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.url === '/api/tutor') {
     received.push({ route: 'tutor', body });
+    await pendingAssignmentReply;
+    if (assignmentExpired && body.assignment_selection) {
+      return send(409, { error: 'assignment_selection_changed', message: 'Your Canvas selection expired.' });
+    }
     return send(200, { reply: 'Synthetic tutor response.', conversation_id: 14 });
   }
   return send(404, { error: 'unknown_route' });
@@ -572,6 +602,105 @@ async function checkStudyStarters(panel) {
   console.log('PASS active study starters, draft preservation, plain-text titles, stale session checks, and explicit send');
 }
 
+async function checkAssignmentTutor(panel, assistant, origin) {
+  assert.deepEqual(assignmentReads, [], 'opening Ask Plani never lists connected assignments');
+  await script(panel, 'document.getElementById("open-assignments").click()');
+  assert.deepEqual(assignmentReads, [], 'only a student click opens the Canvas picker');
+  const choose = async () => {
+    await click(panel, '#open-assignments');
+    await until(() => shownControl(panel, 'assignment-picker'), 'Canvas assignment picker');
+    assert.match(await readText(panel, '#assignment-options'), /Synthetic math.*Due.*Dec 12/);
+    const options = await script(panel, 'Array.from(document.getElementById("assignment-options").options, o => o.value)');
+    assert.equal(options.length, 2);
+    assert.match(options[1], /^[a-f0-9-]{36}$/);
+    await script(panel, '(() => { const picker = document.getElementById("assignment-options");' +
+      'picker.selectedIndex = 1; picker.dispatchEvent(new Event("change")); })()');
+    await click(panel, '#choose-assignment');
+    await until(() => shownControl(panel, 'assignment-selected'), 'selected Canvas assignment');
+    assert.equal(await readText(panel, '#assignment-title'), 'Synthetic <b>geometry</b>');
+    assert.equal(await script(panel, 'document.querySelector("#assignment-title b")'), null);
+    assert.match(await readText(panel, '#assignment-disclosure'), /When you send.*AI provider/);
+    return options[1];
+  };
+  await click(panel, '#open-assignments');
+  await until(() => shownControl(panel, 'assignment-picker'), 'Canvas assignment picker before canceling');
+  await click(panel, '#cancel-assignment');
+  assert.equal(await shownControl(panel, 'assignment-selected'), false);
+  const selection = await choose();
+  assert.deepEqual(received, [], 'listing and selecting do not call the tutor');
+  assert.equal(await script(panel, 'document.getElementById("screen").disabled'), true);
+  const combined = await script(panel, 'window.studyAssistant.ask("Question", "/9j/AAAA", ' +
+    JSON.stringify(selection) + ')');
+  assert.match(combined.error, /text question/);
+  assert.deepEqual(received, [], 'an assignment cannot be combined with image tutoring');
+
+  await setQuestion(panel, 'What is a perpendicular bisector?');
+  await click(panel, '#send');
+  await until(async () => (await readText(panel, '#conversation')).includes('Synthetic tutor response.'), 'Canvas tutor reply');
+  assert.deepEqual(received[0], { route: 'tutor', body: {
+    messages: [{ role: 'user', content: 'What is a perpendicular bisector?' }], conversation_id: null,
+    assignment_ref: { course_id: '413', assignment_id: '823' }, assignment_selection: syntheticAssignmentScope,
+  } });
+  await click(panel, '#remove-assignment');
+  await until(async () => !await shownControl(panel, 'assignment-selected'), 'Canvas assignment removed');
+  await setQuestion(panel, 'Why does the Sun shine?');
+  await click(panel, '#send');
+  await until(() => received.length === 2, 'unattached text question');
+  assert.equal(Object.hasOwn(received[1].body, 'assignment_ref'), false);
+  assert.equal(received[1].body.conversation_id, null);
+  await until(() => script(panel, '!document.getElementById("open-assignments").disabled'), 'plain reply completed');
+
+  await choose();
+  assignmentExpired = true;
+  await setQuestion(panel, 'Another synthetic assignment question');
+  await click(panel, '#send');
+  await until(async () => /selection expired/.test(await readText(panel, '#status')), 'stale selection feedback');
+  assert.equal(await shownControl(panel, 'assignment-selected'), false);
+  assert.equal(await script(panel, 'document.getElementById("question").value'), '');
+  console.log('PASS opt-in assignment picker, disclosure, explicit text send, removal, and stale selection');
+
+  assignmentExpired = false;
+  const cookies = session.defaultSession.cookies;
+  const accountCookie = { url: origin, name: 'session', httpOnly: true };
+  await cookies.set({ ...accountCookie, value: 'synthetic-owner-one' });
+  assistant.setBar(true);
+  const waitForBar = () => until(() => panel.isVisible() && panel.webContents.getURL().endsWith('/study-assistant-bar.html'),
+    'return to bar after authentication changed');
+  const reopen = async () => {
+    await click(panel, '#expand');
+    await until(() => panel.isVisible() && panel.webContents.getURL().endsWith('/study-assistant.html'),
+      'fresh panel after authentication changed');
+  };
+  const releaseList = Promise.withResolvers();
+  pendingAssignmentList = releaseList.promise;
+  const expectedReads = assignmentReads.length + 1;
+  await click(panel, '#open-assignments');
+  await until(() => assignmentReads.length === expectedReads, 'in-flight Canvas list');
+  await cookies.remove(origin, accountCookie.name);
+  await waitForBar();
+  pendingAssignmentList = undefined;
+  releaseList.resolve();
+  await cookies.set({ ...accountCookie, value: 'synthetic-owner-two' });
+  await reopen();
+  assert.equal(await shownControl(panel, 'assignment-picker'), false);
+
+  await choose();
+  const releaseReply = Promise.withResolvers();
+  pendingAssignmentReply = releaseReply.promise;
+  const expectedReplies = received.length + 1;
+  await setQuestion(panel, 'Synthetic question from old account');
+  await click(panel, '#send');
+  await until(() => received.length === expectedReplies, 'in-flight assignment tutor reply');
+  await cookies.set({ ...accountCookie, value: 'synthetic-owner-three' });
+  await waitForBar();
+  pendingAssignmentReply = undefined;
+  releaseReply.resolve();
+  await reopen();
+  assert.equal(await shownControl(panel, 'assignment-selected'), false);
+  assert.doesNotMatch(await readText(panel, '#conversation'), /old account|Synthetic tutor response/);
+  console.log('PASS real desktop cookie logout and replacement suppress late Canvas data and replies');
+}
+
 async function main() {
   const origin = await new Promise(resolve => {
     server.listen(0, '127.0.0.1', () => resolve('http://127.0.0.1:' + server.address().port));
@@ -598,6 +727,36 @@ async function main() {
       return true;
     },
   });
+  if (process.argv.includes('--assignment-tutor-only')) {
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'assignment panel');
+    await checkAssignmentTutor(panel, assistant, origin);
+    tray.destroy();
+    return;
+  }
+  if (process.argv.includes('--scheduled-refresh-only')) {
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'study panel');
+    await until(async () => (await readText(panel, '#session-label')) === 'Up next', 'initial plan');
+    let release;
+    const stale = { pending: new Promise(resolve => { release = resolve; }) };
+    holdNextCurrent = stale;
+    await click(panel, '#refresh-session');
+    await until(() => stale.requested, 'in-flight pre-start plan refresh');
+    try {
+      await assistant.checkScheduled();
+      assert.equal(assistant.hasManagedSession(), true);
+    } finally {
+      release();
+    }
+    await until(async () => (await readText(panel, '#session-title')) === active.title, 'visible automatic session');
+    assert.equal(await shownControl(panel, 'pause-study'), true);
+    assert.equal(assistant.hasManagedSession(), true, 'stale refresh does not release the scheduled timer');
+    assistant.suspend();
+    console.log('PASS an open panel refreshes after scheduled start and retains the managed timer');
+    tray.destroy();
+    return;
+  }
   if (process.argv.includes('--panel-text-size-only')) {
     assistant.setBar(true);
     const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'compact bar');

@@ -37,6 +37,7 @@ PREFERENCE_FIELDS = frozenset({
     'ai_personalization_opt_in', 'phone', 'sms_reminders_opt_in',
     'push_reminders_opt_in', 'reminder_lead_minutes', 'sms_carrier',
     'focus_enforcement', 'focus_grace_seconds', 'focus_alarm_file',
+    'scheduled_study_start',
     'premium_model_pref', 'premium_clarify',
 })
 

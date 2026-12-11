@@ -16,6 +16,9 @@ async function boot(args, options = {}) {
   const barPreferences = [];
   const reminderActions = [];
   const setupActions = [];
+  const scheduledActions = [];
+  const timeouts = [];
+  const cookies = new EventEmitter();
   const notificationActions = [];
   const handlers = new Map();
   const workerContents = { mainFrame: { url: 'https://intelliplan.tech/static/desktop-reminders.html' } };
@@ -69,8 +72,9 @@ async function boot(args, options = {}) {
     nativeImage: { createFromPath: () => ({ resize() { return this; }, setTemplateImage() {} }) },
     Menu: { buildFromTemplate: items => items, setApplicationMenu() {} },
     globalShortcut: { register() {}, isRegistered: () => false },
-    ipcMain: { handle(name, handler) { handlers.set(name, handler); } }, screen: new EventEmitter(), powerMonitor: new EventEmitter(),
-    session: { defaultSession: { setPermissionRequestHandler() {} } },
+    ipcMain: { handle(name, handler) { handlers.set(name, handler); } }, screen: new EventEmitter(),
+    powerMonitor: Object.assign(new EventEmitter(), { getSystemIdleState: () => options.idleState }),
+    session: { defaultSession: { cookies, setPermissionRequestHandler() {} } },
   };
   runInNewContext(mainCode, {
     require(name) {
@@ -87,6 +91,8 @@ async function boot(args, options = {}) {
       }) };
       if (name === './study-assistant') return { makeStudyAssistant: () => ({
         setBar: value => barPreferences.push(value),
+        checkScheduled: () => scheduledActions.push('check'),
+        cancelScheduled: () => scheduledActions.push('cancel'),
         reposition() {}, suspend() {}, restoreBar() {},
       }) };
       if (name === './plani-setup') return { makePlaniSetup: () => ({
@@ -98,10 +104,11 @@ async function boot(args, options = {}) {
     __dirname: path.dirname(mainPath),
     process: { argv: ['electron', '.', ...args], env: {}, platform: 'win32', on() {} },
     console, URL,
-    setTimeout() {}, clearTimeout() {}, setInterval() {},
+    setTimeout(callback) { timeouts.push(callback); }, clearTimeout() {}, setInterval() {},
   });
   await Promise.resolve();
-  return { windows, trays, barPreferences, reminderActions, setupActions, notificationActions, handlers, workerContents };
+  return { windows, trays, barPreferences, reminderActions, setupActions, notificationActions, handlers,
+    workerContents, scheduledActions, timeouts, cookies, powerMonitor: electron.powerMonitor };
 }
 
 test('background login starts reminder polling without opening the main window', async () => {
@@ -124,6 +131,49 @@ test('background login can show the Study Bar without opening the main web app',
   assert.equal(trays.length, 1);
   assert.equal(windows.length, 0);
   assert.deepEqual(barPreferences, [true]);
+});
+
+test('background study polling runs without a window and pauses on screen lock', async () => {
+  const { windows, scheduledActions, timeouts, powerMonitor } =
+    await boot(['--intelliplan-background'], { studyBar: false, idleState: 'active' });
+  assert.equal(windows.length, 0);
+  await timeouts[0]();
+  assert.deepEqual(scheduledActions, ['check']);
+  powerMonitor.emit('lock-screen');
+  await timeouts[0]();
+  assert.deepEqual(scheduledActions, ['check']);
+  powerMonitor.emit('unlock-screen');
+  await timeouts[0]();
+  assert.deepEqual(scheduledActions, ['check', 'check']);
+
+  const idle = await boot(['--intelliplan-background'], { idleState: 'idle' });
+  await idle.timeouts[0]();
+  assert.deepEqual(idle.scheduledActions, []);
+});
+
+test('only a real change to the current auth cookie cancels scheduled clock ownership', async () => {
+  const { scheduledActions, timeouts, cookies } =
+    await boot(['--intelliplan-background'], { studyBar: false, idleState: 'active' });
+  const auth = { name: 'session', domain: 'intelliplan.tech', hostOnly: true };
+  const change = (cause, removed, cookie = auth) => cookies.emit('changed', {}, cookie, cause, removed);
+  await timeouts[0]();
+  change('overwrite', true);
+  change('inserted-no-change-overwrite', false);
+  change('overwrite', true);
+  change('inserted-no-value-change-overwrite', false);
+  change('inserted', false, { ...auth, name: 'theme' });
+  change('explicit', true, { ...auth, domain: 'unrelated.test' });
+  assert.deepEqual(scheduledActions, ['check']);
+
+  change('overwrite', true);
+  change('inserted', false);
+  assert.deepEqual(scheduledActions, ['check', 'cancel']);
+  await timeouts[0]();
+  change('explicit', true);
+  assert.deepEqual(scheduledActions, ['check', 'cancel', 'check', 'cancel']);
+  await timeouts[0]();
+  change('expired-overwrite', true, { ...auth, name: 'remember_token' });
+  assert.deepEqual(scheduledActions, ['check', 'cancel', 'check', 'cancel', 'check', 'cancel']);
 });
 
 test('normal startup offers the Study Bar and first-run setup, with tray re-entry', async () => {

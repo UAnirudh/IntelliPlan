@@ -186,6 +186,11 @@ def permitted_processing(provider):
     from school_pilot import provider_allowed
     if not provider_allowed(provider):
         return False
+    # Assignment tutoring can include files from a linked school account.
+    # Recheck its scoped authority on each provider attempt or fallback.
+    assignment_check = getattr(g, 'desktop_assignment_check', None) if has_request_context() else None
+    if assignment_check and assignment_check():
+        return False
     from intelliplan.learning.courses import provider_user
     user = provider_user.get()
     if user is None and has_request_context():

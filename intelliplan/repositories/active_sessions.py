@@ -13,9 +13,10 @@ more here than in a typical CRUD repository:
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from hashlib import blake2b
-from typing import Any, Iterable, Sequence
+from typing import Any, Callable, Iterable, Sequence
 
 from time_utils import utcnow
 
@@ -39,6 +40,10 @@ class ActiveSessionInProgress(Exception):
     def __init__(self, session: Any) -> None:
         super().__init__("A study session is already in progress.")
         self.session = session
+
+
+class ScheduledStartSkipped(Exception):
+    """The reviewed block was already started or automatic start was withdrawn."""
 
 
 class ActiveSessionRepository:
@@ -83,6 +88,8 @@ class ActiveSessionRepository:
         due_date: date | None = None,
         focus_enabled: bool = False,
         replace_active: bool = True,
+        scheduled_day: tuple[datetime, datetime] | None = None,
+        confirm_scheduled: Callable[[], bool] | None = None,
     ) -> Any:
         """Open a session, retiring any the student left running.
 
@@ -99,6 +106,15 @@ class ActiveSessionRepository:
                 if current is not None:
                     self._session.commit()
                     raise ActiveSessionInProgress(current)
+            if scheduled_day is not None:
+                start, end = scheduled_day
+                past = self._scope(self._model.query, user_id, guest_id).filter(
+                    self._model.block_id == block_id,
+                    self._model.started_at >= start,
+                    self._model.started_at < end,
+                ).first()
+                if past is not None or confirm_scheduled is None or not confirm_scheduled():
+                    raise ScheduledStartSkipped
             row = self._model(
                 user_id=user_id,
                 guest_session_id=None if user_id else guest_id,
@@ -122,6 +138,22 @@ class ActiveSessionRepository:
             self._session.rollback()
             raise
         return row
+
+    @contextmanager
+    def serialize_start_preference(self, user_id: int):
+        """Share the session-start lock with a concurrent consent change."""
+        try:
+            self._lock_start(user_id, None)
+            if self._session.get_bind().dialect.name == "sqlite":
+                # Acquire SQLite's writer lock without mutating a session.
+                self._session.query(self._model).filter(False).update(
+                    {"state": self._model.state}, synchronize_session=False,
+                )
+            yield
+            self._session.commit()
+        except Exception:
+            self._session.rollback()
+            raise
 
     def _lock_start(self, user_id: int | None, guest_id: str | None) -> None:
         if self._session.get_bind().dialect.name != "postgresql":

@@ -33,6 +33,7 @@ DEFAULTS = {
     "ai_personalization_opt_in": False, "marketing_emails_opt_in": False,
     "marketing_opt_in_at": None, "marketing_consent_version": None,
     "role": "student", "focus_enforcement": "off", "focus_alarm_file": None,
+    "scheduled_study_start": "ask",
     "focus_grace_seconds": 25, "paid_until": None, "referral_rewarded_at": None,
     "streak_emails_opt_in": True, "stripe_customer_id": None,
     "stripe_paid_until": None, "stripe_event_created": None,
