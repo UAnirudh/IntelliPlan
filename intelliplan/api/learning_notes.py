@@ -189,12 +189,15 @@ def manage():
 
 
 @learning_notes_bp.get('/api/learning-notes/review')
-@login_required
 def review_notes():
     """Offer titles first. Reveal only a requested card from the same saved revision."""
     def reply(payload, status=200):
         return payload, status, {'Cache-Control': 'private, no-store'}
 
+    # Login redirects are rejected by the desktop client. Authenticate before
+    # opening storage and report expired sessions as JSON like other API errors.
+    if not current_user.is_authenticated:
+        return reply({'error': 'unauthorized'}, 401)
     repository = accounts()
     account = repository.get(current_user.id)
     if not account or not _session_active(account):

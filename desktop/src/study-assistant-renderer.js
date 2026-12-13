@@ -1463,34 +1463,48 @@ function setupRecall() {
   const bodyEl = $('recall-body');
   const actionsEl = $('recall-actions');
 
-  let queue = [];
+  const scratch = $('recall-scratch');
+  const attempt = $('recall-attempt');
+  const focus = $('recall-focus');
+  const includeAll = $('recall-all');
+  let round;
   let generation = 0;
 
   function message(title, body) {
     titleEl.textContent = title;
     bodyEl.textContent = body;
-    actionsEl.hidden = revealBtn.hidden = true;
+    actionsEl.hidden = revealBtn.hidden = scratch.hidden = true;
+    attempt.value = '';
+    attempt.readOnly = false;
     dialog.scrollTop = 0;
   }
 
-  function renderNote() {
-    const total = progressEl.max;
-    progressEl.value = total - queue.length;
+  function updateProgress() {
+    progressEl.max = round.total;
+    progressEl.value = round.total - round.remaining;
     progressEl.hidden = false;
-    countEl.textContent = `${progressEl.value} of ${total} recalled`;
-    if (!queue.length) {
-      message('Review complete', 'You recalled every note in this round.');
-      closeBtn.focus();
+    focus.hidden = !round.omitted;
+    countEl.textContent = `${progressEl.value} of ${round.total} recalled`;
+  }
+
+  function renderNote() {
+    updateProgress();
+    if (!round.remaining) {
+      const retryCount = round.retries;
+      message('Review complete', retryCount
+        ? `You came back to ${retryCount} ${retryCount === 1 ? 'note' : 'notes'} and recalled them all.`
+        : 'You recalled every note in this round.');
+      (round.omitted ? includeAll : closeBtn).focus();
       return;
     }
-    const item = queue[0];
+    const item = round.current();
     const prompts = {
       recap: 'What do you remember from this session?',
       practice: 'What would you practice next?',
       topic: 'What are the key ideas?',
     };
     message(item.title, prompts[item.kind] || 'Explain it in your own words before looking.');
-    revealBtn.disabled = revealBtn.hidden = false;
+    scratch.hidden = revealBtn.disabled = revealBtn.hidden = false;
     revealBtn.focus({ preventScroll: true });
   }
 
@@ -1508,23 +1522,42 @@ function setupRecall() {
     } else if (!result.items.length) {
       message('Make your first card', 'Save a learning note with a question as the title and an answer in the note.');
     } else {
-      queue = result.items;
-      progressEl.max = queue.length;
+      const matches = relatedNotes(result.items, sessionView);
+      round = makeReviewRound(result.items, matches);
+      if (round.omitted) {
+        const context = sessionView.kind === 'next' ? 'Next up' : 'Studying';
+        $('recall-context').textContent = context + ' · ' + (sessionView.title || sessionView.course);
+        includeAll.textContent = 'Include all (' + result.items.length + ')';
+      }
       renderNote();
     }
   });
 
+  includeAll.addEventListener('click', event => {
+    if (!event.isTrusted || !dialog.open || !round?.omitted) return;
+    const finished = !round.remaining;
+    round.includeAll();
+    if (finished) renderNote();
+    else {
+      updateProgress();
+      (actionsEl.hidden ? revealBtn : againBtn).focus();
+    }
+  });
+
   revealBtn.addEventListener('click', async event => {
-    if (!event.isTrusted || !dialog.open || !queue.length || revealBtn.disabled) return;
+    if (!event.isTrusted || !dialog.open || !round?.remaining || revealBtn.disabled) return;
     const currentGen = generation;
     revealBtn.disabled = true;
-    const result = await assistant.revealNote(queue[0].selection).catch(() => null);
+    const result = await assistant.revealNote(round.current().selection).catch(() => null);
     if (currentGen !== generation || !dialog.open) return;
     if (!result?.text) {
+      focus.hidden = true;
       message('Note unavailable', result?.error || 'Reopen review to refresh your notes.');
       return;
     }
     bodyEl.textContent = result.text;
+    attempt.readOnly = true;
+    scratch.hidden = !attempt.value.trim();
     revealBtn.hidden = true;
     actionsEl.hidden = false;
     againBtn.focus({ preventScroll: true });
@@ -1534,8 +1567,7 @@ function setupRecall() {
   for (const button of [againBtn, gotBtn]) {
     button.addEventListener('click', event => {
       if (!event.isTrusted || !dialog.open || actionsEl.hidden) return;
-      const item = queue.shift();
-      if (button === againBtn) queue.push(item);
+      round.grade(button === againBtn);
       renderNote();
     });
   }
@@ -1548,7 +1580,9 @@ function setupRecall() {
   });
   dialog.addEventListener('close', () => {
     generation++;
-    queue = [];
+    round = null;
+    focus.hidden = true;
+    $('recall-context').textContent = '';
     message('', '');
     countEl.textContent = '';
     progressEl.hidden = true;

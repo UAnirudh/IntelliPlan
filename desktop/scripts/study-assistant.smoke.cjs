@@ -177,10 +177,14 @@ const server = http.createServer(async (req, res) => {
     return send(200, { enabled: true, proof: 'synthetic-proof', items: [
       { id: 'a'.repeat(32), title: 'Gravity', kind: 'concept' },
       { id: 'b'.repeat(32), title: 'Orbits', kind: 'topic' },
+      ...(process.argv.includes('--focused-review-only') ? [
+        { id: 'c'.repeat(32), title: 'Geometry · area of a triangle', kind: 'concept' },
+      ] : []),
     ] });
   }
   if (req.url.startsWith('/api/learning-notes/review?note_id=')) {
     if (req.headers['x-review-proof'] !== 'synthetic-proof') return send(409, {});
+    if (req.url.endsWith('c'.repeat(32))) return send(200, { text: 'Multiply the base by the perpendicular height, then divide by two.' });
     return send(200, { text: req.url.endsWith('a'.repeat(32)) ? 'Synthetic <b>answer</b>' : 'Motion' });
   }
   if (req.url === '/api/tutor/assignments?desktop=1' && req.method === 'GET') {
@@ -786,6 +790,36 @@ async function main() {
     const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'assignment panel');
     await checkAssignmentTutor(panel, assistant, origin);
     tray.destroy();
+    return;
+  }
+  if (process.argv.includes('--focused-review-only')) {
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+    await until(async () => (await readText(panel, '#session-label')) === 'Up next', 'next course loaded');
+    await click(panel, '#review-notes');
+    await until(() => shownControl(panel, 'recall-reveal'), 'focused deck');
+    assert.match(await readText(panel, '#recall-title'), /^Geometry/);
+    assert.equal(await readText(panel, '#recall-count'), '0 of 1 recalled');
+    await click(panel, '#recall-attempt');
+    panel.webContents.insertText('Half the base times the height.');
+    const answer = () => script(panel, 'document.querySelector("#recall-attempt").value');
+    await until(async () => (await answer()).includes('Half'), 'student attempt');
+    await click(panel, '#recall-reveal');
+    await until(() => shownControl(panel, 'recall-actions'), 'answer comparison');
+    assert.equal(await answer(), 'Half the base times the height.');
+    assert.match(await readText(panel, '#recall-body'), /perpendicular/);
+    await captureForReview(panel, 'study-focused.png');
+    await click(panel, '#recall-got');
+    await until(async () => (await readText(panel, '#recall-title')) === 'Review complete', 'focused round complete');
+    assert.equal(await answer(), '');
+    await click(panel, '#recall-all');
+    await until(async () => (await readText(panel, '#recall-title')) === 'Gravity', 'other notes');
+    assert.equal(await readText(panel, '#recall-count'), '1 of 3 recalled');
+    assert.equal(await shownControl(panel, 'recall-focus'), false);
+    assert.deepEqual(received, []);
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS focused note ranking, private answer comparison and extending a finished round');
     return;
   }
   if (process.argv.includes('--recall-only')) {

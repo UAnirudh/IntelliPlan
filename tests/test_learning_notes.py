@@ -190,7 +190,12 @@ def test_review_notes_api(account_app, monkeypatch):
     app, _, _, (a, b), permitted = clients(account_app, monkeypatch)
     path = '/api/learning-notes/review'
     disabled = {'enabled': False, 'items': []}
-    assert app.test_client().get(path).status_code == 401
+    monkeypatch.setattr(app.login_manager, 'login_view', 'login')
+    for endpoint in (path, path + '?note_id=missing'):
+        signed_out = app.test_client().get(endpoint)
+        assert signed_out.status_code == 401
+        assert signed_out.json == {'error': 'unauthorized'}
+        assert signed_out.headers['Cache-Control'] == 'private, no-store'
     assert a.get(path).json == disabled
     post(a, 'enable')
     post(b, 'enable')
