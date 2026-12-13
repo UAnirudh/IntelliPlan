@@ -1,0 +1,161 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const { runInNewContext } = require('node:vm');
+const { composeScreenTutorQuestion } = require('../src/screen-tutor-prompts');
+
+const source = fs.readFileSync(path.join(__dirname, '../src/screen-observation-renderer.js'), 'utf8');
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+async function fixture(overrides) {
+  const elements = new Map();
+  function element(id) {
+    if (!elements.has(id)) {
+      const handlers = new Map();
+      elements.set(id, {
+        value: '', textContent: '', hidden: false, disabled: false, checked: false,
+        selectedOptions: [{ textContent: 'Window · Example worksheet' }],
+        addEventListener: (name, callback) => handlers.set(name, callback),
+        dispatch(name) {
+          return handlers.get(name)?.({ target: this, isTrusted: true, preventDefault() {} });
+        },
+        add() {}, replaceChildren() {}, focus() {},
+      });
+    }
+    return elements.get(id);
+  }
+  const endedTracks = [];
+  const bridge = {
+    async sources() { return { sources: [{ name: 'Example worksheet', token: 'synthetic-window' }] }; },
+    async choose() { return { allowed: true }; },
+    async cloudStatus() { return { available: true }; },
+    async pause() {},
+    async stop() {},
+    onEnded() {},
+    ...overrides,
+  };
+  const app = {
+    window: { screenObservation: bridge, addEventListener() {} },
+    document: {
+      hidden: false,
+      hasFocus: () => true,
+      getElementById: element,
+      addEventListener() {},
+      createElement(tag) {
+        if (tag === 'video') return { videoWidth: 128, videoHeight: 72, readyState: 2, async play() {} };
+        return { getContext: () => ({ drawImage() {} }), toDataURL: () => 'data:image/jpeg;base64,/9j/synthetic' };
+      },
+    },
+    navigator: {
+      mediaDevices: {
+        async getDisplayMedia() {
+          const track = { readyState: 'live', addEventListener() {}, stop() { endedTracks.push(track); } };
+          return { getTracks: () => [track], getVideoTracks: () => [track], getAudioTracks: () => [] };
+        },
+      },
+    },
+    Option: class {},
+    composeScreenTutorQuestion,
+    screenTutorQuestionLimit: 4000,
+    HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
+    performance: { now: () => 100 },
+    AbortSignal,
+    clearInterval() {},
+    setInterval() {},
+  };
+  element('screen-tutor').hidden = true;
+  runInNewContext(source, app);
+  await settle();
+  element('source').value = 'synthetic-window';
+  element('source').dispatch('change');
+  return {
+    element, endedTracks,
+    status: () => element('cloud-status').textContent,
+    start: async () => {
+      element('start').dispatch('click');
+      await settle();
+    },
+  };
+}
+
+test('monitoring remains active and local when cloud capability cannot be checked', async () => {
+  const check = Promise.withResolvers();
+  const app = await fixture({ cloudStatus: () => check.promise });
+  assert.equal(app.status(), 'Cloud sharing is off.');
+  await app.start();
+  assert.equal(app.element('status').textContent, 'Screen monitoring active');
+  assert.equal(app.status(), 'Checking screen tutoring availability…');
+  assert.equal(app.element('screen-tutor').hidden, true);
+  check.reject(new Error('Synthetic IPC failure'));
+  await settle();
+  assert.match(app.status(), /unavailable.*local/i);
+  assert.match(app.element('cloud-unavailable').textContent, /pause and resume/i);
+  assert.equal(app.element('status').textContent, 'Screen monitoring active');
+  assert.equal(app.endedTracks.length, 0);
+});
+
+test('cloud status distinguishes consent checks, request progress and stopping', async () => {
+  const permission = Promise.withResolvers();
+  const request = Promise.withResolvers();
+  const questions = [];
+  const app = await fixture({
+    cloudConsent: allowed => allowed ? permission.promise : Promise.resolve({}),
+    askScreen: question => { questions.push(question); return request.promise; },
+  });
+  await app.start();
+  assert.equal(app.status(), 'Cloud sharing is off.');
+  assert.equal(app.element('screen-tutor').hidden, false);
+  app.element('screen-draft').value = 'Why is the slope positive?';
+  app.element('screen-draft').dispatch('input');
+  const send = app.element('ask-screen');
+  assert.equal(send.disabled, true);
+  const consent = app.element('cloud-consent');
+  consent.checked = true;
+  consent.dispatch('change');
+  assert.match(app.status(), /checking permission/i);
+  assert.equal(send.disabled, true);
+  permission.resolve({ allowed: true });
+  await settle();
+  assert.match(app.status(), /sharing is on/i);
+  assert.equal(send.disabled, false);
+  send.dispatch('click');
+  assert.deepEqual(questions, ['Why is the slope positive?']);
+  assert.match(app.status(), /may send one frame to Groq/i);
+  assert.equal(send.disabled, true);
+  app.element('stop').dispatch('click');
+  request.resolve({ reply: 'Synthetic reply' });
+  await settle();
+  assert.equal(app.status(), 'Cloud sharing is off.');
+  assert.equal(app.element('status').textContent, 'Monitoring off');
+  assert.equal(app.element('screen-reply').hidden, true);
+  assert.equal(app.endedTracks.length, 1);
+});
+
+test('permission results for a released capture cannot replace current statuses', async () => {
+  const stalePermission = Promise.withResolvers();
+  const staleCheck = Promise.withResolvers();
+  let choices = 0;
+  let checks = 0;
+  const app = await fixture({
+    choose: async () => ({ allowed: ++choices > 1 }),
+    refreshPermission: () => stalePermission.promise,
+    cloudStatus: () => ++checks === 1 ? staleCheck.promise : Promise.resolve({ available: true }),
+  });
+  await app.start();
+  assert.equal(app.element('status').textContent, 'Monitoring paused');
+  await app.start();
+  assert.equal(app.status(), 'Checking screen tutoring availability…');
+  app.element('pause').dispatch('click');
+  assert.equal(app.status(), 'Cloud sharing is off.');
+  await app.start();
+  stalePermission.resolve({ allowed: false });
+  staleCheck.resolve({ error: 'Old source unavailable.' });
+  await settle();
+  assert.equal(app.element('status').textContent, 'Screen monitoring active');
+  assert.equal(app.element('message').textContent, 'Window · Example worksheet');
+  assert.equal(app.element('screen-tutor').hidden, false);
+  assert.equal(app.status(), 'Cloud sharing is off.');
+});

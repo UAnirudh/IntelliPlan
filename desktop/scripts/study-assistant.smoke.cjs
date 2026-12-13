@@ -915,6 +915,7 @@ async function main() {
     await expectActive(indicator);
     await until(async () => /unavailable on this server/.test(await readText(indicator, '#cloud-unavailable')),
       'disabled route shows frame-free availability result');
+    assert.match(await readText(indicator, '#cloud-status'), /unavailable.*local/i);
     assert.equal(await shownControl(indicator, 'screen-tutor'), false);
     assert.equal((await script(indicator, 'screenObservation.askScreen("Synthetic test", "/9j/AAAA")')).reply, undefined);
     assert.equal(monitoringFrames.length, 0, 'disabled capability never receives screen content');
@@ -928,6 +929,7 @@ async function main() {
     await script(indicator, 'window.observedTrack = stream.getVideoTracks()[0]');
     await click(indicator, '#pause');
     assert.equal(await readText(indicator, '#status'), 'Monitoring paused');
+    assert.equal(await readText(indicator, '#cloud-status'), 'Cloud sharing is off.');
     assert.equal(await script(indicator, 'observedTrack.readyState === "ended" && frame.width === 0 && frame.height === 0'), true);
     monitoringFrameAvailable = true;
     await click(indicator, '#start');
@@ -941,7 +943,7 @@ async function main() {
       'guide.value = ' + JSON.stringify(value) + '; guide.dispatchEvent(new Event("change")); })()');
     const enableSharing = async monitor => {
       await click(monitor, '#cloud-consent');
-      await until(async () => /Sharing is on/.test(await readText(monitor, '#cloud-message')), 'explicit cloud consent');
+      await until(async () => /sharing is on/i.test(await readText(monitor, '#cloud-status')), 'explicit cloud consent');
     };
     await writeDraft(indicator, 'How can I start solving this synthetic problem?');
     await selectGuide(indicator, 'hint');
@@ -1005,13 +1007,13 @@ async function main() {
     await writeDraft(indicator, 'Help me reason through my next step using the same notation.');
     await click(indicator, '#ask-screen');
     await until(() => heldReply.release, 'synthetic Groq response pending');
-    assert.match(await readText(indicator, '#cloud-progress'), /Groq processing/);
+    assert.match(await readText(indicator, '#cloud-status'), /Request in progress/);
     await click(indicator, '#cloud-consent');
     await until(() => heldReply.aborted, 'revocation cancels the in-flight frame request');
     assert.equal(await readDraft(indicator), 'Help me reason through my next step using the same notation.');
     assert.equal(await readContext(indicator), '');
     assert.equal(await shownControl(indicator, 'screen-reply'), false, 'a canceled response is discarded');
-    assert.equal(await shownControl(indicator, 'cloud-progress'), false);
+    assert.equal(await readText(indicator, '#cloud-status'), 'Cloud sharing is off.');
     assert.equal(monitoringFrames.length, 3);
     fixture.destroy();
     await until(async () => (await readText(indicator, '#status')) === 'Monitoring paused', 'source loss');

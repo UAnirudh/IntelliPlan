@@ -30,7 +30,7 @@ button:disabled { opacity: .55; }
 label { font-weight: 650; }
 select { max-width: 100%; min-width: 0; }
 #message, .muted { color: var(--muted); }
-#cloud-progress { flex-basis: 100%; font-weight: 650; }
+#cloud-status { flex-basis: 100%; font-weight: 650; }
 #screen-tutor, #screen-question { display: grid; gap: .5rem; }
 #screen-tutor { padding-top: .8rem; border-top: 1px solid var(--border); }
 #screen-tutor h2 { margin: 0; font-size: 1rem; }

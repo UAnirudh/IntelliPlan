@@ -17,7 +17,7 @@
       <button id="pause" type="button" hidden>Pause</button>
       <button id="stop" type="button">Close</button>
     </div>
-    <span id="cloud-progress" role="status" hidden></span>
+    <span id="cloud-status" role="status">Cloud sharing is off.</span>
   </header>
   <main>
     <p id="scope">Choose a window or display. Monitoring can include private messages, notifications, or passwords in that source. Close sensitive content or pause monitoring before opening it.</p>
@@ -33,7 +33,7 @@
     <section id="screen-tutor" aria-labelledby="screen-tutor-title" hidden>
       <h2 id="screen-tutor-title">Ask about your screen</h2>
       <p id="cloud-disclosure">Each question you send includes one current frame from the selected source. IntelliPlan uses Groq to process the question and frame. Groq’s retention period is unverified here. Turn off sharing or pause to cancel, though a frame already received may still be processed.</p>
-      <label class="consent"><input id="cloud-consent" type="checkbox" aria-describedby="cloud-disclosure"> Allow cloud sharing for this monitoring session</label>
+      <label class="consent"><input id="cloud-consent" type="checkbox" aria-describedby="cloud-disclosure cloud-status"> Allow cloud sharing for this monitoring session</label>
       <p class="muted">Pause, Stop or a source change resets this permission.</p>
       <form id="screen-question">
         <div class="prompt-guide">

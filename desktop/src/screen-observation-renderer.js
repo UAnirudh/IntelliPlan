@@ -17,6 +17,7 @@ let paused = false;
 let loading = false;
 let frameSampledAt = -Infinity;
 let cloudGeneration = 0;
+let cloudCapability = 'idle';
 let cloudAllowed = false;
 let checkingCloudConsent = false;
 let asking = false;
@@ -41,8 +42,13 @@ function controls() {
   $('screen-length-error').hidden = !tooLong;
   $('screen-guide').disabled = !capturing || pending || asking;
   $('insert-screen-guide').disabled = $('screen-guide').disabled || !$('screen-guide').value;
-  $('cloud-progress').hidden = !asking;
-  $('cloud-progress').textContent = asking ? 'Sharing one frame for Groq processing…' : '';
+  const cloudStatus = asking ? 'Request in progress. It may send one frame to Groq.' :
+    checkingCloudConsent ? 'Checking permission to share…' :
+    cloudAllowed ? 'Cloud sharing is on for questions you send.' :
+    cloudCapability === 'checking' ? 'Checking screen tutoring availability…' :
+    cloudCapability === 'unavailable' ? 'Screen tutoring unavailable. Monitoring is local.' :
+    'Cloud sharing is off.';
+  if ($('cloud-status').textContent !== cloudStatus) $('cloud-status').textContent = cloudStatus;
 }
 
 function clearCloudReply() {
@@ -65,6 +71,7 @@ function clearTutorContext() {
 function release() {
   captureGeneration++;
   cloudGeneration++;
+  cloudCapability = 'idle';
   cloudAllowed = checkingCloudConsent = asking = false;
   $('cloud-consent').checked = false;
   $('cloud-consent').disabled = false;
@@ -110,15 +117,19 @@ function sample() {
 }
 
 async function showCloudCapability(generation) {
+  let result;
   try {
-    const result = await bridge.cloudStatus();
-    if (generation !== captureGeneration) return;
-    $('screen-tutor').hidden = result.available !== true;
-    $('cloud-unavailable').textContent = result.error || '';
-    $('cloud-unavailable').hidden = !result.error;
+    result = await bridge.cloudStatus();
   } catch {
-    // Local monitoring remains available.
+    result = { error: 'Could not check screen tutoring. Pause and resume monitoring to retry.' };
   }
+  if (generation !== captureGeneration) return;
+  const available = result?.available === true;
+  cloudCapability = available ? 'available' : 'unavailable';
+  $('screen-tutor').hidden = !available;
+  $('cloud-unavailable').textContent = available ? '' : result?.error || 'Pause and resume monitoring to check again.';
+  $('cloud-unavailable').hidden = available;
+  controls();
 }
 
 async function setCloudConsent(event) {
@@ -128,8 +139,7 @@ async function setCloudConsent(event) {
   const generation = ++cloudGeneration;
   cloudAllowed = asking = false;
   checkingCloudConsent = allowed;
-  $('cloud-message').textContent = allowed ? 'Checking account permission…' :
-    wasAsking ? 'Sharing canceled. Groq may already have received the frame.' : 'Cloud sharing is off.';
+  $('cloud-message').textContent = !allowed && wasAsking ? 'Sharing canceled. Groq may already have received the frame.' : '';
   if (!allowed) clearTutorContext();
   clearCloudReply();
   controls();
@@ -137,8 +147,7 @@ async function setCloudConsent(event) {
     const result = await bridge.cloudConsent(allowed);
     if (generation !== cloudGeneration || !allowed) return;
     cloudAllowed = result.allowed === true;
-    $('cloud-message').textContent = cloudAllowed ? 'Sharing is on for questions you send.' :
-      result.error || 'Could not enable sharing. Try again.';
+    if (!cloudAllowed) $('cloud-message').textContent = result.error || 'Could not enable sharing. Try again.';
   } catch {
     if (generation === cloudGeneration) $('cloud-message').textContent = 'Could not update sharing. Try again.';
   } finally {
@@ -257,8 +266,11 @@ async function start() {
     if (generation !== captureGeneration) return;
     if (!grant.allowed) {
       pause('Screen access needs to be checked again. Choose Resume monitoring.');
+      const pausedGeneration = captureGeneration;
       const permission = await bridge.refreshPermission();
-      if (!permission.allowed && document.hasFocus()) $('message').textContent = 'Screen monitoring is unavailable for this account.';
+      if (pausedGeneration === captureGeneration && !permission.allowed && document.hasFocus()) {
+        $('message').textContent = 'Screen monitoring is unavailable for this account.';
+      }
       return;
     }
     const captured = await navigator.mediaDevices.getDisplayMedia({
@@ -294,6 +306,7 @@ async function start() {
     }, sampleInterval);
     pending = false;
     paused = false;
+    cloudCapability = 'checking';
     title('Screen monitoring active');
     $('message').textContent = $('source').selectedOptions[0].textContent;
     controls();
@@ -325,7 +338,9 @@ $('screen-draft').addEventListener('input', controls);
 $('stop').addEventListener('click', event => {
   if (!event.isTrusted) return;
   release();
+  paused = false;
   title('Monitoring off');
+  controls();
   void bridge.stop();
 });
 bridge.onEnded(message => pause(message));
