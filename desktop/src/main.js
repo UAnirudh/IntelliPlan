@@ -65,6 +65,7 @@ const studyAssistant = makeStudyAssistant({
   userAgent,
   openActive: returnToActive,
   openTutor: () => openPath('/tutor'),
+  openNotes: () => openPath('/settings/learning-notes'),
   openPlanner: () => openPath('/command-center'),
   openLogin: () => openPath('/login'),
   openCalendar: openPath,

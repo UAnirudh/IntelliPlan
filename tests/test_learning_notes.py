@@ -184,3 +184,37 @@ def test_notes_page_renders_with_the_live_app_layout_and_server_session(monkeypa
         with App.app.app_context():
             App.db.session.query(App.User).filter_by(id=account_id).delete()
             App.db.session.commit()
+
+
+def test_review_notes_api(account_app, monkeypatch):
+    app, _, _, (a, b), permitted = clients(account_app, monkeypatch)
+    path = '/api/learning-notes/review'
+    disabled = {'enabled': False, 'items': []}
+    assert app.test_client().get(path).status_code == 401
+    assert a.get(path).json == disabled
+    post(a, 'enable')
+    post(b, 'enable')
+    note = {'title': 'Atom', 'text': 'Synthetic body', 'kind': 'concept'}
+    post(a, 'create', **note)
+    response = a.get(path)
+    assert response.headers['Cache-Control'] == 'private, no-store'
+    assert response.json['enabled'] is True
+    [item] = response.json['items']
+    assert item == {'title': 'Atom', 'kind': 'concept', 'id': item['id']}
+    assert b.get(path).json['items'] == []
+    reveal = path + '?note_id=' + item['id']
+    headers = {'X-Review-Proof': response.json['proof']}
+    assert post(a, 'disable', token=response.json['proof']).status_code == 409
+    assert a.get(reveal).status_code == 409
+    assert b.get(reveal, headers=headers).status_code == 409
+    card = a.get(reveal, headers=headers)
+    assert card.json == note
+    assert card.headers['Cache-Control'] == 'private, no-store'
+    post(a, 'edit', note_id=item['id'], **dict(note, title='Revision'))
+    assert a.get(reveal, headers=headers).status_code == 409
+    headers = {'X-Review-Proof': a.get(path).json['proof']}
+    permitted['notes'] = False
+    assert a.get(path).json == a.get(reveal, headers=headers).json == disabled
+    permitted['notes'] = True
+    post(a, 'disable')
+    assert a.get(reveal, headers=headers).json == disabled

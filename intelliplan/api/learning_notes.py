@@ -186,3 +186,46 @@ def manage():
     if not changed:
         return redirect(url_for('.manage', conflict=1), 303)
     return redirect(url_for('.manage', saved=1), 303)
+
+
+@learning_notes_bp.get('/api/learning-notes/review')
+@login_required
+def review_notes():
+    """Offer titles first. Reveal only a requested card from the same saved revision."""
+    def reply(payload, status=200):
+        return payload, status, {'Cache-Control': 'private, no-store'}
+
+    repository = accounts()
+    account = repository.get(current_user.id)
+    if not account or not _session_active(account):
+        return reply({'error': 'unauthorized'}, 401)
+    disabled = {'enabled': False, 'items': []}
+    if not policy.decision(account, 'memories')[0]:
+        return reply(disabled)
+    try:
+        raw = repository.learning_notes(account.id)
+        saved = _checked_notes(raw)
+    except Exception as error:
+        return _unavailable(error)
+    if not saved['enabled']:
+        return reply(disabled)
+
+    # Domain separate read proofs so they cannot authorize a settings POST.
+    signer = URLSafeTimedSerializer(current_app.secret_key, salt='learning-notes-review-v1')
+    expected = _proof(account, raw)
+    note_id = request.args.get('note_id')
+    if note_id is None:
+        items = [{key: note[key] for key in ('id', 'title', 'kind')} for note in saved['items']]
+        return reply({'enabled': True, 'proof': signer.dumps(expected), 'items': items})
+
+    token = request.headers.get('X-Review-Proof', '')
+    try:
+        claimed = signer.loads(token, max_age=3600) if 0 < len(token) <= 256 else None
+    except BadData:
+        claimed = None
+    if not isinstance(claimed, str) or not hmac.compare_digest(claimed, expected):
+        return reply({'message': 'Your notes changed. Reopen review to refresh them.'}, 409)
+    for note in saved['items']:
+        if note['id'] == note_id:
+            return reply({key: note[key] for key in ('title', 'kind', 'text')})
+    return reply({'error': 'not_found'}, 404)

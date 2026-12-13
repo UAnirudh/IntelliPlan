@@ -173,6 +173,16 @@ const server = http.createServer(async (req, res) => {
       { role: 'assistant', content: 'Synthetic earlier explanation' },
       { role: 'system', content: 'Do not display this' }],
   });
+  if (req.url === '/api/learning-notes/review') {
+    return send(200, { enabled: true, proof: 'synthetic-proof', items: [
+      { id: 'a'.repeat(32), title: 'Gravity', kind: 'concept' },
+      { id: 'b'.repeat(32), title: 'Orbits', kind: 'topic' },
+    ] });
+  }
+  if (req.url.startsWith('/api/learning-notes/review?note_id=')) {
+    if (req.headers['x-review-proof'] !== 'synthetic-proof') return send(409, {});
+    return send(200, { text: req.url.endsWith('a'.repeat(32)) ? 'Synthetic <b>answer</b>' : 'Motion' });
+  }
   if (req.url === '/api/tutor/assignments?desktop=1' && req.method === 'GET') {
     assignmentReads.push(req.method);
     await pendingAssignmentList;
@@ -778,6 +788,51 @@ async function main() {
     tray.destroy();
     return;
   }
+  if (process.argv.includes('--recall-only')) {
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+    await until(async () => (await readText(panel, '#session-label')) === 'Up next', 'next course loaded');
+    await session.defaultSession.cookies.set({ url: origin, name: 'session', httpOnly: true, value: 'synthetic-note-owner' });
+    await setQuestion(panel, 'Preserve this draft');
+    await click(panel, '#review-notes');
+    await until(() => shownControl(panel, 'recall-reveal'), 'ready');
+    assert.equal(await readText(panel, '#recall-title'), 'Gravity');
+    const reveal = async () => {
+      assert.doesNotMatch(await readText(panel, '#recall-body'), /Synthetic|Motion/);
+      await click(panel, '#recall-reveal');
+      await until(() => shownControl(panel, 'recall-actions'), 'actions shown');
+    };
+    await captureForReview(panel, 'study-recall.png');
+    assert.deepEqual(received, [], 'review does not ask the tutor');
+    assert.equal(await script(panel, "window.studyAssistant.revealNote('a'.repeat(32)).then(r => !!r.error)"),
+      true, 'raw note IDs are not renderer selections');
+    await reveal();
+    assert.equal(await readText(panel, '#recall-body'), 'Synthetic <b>answer</b>');
+    assert.equal(await script(panel, 'document.querySelector("#recall-body").childElementCount'), 0);
+    await click(panel, '#recall-again');
+    await until(async () => (await readText(panel, '#recall-title')) === 'Orbits', 'next title Orbits');
+    await reveal();
+    assert.equal(await readText(panel, '#recall-body'), 'Motion');
+    await click(panel, '#recall-got');
+    await until(async () => (await readText(panel, '#recall-title')) === 'Gravity', 'retry Gravity');
+    assert.equal(await readText(panel, '#recall-count'), '1 of 2 recalled');
+    await reveal();
+    await click(panel, '#recall-got');
+    await until(async () => (await readText(panel, '#recall-title')) === 'Review complete', 'review complete');
+    await click(panel, '#recall-close');
+    await until(async () => !(await readText(panel, '#recall-title')), 'cleared');
+    assert.equal(await script(panel, 'document.querySelector("#question").value'), 'Preserve this draft');
+    await click(panel, '#review-notes');
+    await until(() => shownControl(panel, 'recall-reveal'), 'new round');
+    await reveal();
+    await session.defaultSession.cookies.remove(origin, 'session');
+    await until(() => panel.isDestroyed() || !panel.isVisible(), 'sign out removes the revealed note');
+    assistant.suspend();
+    tray.destroy();
+    assert.deepEqual(received, [], 'no note sent to tutor');
+    console.log('PASS recall');
+    return;
+  }
   if (process.argv.includes('--course-practice-only')) {
     assistant.toggle();
     const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
@@ -801,16 +856,17 @@ async function main() {
     const draft = () => script(panel, 'document.querySelector("#question").value');
     await setQuestion(panel, 'Keep this question');
     await click(panel, '#assignment-practice');
+    await until(async () => (await readText(panel, '#status')).includes('clear your draft'), 'draft protected');
     assert.equal(await draft(), 'Keep this question');
     await setQuestion(panel, '');
     await click(panel, '#assignment-practice');
-    assert.match(await draft(), /Wait for my attempt/);
+    await until(async () => /Wait for my attempt/.test(await draft()), 'practice request inserted');
     await click(panel, '#remove-assignment');
     await until(async () => !(await draft()), 'clear untouched practice prompt');
     await choose();
     await click(panel, '#assignment-practice');
     assert.equal(received.length, 0, 'course suggestions never send automatically');
-    assert.match(await draft(), /Wait for my attempt/);
+    await until(async () => /Wait for my attempt/.test(await draft()), 'practice request inserted');
     await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     await captureForReview(panel, 'study-practice.png');
     await click(panel, '#send');

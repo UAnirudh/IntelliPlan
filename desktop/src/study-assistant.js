@@ -58,7 +58,7 @@ function calendarZone(label) {
 }
 
 function makeStudyAssistant({
-  origin, userAgent, openActive, openTutor, openLogin, openCalendar,
+  origin, userAgent, openActive, openTutor, openNotes, openLogin, openCalendar,
   openPlanner = () => {}, openApp = () => {}, hideBar = () => {},
   readTextSize = () => undefined, writeTextSize = () => false,
   onScheduledStart = () => {},
@@ -221,7 +221,7 @@ function makeStudyAssistant({
     const contents = window.webContents;
     const cookies = session.defaultSession.cookies;
     const onCookieChange = (_event, cookie, cause, removed) => {
-      if (state.mode !== 'panel' || !(state.assignmentLoading || state.assignmentChoices || state.assignment) ||
+      if (state.mode !== 'panel' || !(state.deck || state.assignmentLoading || state.assignmentChoices || state.assignment) ||
           !AUTH_COOKIES.has(cookie?.name)) return;
       // Chromium pairs the overwrite removal with an insertion. An insertion
       // reporting the same value is a session refresh, with no account change.
@@ -826,6 +826,64 @@ function makeStudyAssistant({
     if (action === 'complete' || action === 'end') return updateManaged('finish', action === 'complete');
     return { error: 'Choose a study session action.' };
   });
+
+  localHandler('review-notes', async state => {
+    if (!state.window.isFocused()) return { enabled: false, items: [] };
+
+    const deck = { choices: new Map(), proof: null };
+    state.deck = deck;
+
+    const response = await api(state, '/api/learning-notes/review');
+    if (response.error) return response;
+
+    const { enabled, items, proof } = response;
+    if (enabled !== true || !Array.isArray(items) || typeof proof !== 'string' ||
+        !proof || proof.length > 256) return { enabled: false, items: [] };
+
+    deck.proof = proof;
+
+    if (state.lifecycle.signal.aborted || state.deck !== deck) return { cancelled: true };
+
+    const sanitizedItems = [];
+    for (const item of items.slice(0, 24)) {
+      const id = randomUUID();
+      if (typeof item?.id !== 'string' || !/^[0-9a-f]{32}$/.test(item.id)) continue;
+      deck.choices.set(id, item.id);
+      sanitizedItems.push({
+        selection: id,
+        title: text(item.title, 240),
+        kind: text(item.kind, 16)
+      });
+    }
+
+    return { enabled: true, items: sanitizedItems };
+  });
+
+  localHandler('reveal-note', async (state, selection) => {
+    if (!state.window.isFocused()) return { disabled: true };
+
+    const deck = state.deck;
+    if (!deck || !deck.choices.has(selection)) return { error: 'Invalid selection' };
+
+    if (state.lifecycle.signal.aborted || state.deck !== deck) return { cancelled: true };
+
+    const noteId = deck.choices.get(selection);
+    const response = await api(state, `/api/learning-notes/review?note_id=${noteId}`, {
+      headers: { 'X-Review-Proof': deck.proof }
+    });
+
+    if (response.error) return response;
+    if (state.lifecycle.signal.aborted || state.deck !== deck) return { cancelled: true };
+    if (typeof response.text !== 'string' || !response.text) return { error: 'This note is no longer available.' };
+
+    return { text: text(response.text, 3200) };
+  });
+
+  localHandler('close-notes', state => {
+    state.deck = null;
+  });
+
+  localHandler('manage-notes', () => openNotes());
 
   localHandler('list-assignments', async (state) => {
     if (state.answerPending || !state.window.isFocused()) {

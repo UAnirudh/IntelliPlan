@@ -243,16 +243,26 @@ main { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0
 }
 #empty-chat { display: grid; gap: 4px; align-content: center; justify-items: center; text-align: center; min-height: 100%; }
 #empty-chat h3 { font-size: 1.32rem; font-weight: 640; letter-spacing: -.035em; }
-#empty-chat p { font-size: .92rem; }
-.conversation-starters { display: flex; justify-content: center; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
-.conversation-starters button {
-  border-radius: 999px;
-  background: var(--surface);
-  min-height: 28px;
-  border-color: var(--line);
-  color: var(--accent);
-  font-size: .86rem;
+.practice-actions { display: flex; gap: 5px; flex-wrap: wrap; justify-content: center; }
+#empty-chat .conversation-starters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(100%, 310px);
+  gap: 6px;
+  margin-top: 6px;
 }
+.conversation-starters button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: var(--surface);
+  min-height: 34px;
+  border-color: var(--line);
+  font-size: .94rem;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.conversation-starters svg { color: var(--accent); }
 .turn { max-width: 94%; padding: 6px 8px; }
 .turn[data-role="user"] {
   align-self: flex-end;
@@ -377,17 +387,23 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
 }
 
 @media (max-width: 365px) {
-  .titlebar { padding-inline: 10px; }
+  .titlebar { padding-inline: 0; margin-inline: 10px; }
+  .app-title h1 { display: none; }
   .session, .agenda { margin-inline: 9px; }
   main, footer { padding-inline: 9px; }
   #agenda-items li { grid-template-columns: 1fr; }
 }
 
 @media (max-height: 500px) {
-  .titlebar { padding-block: 8px; }
+  .titlebar { min-height: 42px; padding-block: 4px; }
+  footer { min-height: 30px; padding-block: 2px; }
+  #panel-text-size-status:empty { display: none; }
   .session { gap: 5px; margin-bottom: 5px; padding-block: 7px; }
   main { flex: 0 0 auto; overflow: visible; }
   #conversation { flex-shrink: 0; min-height: 78px; max-height: 150px; margin-bottom: 3px; }
+  #empty-chat h3 { display: none; }
+  .conversation-starters { margin-top: 0; gap: 4px; }
+  .conversation-starters button { min-height: 29px; font-size: .88rem; }
   textarea { min-height: 44px; }
 }
 
@@ -396,4 +412,33 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
     outline-color: Highlight;
   }
   #show-agenda[aria-expanded="true"] { border-color: Highlight; }
+}
+
+#recall {
+  width: min(90vw, 28rem);
+  max-height: 90vh;
+  margin: auto;
+  padding: 16px 20px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  box-shadow: 0 16px 56px #0003;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+#recall::backdrop { background: #080a104d; backdrop-filter: blur(8px); }
+#recall header, #recall-actions { display: flex; align-items: center; gap: 9px; }
+#recall header > svg { width: 20px; stroke: var(--accent); stroke-width: 1.7; fill: none; stroke-linecap: round; }
+#recall-close { margin-left: auto; }
+#recall-progress { appearance: none; width: 100%; height: 5px; margin-top: 14px; accent-color: var(--accent); }
+#recall-progress::-webkit-progress-bar { background: var(--inset); border-radius: 4px; }
+#recall-progress::-webkit-progress-value { background: var(--accent); border-radius: 4px; }
+#recall-count { margin-top: 14px; font-weight: 600; color: var(--accent); font-size: .9rem; }
+#recall-title { font-size: 1.55rem; line-height: 1.2; letter-spacing: -.03em; margin-top: 6px; }
+#recall-body { margin: 12px 0 22px; white-space: pre-wrap; font-size: 1.08rem; line-height: 1.55; }
+#recall-reveal, #recall-actions button { width: 100%; min-height: 38px; text-align: center; }
+#manage-notes { margin: 10px auto 0; display: block; font-size: .9rem; }
+@media (prefers-reduced-transparency: reduce) {
+  #recall::backdrop { background: var(--shell); backdrop-filter: none; }
 }
