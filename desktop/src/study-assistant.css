@@ -155,6 +155,30 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
 .agenda { background: var(--surface); }
 .agenda-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .agenda-heading h2 { overflow-wrap: anywhere; }
+#agenda-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  background: var(--inset);
+  border-radius: 13px;
+  min-width: 0;
+}
+#agenda-nav button { display: grid; place-items: center; padding: 4px; min-width: 32px; border: none; background: transparent; }
+#agenda-nav button:enabled:hover { background: var(--surface); }
+#agenda-nav svg { width: 20px; height: 20px; }
+#agenda-nav .quiet { color: var(--accent); padding-inline: 8px; }
+#agenda-day {
+  flex: 1;
+  min-width: 0;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+#agenda-day:focus-visible { outline: 2px solid var(--accent); }
 #agenda-refresh { color: var(--muted); }
 #agenda-refresh:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #study-review { display: grid; gap: 6px; overflow-wrap: anywhere; }
@@ -173,7 +197,7 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
 }
 #study-move-duration { width: 8.5rem; max-width: 100%; }
 #agenda-items {
-  max-height: 20rem;
+  max-height: clamp(9rem, calc(100vh - 415px), 20rem);
   margin: 0;
   padding: 0;
   list-style: none;

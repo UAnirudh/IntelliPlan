@@ -35,6 +35,9 @@ let scheduledRefreshPending = false;
 let sessionClock;
 let agendaGeneration = 0;
 let agendaLoading = false;
+let agendaToday = '';
+let agendaDay = '';
+let requestedDay = '';
 let reviewSelection;
 let moveReady = false;
 
@@ -232,6 +235,7 @@ function updateStudyControls() {
   $('open-active').hidden = Boolean(reviewSelection) ||
     !['running', 'paused', 'next'].includes(sessionView?.kind);
   agenda.setAttribute('aria-busy', String(agendaLoading));
+  syncAgendaNav();
   $('show-agenda').disabled = !agenda.hidden && sessionBusy;
   for (const id of ['agenda-refresh', 'agenda-retry']) {
     $(id).disabled = agendaLoading || sessionBusy;
@@ -286,9 +290,9 @@ async function reviewAgenda(item, trigger) {
     'Choose a day and a length from 5 to 300 minutes. Check the time before saving.' :
     'Keeps the session length. Open Planner to choose another day.';
   if (extendedMove) {
-    const limit = new Date(date + 'T00:00:00Z');
+    const limit = new Date(agendaToday + 'T00:00:00Z');
     limit.setUTCDate(limit.getUTCDate() + 366);
-    $('study-move-date').min = date;
+    $('study-move-date').min = agendaToday;
     $('study-move-date').max = limit.toISOString().slice(0, 10);
     $('study-move-date').value = date;
     $('study-move-duration').value = String(minutes);
@@ -327,6 +331,44 @@ function cancelMove() {
   $('begin-study-move').focus();
 }
 
+function shiftAgendaDay(day, n) {
+  const date = new Date(day + 'T00:00:00Z');
+  date.setUTCDate(date.getUTCDate() + n);
+  return date.toISOString().slice(0, 10);
+}
+
+function syncAgendaNav() {
+  const nav = $('agenda-nav');
+  nav.hidden = !agendaToday || Boolean(reviewSelection) || !$('agenda-sign-in').hidden;
+  if (nav.hidden) return;
+  const input = $('agenda-day');
+  const disabled = agendaLoading || sessionBusy;
+  input.min = agendaToday;
+  input.max = shiftAgendaDay(agendaToday, 366);
+  input.value = agendaDay;
+  input.disabled = disabled;
+  $('agenda-prev').disabled = disabled || agendaDay <= agendaToday;
+  $('agenda-today').disabled = disabled || agendaDay === agendaToday;
+  $('agenda-next').disabled = disabled || agendaDay >= input.max;
+}
+
+function navigateAgenda(event, day) {
+  if (!event.isTrusted || agendaLoading || sessionBusy || reviewSelection || agenda.hidden || !agendaToday) return;
+  if (!day || day < agendaToday || day > shiftAgendaDay(agendaToday, 366)) {
+    syncAgendaNav();
+    return;
+  }
+  loadAgenda({ day: day === agendaToday ? '' : day, focusHeading: true });
+}
+
+$('agenda-day').addEventListener('change', event => navigateAgenda(event, event.target.value));
+$('agenda-today').addEventListener('click', event => navigateAgenda(event, agendaToday));
+for (const [id, offset] of [['agenda-prev', -1], ['agenda-next', 1]]) {
+  $(id).addEventListener('click', event => {
+    if (agendaDay) navigateAgenda(event, shiftAgendaDay(agendaDay, offset));
+  });
+}
+
 function showAgenda(result) {
   if (result.error) {
     agendaStatus(result.signIn ? 'Sign in to see your schedule.' : result.error);
@@ -334,6 +376,8 @@ function showAgenda(result) {
     $('agenda-sign-in').hidden = !result.signIn;
     return;
   }
+  agendaToday = result.today;
+  agendaDay = result.date;
   const date = new Date(result.date + 'T00:00:00Z');
   if (!Number.isNaN(date.getTime())) $('agenda-date').textContent = agendaDate.format(date);
   const rows = result.items.map(item => {
@@ -377,20 +421,25 @@ function showAgenda(result) {
   $('agenda-items').hidden = !rows.length;
   $('agenda-planner').hidden = !result.more;
   agendaStatus(result.incomplete ? 'Some connected calendars could not refresh.' :
-    rows.length ? '' : 'Nothing scheduled for today.');
+    rows.length ? '' : agendaDay === agendaToday ? 'Nothing scheduled for today.' : 'Nothing scheduled for this day.');
 }
 
-async function loadAgenda({ focusHeading = false } = {}) {
+async function loadAgenda({ focusHeading = false, day = requestedDay } = {}) {
+  requestedDay = day;
+  if (agendaToday) {
+    agendaDay = day || agendaToday;
+    $('agenda-date').textContent = agendaDate.format(new Date(agendaDay + 'T00:00:00Z'));
+  }
   const generation = ++agendaGeneration;
   agendaLoading = true;
   if (focusHeading) $('agenda-date').focus();
   resetAgenda();
-  agendaStatus('Loading today’s schedule…');
+  agendaStatus(day ? 'Loading schedule…' : 'Loading today’s schedule…');
   try {
-    const result = await assistant.agenda();
+    const result = await assistant.agenda(day);
     if (generation === agendaGeneration) showAgenda(result);
   } catch {
-    if (generation === agendaGeneration) showAgenda({ error: 'Could not load today’s schedule.' });
+    if (generation === agendaGeneration) showAgenda({ error: 'Could not load the schedule.' });
   } finally {
     if (generation === agendaGeneration) {
       agendaLoading = false;
@@ -408,6 +457,7 @@ function setAgendaOpen(open) {
     loadAgenda({ focusHeading: true });
   } else {
     agendaGeneration++;
+    agendaToday = agendaDay = requestedDay = '';
     agendaLoading = false;
     assistant.closeAgenda();
     $('agenda-date').textContent = 'Today’s schedule';

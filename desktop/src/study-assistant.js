@@ -170,7 +170,7 @@ function makeStudyAssistant({
     state.lifecycle?.abort();
     const lifecycle = new AbortController();
     Object.assign(state, { mode, displayId, lifecycle, layout: 'compact', audioUntil: 0, answerPending: false,
-      voicePending: false, conversationId: null, startOffer: null, agendaRequest: null,
+      voicePending: false, conversationId: null, startOffer: null, agendaRequest: null, agendaToday: null,
       agendaReviews: new Map(), calendarIntervals: new Map(), reviewedOffer: null, sources: [],
       selectedSource: null, screenUntil: 0, assignmentLoading: false,
       assignmentChoices: null, assignment: null });
@@ -485,7 +485,7 @@ function makeStudyAssistant({
   }
 
   function changedStudyBlock() {
-    return { error: 'This study block changed. Review the updated schedule in Today.', refreshAgenda: true };
+    return { error: 'This study block changed. Review the updated schedule in Agenda.', refreshAgenda: true };
   }
 
   async function beginSession(data) {
@@ -520,13 +520,22 @@ function makeStudyAssistant({
       canStart: Boolean(state.startOffer) };
   });
 
-  async function readAgenda(state, reviews, calendarIntervals) {
+  async function readAgenda(state, reviews, calendarIntervals, day) {
     const { signal } = state.lifecycle;
-    const data = await api(state, '/api/scheduler/calendar');
-    if (signal.aborted || data.error) return data;
+    const data = await api(state, '/api/scheduler/calendar' + (day ? '?date=' + day : ''));
+    if (signal.aborted || reviews !== state.agendaReviews) return { error: 'Schedule closed.' };
+    if (data.error) return data;
     if (data.status !== 'ok' || !/^\d{4}-\d{2}-\d{2}$/.test(data.date) || !Array.isArray(data.items)) {
-      return { error: 'IntelliPlan could not read today’s schedule.' };
+      return { error: 'IntelliPlan could not read the schedule.' };
     }
+    if ((day && day !== data.date) || !validDestination(data.date, data.date)) {
+      return { error: 'The schedule date changed. Reopen your schedule.' };
+    }
+    const today = data.planner_today ?? (day ? state.agendaToday : data.date);
+    if (typeof today !== 'string' || !validDestination(today, today) || !validDestination(today, data.date)) {
+      return { error: 'This date is outside the current plan window. Return to Today.' };
+    }
+    state.agendaToday = today;
     const moveZone = data.supports_reviewed_move === true ? text(data.move_timezone_label, 64).trim() : '';
     const canChangeDateDuration = Boolean(moveZone) && data.supports_reviewed_reschedule === true;
     const zone = openCalendar && calendarZone(data.calendar_timezone_label);
@@ -547,7 +556,7 @@ function makeStudyAssistant({
           ? [Math.floor(startMinute / 60), startMinute % 60].map(part => String(part).padStart(2, '0')).join(':')
           : '';
         reviews.set(row.review, { block: item.id, date: data.date, revision: data.plan_revision,
-          moveZone, canChangeDateDuration, startTime });
+          moveZone, canChangeDateDuration, startTime, today });
       }
       if (zone && items.length < AGENDA_LIMIT && item.kind === 'busy') {
         const { start_minute: start, end_minute: end } = item;
@@ -562,16 +571,23 @@ function makeStudyAssistant({
       items.push(row);
       if (items.length > AGENDA_LIMIT) break;
     }
-    return { date: data.date, items: items.slice(0, AGENDA_LIMIT), more: items.length > AGENDA_LIMIT,
+    return { date: data.date, today, items: items.slice(0, AGENDA_LIMIT), more: items.length > AGENDA_LIMIT,
       incomplete: data.calendar_unavailable === true };
   }
 
-  localHandler('agenda', async (state) => {
+  localHandler('agenda', async (state, day = '') => {
+    if (day !== '' && (!state.agendaToday || !validDestination(state.agendaToday, day))) {
+      return { error: 'Choose today or a date within one year.' };
+    }
+    if (state.agendaRequest && day !== state.agendaRequestedDay) {
+      return { error: 'Wait for your schedule to finish loading.' };
+    }
     if (!state.agendaRequest) {
       state.reviewedOffer = null;
       state.agendaReviews = new Map();
       state.calendarIntervals = new Map();
-      state.agendaRequest = readAgenda(state, state.agendaReviews, state.calendarIntervals);
+      state.agendaRequestedDay = day;
+      state.agendaRequest = readAgenda(state, state.agendaReviews, state.calendarIntervals, day);
     }
     const pending = state.agendaRequest;
     try {
@@ -582,6 +598,7 @@ function makeStudyAssistant({
   });
 
   localHandler('close-agenda', (state) => {
+    state.agendaToday = null;
     state.reviewedOffer = null;
     state.agendaReviews = new Map();
     state.calendarIntervals = new Map();
@@ -592,7 +609,7 @@ function makeStudyAssistant({
     const interval = state.calendarIntervals.get(token);
     if (!interval || !state.window.isFocused() ||
         (!interval.proof && interval.zone !== Intl.DateTimeFormat().resolvedOptions().timeZone)) {
-      return { error: 'Refresh Today to find this calendar event.' };
+      return { error: 'Refresh Agenda to find this calendar event.' };
     }
     const fragment = new URLSearchParams({
       busy_date: interval.date, busy_start: interval.start, busy_end: interval.end, busy_zone: interval.zone,
@@ -668,7 +685,7 @@ function makeStudyAssistant({
 
   localHandler('preview-move', async (state, input) => {
     const offer = reviewedMoveOffer(state, input?.review);
-    if (!offer || studyRequestPending) return { error: 'Review a study session in Today before moving it.' };
+    if (!offer || studyRequestPending) return { error: 'Review a study session in Agenda before moving it.' };
     const { block, date, revision } = offer.selection;
     offer.move = null;
     offer.moveLookup = null;
@@ -679,9 +696,9 @@ function makeStudyAssistant({
       expected_timezone_label: offer.moveZone };
     const { destinationDate, durationMinutes } = input;
     if (destinationDate !== undefined || durationMinutes !== undefined) {
-      if (!offer.canChangeDateDuration) return { error: 'This version can move sessions within Today.' };
+      if (!offer.canChangeDateDuration) return { error: 'This version can move sessions within the selected day.' };
       if (destinationDate !== undefined) {
-        if (!validDestination(date, destinationDate)) return { error: 'Choose today or a date within one year.' };
+        if (!validDestination(offer.selection.today, destinationDate)) return { error: 'Choose today or a date within one year.' };
         payload.destination_date = destinationDate;
       }
       if (durationMinutes !== undefined) {
@@ -742,7 +759,7 @@ function makeStudyAssistant({
           refreshAgenda: true, refresh: true };
       }
       if (state.agendaReviews !== reviews || !state.window.isFocused()) {
-        return { error: 'Open Today and review the new time again.', refreshAgenda: true };
+        return { error: 'Open Agenda and review the new time again.', refreshAgenda: true };
       }
       const result = await postMove(state, { ...payload, reviewed, preview: false });
       if (result.signIn || result.unsaved) return { ...result, refreshAgenda: true, refresh: true };
@@ -765,7 +782,7 @@ function makeStudyAssistant({
   localHandler('start-reviewed-study', async (state, review) => {
     const offer = state.reviewedOffer;
     if (!offer?.canStart || offer.review !== review || !state.window.isFocused()) {
-      return { error: 'Review the study session in Today before starting it.' };
+      return { error: 'Review the study session in Agenda before starting it.' };
     }
     if (studyRequestPending) return { error: 'A study update is in progress. Try again.' };
     const selection = offer.selection;
@@ -1029,7 +1046,7 @@ function makeStudyAssistant({
   });
   localHandler('active', async (state, review) => {
     const selection = state.agendaReviews.get(review);
-    if (review !== undefined && !selection) return { error: 'Open Today again to review this session.' };
+    if (review !== undefined && !selection) return { error: 'Open Agenda again to review this session.' };
     const { signal } = state.lifecycle;
     const result = await handoff();
     if (result.error || signal.aborted) return result;

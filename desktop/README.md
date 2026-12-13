@@ -25,6 +25,11 @@ pause, resume, or finish a session it started. Ask Plani a question or continue
 your recent saved chat. You can record a short question or select a window or
 display for a screenshot; review the capture before sending it.
 
+Open **Agenda** to browse up to 366 days ahead in the planner’s time zone.
+Choose **Review session** and **Reschedule** to change a study block’s date,
+time or length. Review the proposed change and any conflicts before saving.
+For a busy slot, **Find event to edit** opens the connected calendar editor.
+
 The compact bar shows elapsed time for sessions managed by this desktop.
 It receives only the clock state and elapsed seconds. Its microphone shortcut
 focuses **Record** and its screen shortcut opens the source picker. Neither
@@ -53,6 +58,7 @@ npm run test:assistant -- --quick-tools-only
 npm run test:assistant -- --bar-clock-only
 npm run test:assistant -- --circle-only
 npm run test:assistant -- --companion-return-only
+npm run test:assistant -- --future-agenda-only
 ```
 
 The `Ctrl+Shift+Space` shortcut (`Command+Shift+Space` on macOS) is optional

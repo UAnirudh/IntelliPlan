@@ -681,6 +681,7 @@ def scheduler_calendar():
     except CalendarUnavailable:
         return _fail("Calendar availability couldn't be checked. Try again before adding an activity.", 503)
     if days == 1:
+        payload["planner_today"] = now.date().isoformat()
         payload["calendar_timezone_label"] = _move_timezone_label(*clock_timezone)
         _add_calendar_search_windows(uid, day, payload["items"], clock_timezone)
     if now.date() <= day <= now.date() + timedelta(days=366) and days == 1 and payload.get("plan_revision"):

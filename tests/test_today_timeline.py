@@ -463,6 +463,7 @@ def test_reviewed_future_session_can_move_to_today_and_shorten(client, monkeypat
 
     agenda = client.get(f"/api/scheduler/calendar?date={future}").get_json()
     assert agenda["supports_reviewed_reschedule"] is True
+    assert agenda["planner_today"] == MONDAY.isoformat()
     assert next(item for item in agenda["items"] if item["id"] == "b1")["reviewable"] is True
     move = {"block_id": "b1", "date": future.isoformat(), "start": "15:00",
             "destination_date": MONDAY.isoformat(), "duration_minutes": 30,

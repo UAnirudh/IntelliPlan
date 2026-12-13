@@ -104,7 +104,8 @@ const server = http.createServer(async (req, res) => {
     reminderReads.push(req.url);
     return send(200, { notifications: [{ id: 314, title: 'Synthetic study reminder', body: 'Time to study', url: '/active' }] });
   }
-  if (req.url === '/api/scheduler/calendar') {
+  if (req.url === '/api/scheduler/calendar' || req.url === '/api/scheduler/calendar?date=2026-12-07') {
+    const requestedDate = req.url.includes('?') ? '2026-12-07' : '2026-12-06';
     agendaReads.push(req.method);
     const state = agendaState;
     const pending = holdNextAgenda;
@@ -112,7 +113,7 @@ const server = http.createServer(async (req, res) => {
     await pending;
     if (state === 'unavailable') return send(503, { message: 'Synthetic calendar unavailable.' });
     if (state === 'signed-out') return send(401, { error: 'sign_in_required' });
-    return send(200, { status: 'ok', date: '2026-12-06', plan_revision: currentAgendaRevision,
+    return send(200, { status: 'ok', date: requestedDate, planner_today: '2026-12-06', plan_revision: currentAgendaRevision,
       calendar_timezone_label: calendarZone,
       supports_reviewed_move: supportsReviewedMove, move_timezone_label: 'America/Los_Angeles',
       supports_reviewed_reschedule: supportsReviewedReschedule,
@@ -773,6 +774,64 @@ async function main() {
     tray.destroy();
     return;
   }
+  if (process.argv.includes('--future-agenda-only')) {
+    active = null;
+    supportsReviewedMove = supportsReviewedReschedule = true;
+    selectedStudy.date = '2026-12-07';
+    agendaItems[2].start_minute = 690;
+    agendaState = 'complete';
+    agendaItems[2].title = 'Synthetic geometry review';
+    assistant.toggle();
+
+    const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+
+    await click(panel, '#show-agenda');
+    await click(panel, '#agenda-next');
+    await until(() => script(panel, 'document.querySelector("#agenda-day").value === "2026-12-07"'), 'agenda-day');
+
+    await until(() => shownControl(panel, 'agenda-items'), 'future rows ready');
+    await captureForReview(panel, 'study-future.png');
+    const prior = await script(panel, 'window.studyAssistant.agenda("2027-02-31")');
+    assert.ok(prior.error);
+    assert.equal(agendaReads.length, 2, 'invalid dates do not reach the server');
+    await click(panel, '.agenda-review');
+    await click(panel, '#begin-study-move');
+
+    assert.equal(await script(panel, 'document.querySelector("#study-move-date").min'), '2026-12-06');
+    await script(panel, `(() => {
+      const dateInput = document.querySelector('#study-move-date');
+      const durationInput = document.querySelector('#study-move-duration');
+      const timeInput = document.querySelector('#study-move-time');
+
+      const today = '2026-12-06';
+
+      dateInput.value = today;
+      durationInput.value = '15';
+      timeInput.value = '15:00';
+
+      [dateInput, durationInput, timeInput].forEach(el => {
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    })()`);
+
+    await click(panel, '#preview-study-move');
+    await click(panel, '#confirm-study-move');
+
+    await until(() => moveRequests.at(-1)?.preview === false, 'move-confirmed');
+
+    assert.equal(moveRequests.at(-1).date, '2026-12-07');
+    assert.equal(moveRequests.at(-1).destination_date, '2026-12-06');
+    assert.equal(moveRequests.at(-1).duration_minutes, 15);
+    assert.equal(studyWrites.length, 0);
+    await click(panel, '#agenda-today');
+    await until(() => script(panel, 'document.querySelector("#agenda-day").value === "2026-12-06"'), 'agenda-today-loaded');
+
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS future agenda moves tomorrow’s session to today and shortens it after review');
+    return;
+  }
   if (process.argv.includes('--bar-clock-only')) {
     assistant.setBar(true);
     const bar = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'bar');
@@ -1196,10 +1255,10 @@ async function main() {
     assert.equal(Object.hasOwn(agenda.items[1], 'start_minute'), false);
     assert.equal(Object.hasOwn(agenda.items[1], 'calendar_search_window'), false);
     const forged = await script(panel, 'window.studyAssistant.findCalendarEvent("/settings")');
-    assert.match(forged.error, /Refresh Today/);
+    assert.match(forged.error, /Refresh Agenda/);
     await click(panel, '#show-agenda');
     const stale = await script(panel, `window.studyAssistant.findCalendarEvent('${interval}')`);
-    assert.match(stale.error, /Refresh Today/);
+    assert.match(stale.error, /Refresh Agenda/);
     assert.deepEqual(opened, []);
     await click(panel, '#show-agenda');
     await until(() => shownControl(panel, 'agenda-items'), 'reopened Today');
