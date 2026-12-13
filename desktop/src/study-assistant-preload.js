@@ -37,10 +37,10 @@ contextBridge.exposeInMainWorld('studyAssistant', {
   startReviewedStudy: review => call('start-reviewed-study', review),
   startStudy: () => call('start-study'),
   updateStudy: action => call('update-study', action),
-  onScheduledStart(callback) {
+  onSessionChanged(callback) {
     const listener = () => callback();
-    ipcRenderer.on('study-assistant:scheduled-started', listener);
-    return () => ipcRenderer.removeListener('study-assistant:scheduled-started', listener);
+    ipcRenderer.on('study-assistant:session-changed', listener);
+    return () => ipcRenderer.removeListener('study-assistant:session-changed', listener);
   },
   ask: (question, image, assignment) => call('ask', { question, image, assignment }),
   listAssignments: () => call('list-assignments'),

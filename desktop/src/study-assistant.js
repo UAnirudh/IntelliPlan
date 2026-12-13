@@ -355,11 +355,28 @@ function makeStudyAssistant({
     scheduledSessionId = undefined;
   }
 
+  function notifySessionChanged() {
+    if (panel?.mode === 'panel' && !panel.window.isDestroyed() && panel.window.isVisible()) {
+      panel.window.webContents.send('study-assistant:session-changed');
+    }
+  }
+
+  // An external pause, finish or replacement releases this clock. Refresh the
+  // visible session without waiting for a focus change or adding another polling loop.
+  async function pulseClock() {
+    if (!managed) return;
+    const target = panel;
+    const result = await updateManaged('pulse');
+    if (target === panel && !managed && !result.error && (result.refresh || result.view)) {
+      notifySessionChanged();
+    }
+  }
+
   function manage(row, now) {
     managed = studyClock(row, now);
     publishBarClock();
     clearInterval(clockTimer);
-    clockTimer = setInterval(() => updateManaged('pulse'), HEARTBEAT_MS);
+    clockTimer = setInterval(pulseClock, HEARTBEAT_MS);
   }
 
   function activePost(context, path, data) {
@@ -396,9 +413,7 @@ function makeStudyAssistant({
       manage(current.session);
       proactive.cancel();
       scheduledSessionId = row.id;
-      if (panel?.mode === 'panel' && panel.window.isVisible()) {
-        panel.window.webContents.send('study-assistant:scheduled-started');
-      }
+      notifySessionChanged();
       onScheduledStart();
     } finally {
       scheduledRequest = undefined;

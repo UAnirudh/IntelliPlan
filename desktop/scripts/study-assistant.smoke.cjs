@@ -970,6 +970,27 @@ async function main() {
     console.log('PASS future agenda moves tomorrow’s session to today and shortens it after review');
     return;
   }
+  if (process.argv.includes('--external-pause-only')) {
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+    await until(async () => (await readText(panel, '#session-label')) === 'Up next', 'initial plan');
+    await assistant.checkScheduled();
+    await until(async () => (await readText(panel, '#session-label')) === 'In progress', 'desktop managed session');
+    await setQuestion(panel, 'Keep this draft through an external pause');
+    const writes = studyWrites.length;
+    active = { ...active, state: 'paused', pause_count: 1, active_seconds: 12 };
+    // Keep the same window focused throughout a real 20-second desktop heartbeat.
+    await pause(19500);
+    await until(async () => (await readText(panel, '#session-label')) === 'Paused', 'remote pause');
+    assert.equal(await shownControl(panel, 'study-controls'), false);
+    assert.match(await readText(panel, '#session-timer'), /saved/);
+    assert.equal(studyWrites.length, writes, 'never overwrite the other client’s change');
+    assert.equal(await script(panel, 'document.querySelector("#question").value'), 'Keep this draft through an external pause');
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS external pause refreshes visible panel without overwriting the session or draft');
+    return;
+  }
   if (process.argv.includes('--bar-clock-only')) {
     assistant.setBar(true);
     const bar = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'bar');

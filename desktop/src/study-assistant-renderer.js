@@ -32,7 +32,7 @@ let layout = 'compact';
 let sessionView;
 let suggestedQuestion;
 let sessionBusy = false;
-let scheduledRefreshPending = false;
+let sessionRefreshPending = false;
 let sessionClock;
 let agendaGeneration = 0;
 let agendaLoading = false;
@@ -566,7 +566,7 @@ function showSession(plan) {
 
 async function refreshPlan() {
   if (sessionBusy) return;
-  scheduledRefreshPending = false;
+  sessionRefreshPending = false;
   sessionBusy = true;
   updateStudyControls();
   try {
@@ -576,7 +576,7 @@ async function refreshPlan() {
   } finally {
     sessionBusy = false;
     updateStudyControls();
-    if (scheduledRefreshPending) void refreshPlan();
+    if (sessionRefreshPending) void refreshPlan();
   }
 }
 
@@ -598,7 +598,7 @@ async function studyAction(action) {
     updateStudyControls();
   }
   if (result?.refreshAgenda && !agenda.hidden) loadAgenda();
-  if (result?.refresh || scheduledRefreshPending) await refreshPlan();
+  if (result?.refresh || sessionRefreshPending) await refreshPlan();
   return result;
 }
 
@@ -1444,11 +1444,11 @@ for (const starter of document.querySelectorAll('[data-starter]')) {
   });
 }
 updateControls();
-const unsubscribeScheduledStart = assistant.onScheduledStart(() => {
-  scheduledRefreshPending = true;
+const unsubscribeSessionChanges = assistant.onSessionChanged(() => {
+  sessionRefreshPending = true;
   void refreshPlan();
 });
-window.addEventListener('pagehide', unsubscribeScheduledStart, { once: true });
+window.addEventListener('pagehide', unsubscribeSessionChanges, { once: true });
 refreshPlan();
 
 function setupRecall() {
