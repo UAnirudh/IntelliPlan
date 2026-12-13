@@ -180,6 +180,10 @@ const server = http.createServer(async (req, res) => {
       { id: '823', course_id: '413', title: 'Synthetic <b>geometry</b>', course: 'Synthetic math',
         due_date: '2026-12-12', private_field: 'ignored' },
       { id: 'malformed', course_id: '413', title: 'Malformed assignment' },
+      ...(process.argv.includes('--course-practice-only') ? [
+        { id: '24', course_id: '98', title: 'Another exercise', course: 'Synthetic Algebra' },
+        { id: '25', course_id: '98', title: 'Synthetic geometry review', course: 'synthetic   algebra' },
+      ] : []),
     ] });
   }
 
@@ -771,6 +775,50 @@ async function main() {
     assistant.toggle();
     const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'assignment panel');
     await checkAssignmentTutor(panel, assistant, origin);
+    tray.destroy();
+    return;
+  }
+  if (process.argv.includes('--course-practice-only')) {
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+    await until(async () => (await readText(panel, '#session-label')) === 'Up next', 'next course loaded');
+    const choose = async () => {
+      await click(panel, '#open-assignments');
+      await until(() => shownControl(panel, 'assignment-picker'), 'assignment options');
+      assert.equal(await script(panel, 'document.querySelector("#assignment-options").value'), '');
+      assert.deepEqual(await script(panel, 'Array.from(document.querySelectorAll("optgroup"), group => group.label)'),
+        ['Matches your next block', 'Other assignments']);
+      assert.match(await script(panel, 'document.querySelector("#assignment-options").options[1].text'), /^Synthetic geometry review/);
+      await script(panel, `(() => {
+        const picker = document.querySelector('#assignment-options');
+        picker.selectedIndex = 1;
+        picker.dispatchEvent(new Event('change'));
+      })()`);
+      await click(panel, '#choose-assignment');
+      await until(() => shownControl(panel, 'assignment-selected'), 'topic chosen');
+    };
+    await choose();
+    const draft = () => script(panel, 'document.querySelector("#question").value');
+    await setQuestion(panel, 'Keep this question');
+    await click(panel, '#assignment-practice');
+    assert.equal(await draft(), 'Keep this question');
+    await setQuestion(panel, '');
+    await click(panel, '#assignment-practice');
+    assert.match(await draft(), /Wait for my attempt/);
+    await click(panel, '#remove-assignment');
+    await until(async () => !(await draft()), 'clear untouched practice prompt');
+    await choose();
+    await click(panel, '#assignment-practice');
+    assert.equal(received.length, 0, 'course suggestions never send automatically');
+    assert.match(await draft(), /Wait for my attempt/);
+    await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await captureForReview(panel, 'study-practice.png');
+    await click(panel, '#send');
+    await until(() => received.length === 1, 'submit practice');
+    assert.deepEqual(received[0].body.assignment_ref, { course_id: '98', assignment_id: '25' });
+    assert.match(received[0].body.messages[0].content, /without solving the assignment/);
+    console.log('PASS course matches, explicit assignment selection, practice request and draft preservation');
+    assistant.suspend();
     tray.destroy();
     return;
   }

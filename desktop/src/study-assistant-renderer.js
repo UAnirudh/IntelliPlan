@@ -21,6 +21,7 @@ let clip = null;
 let screenshot = null;
 let fullScreenshot = null;
 let assignment = null;
+let practiceDraft = null;
 let crop = null;
 let cropDrag = null;
 let circling = false;
@@ -96,6 +97,7 @@ function updateControls() {
   $('choose-assignment').disabled = busy || !$('assignment-options').value;
   $('cancel-assignment').disabled = busy;
   $('remove-assignment').disabled = busy;
+  $('assignment-practice').disabled = busy || Boolean(recording) || !assignment;
   $('mic').dataset.recording = String(recordingNow);
   $('mic-label').textContent = recordingNow ? 'Stop recording' : 'Record';
   $('capture').disabled = busy || Boolean(recording || crop) || !sourceSelect.value;
@@ -182,6 +184,8 @@ function addTurn(speaker, message, followUp = false) {
 }
 
 function showAssignment(value) {
+  if (practiceDraft && question.value === practiceDraft) question.value = '';
+  practiceDraft = null;
   assignment = value;
   $('assignment-selected').hidden = !value;
   $('assignment-title').textContent = value?.title || '';
@@ -190,6 +194,46 @@ function showAssignment(value) {
   else $('send').removeAttribute('aria-describedby');
   conversation.querySelectorAll('.turn').forEach(turn => turn.remove());
   $('empty-chat').hidden = false;
+}
+
+function fillAssignmentOptions(select, assignments, sessionView) {
+  const currentSelection = sessionView?.kind === 'next' ? 'Matches your next block' : 'Matches your session';
+
+  const normalize = (str) => str?.normalize('NFKC').trim().toUpperCase().replace(/\s+/g, ' ');
+  const sessionCourse = normalize(sessionView?.course);
+
+  const matches = [];
+  const others = [];
+
+  assignments.forEach(item => {
+    const itemCourse = normalize(item.course);
+    if (itemCourse && itemCourse === sessionCourse) {
+      matches.push(item);
+    } else {
+      others.push(item);
+    }
+  });
+
+  const title = normalize(sessionView?.title);
+  if (title) matches.sort((a, b) => Number(normalize(b.title) === title) - Number(normalize(a.title) === title));
+
+  const placeholder = new Option('Select an assignment', '');
+  select.replaceChildren(placeholder);
+
+  const addGroup = (title, items) => {
+    if (items.length === 0) return;
+    const group = title ? document.createElement('optgroup') : select;
+    if (title) group.label = title;
+    items.forEach(item => {
+      const opt = new Option(item.title + ' · ' + assignmentDetails(item), item.selection);
+      group.appendChild(opt);
+    });
+    if (title) select.appendChild(group);
+  };
+
+  addGroup(currentSelection, matches);
+  addGroup(matches.length ? 'Other assignments' : '', others);
+  return matches.length;
 }
 
 function assignmentDetails(item) {
@@ -1085,13 +1129,10 @@ $('open-assignments').addEventListener('click', async event => {
       return;
     }
     const options = $('assignment-options');
-    options.replaceChildren(new Option('Select an assignment', ''));
-    for (const item of result.assignments) {
-      options.add(new Option(item.title + ' · ' + assignmentDetails(item), item.selection));
-    }
+    const matches = fillAssignmentOptions(options, result.assignments, sessionView);
     $('assignment-picker').hidden = false;
     $('open-assignments').setAttribute('aria-expanded', 'true');
-    feedback();
+    feedback(matches ? 'Assignments from ' + sessionView.course + ' appear first.' : '');
   });
   if (!$('assignment-picker').hidden) $('assignment-options').focus();
 });
@@ -1105,6 +1146,18 @@ $('choose-assignment').addEventListener('click', event => {
     closeAssignmentPicker();
     question.focus();
   });
+});
+$('assignment-practice').addEventListener('click', event => {
+  if (!event.isTrusted || !assignment || busy || recording) return;
+  if (question.value.trim()) {
+    feedback('Send or clear your draft before starting practice.');
+  } else {
+    question.value = 'Give me a similar problem without solving the assignment. Wait for my attempt, then check my reasoning and adapt the next problem.';
+    practiceDraft = question.value;
+    feedback('Review your practice request before sending.');
+    updateControls();
+  }
+  question.focus();
 });
 $('cancel-assignment').addEventListener('click', () => {
   closeAssignmentPicker();
@@ -1316,6 +1369,7 @@ resizeGrip.addEventListener('click', event => {
 
 question.addEventListener('input', () => {
   preparedWalkthrough = false;
+  practiceDraft = null;
   suggestedQuestion = null;
   updateControls();
 });

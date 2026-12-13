@@ -42,6 +42,11 @@ arrow keys to adjust the top left or hold Shift to adjust the bottom right.
 empty. **Send** submits the reviewed crop. For a reply with saved chat context,
 **Hint**, **Check my work** and **Practice** prepare follow-up drafts.
 
+Open **Canvas** to see assignments from the current or upcoming course first.
+The picker compares course names locally and leaves the choice to you.
+**Practice this topic** prepares a question about your selection that you can
+edit before sending. Removing the assignment clears an untouched practice draft.
+
 ### Browser companion integration
 
 When the signed-in panel regains focus after at least three seconds away,
@@ -59,6 +64,7 @@ npm run test:assistant -- --bar-clock-only
 npm run test:assistant -- --circle-only
 npm run test:assistant -- --companion-return-only
 npm run test:assistant -- --future-agenda-only
+npm run test:assistant -- --course-practice-only
 ```
 
 The `Ctrl+Shift+Space` shortcut (`Command+Shift+Space` on macOS) is optional

@@ -300,6 +300,10 @@ textarea:focus-visible { outline-offset: -1px; }
 #source-picker, #snapshot-preview, #voice-preview, #assignment-picker, #assignment-selected {
   display: grid; gap: 6px;
 }
+#tutor-panel:has(#assignment-selected:not([hidden])) #conversation:has(#empty-chat:not([hidden])) { display: none; }
+#composer:has(#assignment-selected:not([hidden])) textarea { min-height: 6.5rem; }
+#assignment-practice { background: var(--tint); color: var(--accent); border-color: transparent; }
+#assignment-practice:enabled:hover { border-color: var(--accent); }
 #assignment-selected { overflow-wrap: anywhere; }
 #assignment-selected p { margin: 0; }
 #remove-assignment { justify-self: start; }
