@@ -71,22 +71,26 @@ jobs:
         name: Install Chromium
         run: playwright install --with-deps chromium
 
-      # ── Unit tests. Explicit paths, not a bare `pytest`: pytest.ini's
-      # testpaths names tests/ plus test_streak_engine.py and
-      # test_streak_e2e.py, which predate tests/ and live at the root, and
-      # an explicit argument list ignores testpaths. Those two root files are
-      # named here so their 28 tests still run. test_intelliplan.py is still
-      # excluded on purpose; the live-site job runs it against the live site.
+      # ── Unit tests. A bare `pytest`, because pytest.ini's testpaths is now
+      # `.`: the old explicit list (tests/ + test_streak_engine.py +
+      # test_streak_e2e.py) had to be kept in sync by hand, and any new root
+      # module it did not name was skipped by CI without a word. The step now
+      # collects whatever is in the tree.
       #
-      # tests/intelliplan runs as its own job below. The two halves were
-      # measured independent (5597 and 987 passing on their own), and the
-      # module half takes ~20s, so leaving it here would only serialise it
-      # behind the four minutes of the rest of the suite.
+      # The two --ignore flags replace what the old list left out:
+      # test_intelliplan.py runs in the live-site job against the deployment,
+      # and tests/intelliplan runs as its own job below. Both have to be named
+      # here as well, because testpaths `.` would otherwise pull them in.
+      #
+      # tests/intelliplan is separate on purpose. The two halves were measured
+      # independent (5625 and 987 passing on their own), and the module half
+      # takes ~20s, so leaving it here would only serialise it behind the four
+      # minutes of the rest of the suite.
       - name: Unit tests
         env:
           DATABASE_URL: "sqlite:///:memory:"
           SECRET_KEY: "ci-unit-test-key"
-        run: pytest -q tests test_streak_engine.py test_streak_e2e.py --ignore=tests/intelliplan
+        run: pytest -q --ignore=tests/intelliplan --ignore=test_intelliplan.py
 
   intelliplan-modules:
     name: Intelliplan module tests
