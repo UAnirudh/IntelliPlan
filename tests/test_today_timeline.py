@@ -451,6 +451,70 @@ def test_reschedule_creates_destination_day_preserves_metadata_and_revises_total
         assert plan["total_study_time"] == "1 hours 25 minutes"
 
 
+def test_reviewed_future_session_can_move_to_today_and_shorten(client, monkeypatch):
+    from intelliplan import scheduler_clock
+
+    uid = make_user()
+    future = MONDAY + timedelta(days=2)
+    progress = {"b1": {"done": False, "percent": 25}}
+    save_plan(uid, [block("b1", "Synthetic essay", 960, 1020, day=future)], day=future, progress=progress)
+    login(client, uid)
+    monkeypatch.setattr(scheduler_clock, "utcnow", lambda: datetime.combine(MONDAY, datetime.min.time()).replace(hour=10))
+
+    agenda = client.get(f"/api/scheduler/calendar?date={future}").get_json()
+    assert agenda["supports_reviewed_reschedule"] is True
+    assert next(item for item in agenda["items"] if item["id"] == "b1")["reviewable"] is True
+    move = {"block_id": "b1", "date": future.isoformat(), "start": "15:00",
+            "destination_date": MONDAY.isoformat(), "duration_minutes": 30,
+            "expected_plan_revision": agenda["plan_revision"],
+            "expected_timezone_label": agenda["move_timezone_label"]}
+    url = "/api/today/timeline/move"
+    preview = client.post(url, json={**move, "preview": True}).get_json()
+    assert preview["allowed"] and not preview["saved"]
+    assert preview["block"]["date"] == MONDAY.isoformat()
+    assert preview["block"]["duration_minutes"] == 30
+    assert client.post(url, json={**move, "duration_minutes": 20, "reviewed": preview["reviewed"]}).status_code == 409
+    response = client.post(url, json={**move, "reviewed": preview["reviewed"]})
+    assert response.status_code == 200 and response.get_json()["saved"] is True
+    with App.app.app_context():
+        row = SavedSchedule.query.filter_by(user_id=uid, is_active=True).first()
+        plan = json.loads(row.schedule_data)
+        assert json.loads(row.progress_json) == progress
+        assert plan["schedule"][0]["date"] == MONDAY.isoformat()
+        moved = plan["schedule"][0]["blocks"][0]
+        assert moved["block_id"] == "b1" and moved["start_iso"] == f"{MONDAY}T15:00:00"
+        assert moved["duration_minutes"] == 30
+        assert plan["schedule"][1]["blocks"] == []
+
+
+def test_future_review_rechecks_time_conflicts_and_calendar_changes(client, monkeypatch):
+    from intelliplan import scheduler_clock
+
+    uid = make_user()
+    future = MONDAY + timedelta(days=2)
+    save_plan(uid, [block("b1", "Essay", 960, 1020, day=future)], day=future)
+    login(client, uid)
+    monkeypatch.setattr(scheduler_clock, "utcnow", lambda: datetime.combine(MONDAY, datetime.min.time()).replace(hour=10))
+    busy = {}
+    monkeypatch.setattr(App, "_calendar_busy_by_date", lambda *a, **k: busy)
+    agenda = client.get(f"/api/scheduler/calendar?date={future}").get_json()
+    move = {"block_id": "b1", "date": future.isoformat(), "start": "15:00",
+            "destination_date": MONDAY.isoformat(), "duration_minutes": 30,
+            "expected_plan_revision": agenda["plan_revision"],
+            "expected_timezone_label": agenda["move_timezone_label"]}
+    url = "/api/today/timeline/move"
+    assert client.post(url, json={**move, "start": "09:00", "preview": True}).status_code == 422
+    assert client.post(url, json={**move, "destination_date": (MONDAY - timedelta(days=1)).isoformat(), "preview": True}).status_code == 422
+    preview = client.post(url, json={**move, "preview": True}).get_json()
+    assert preview["allowed"] and not preview["warnings"]
+    busy[MONDAY] = [(900, 930)]
+    rejected = client.post(url, json={**move, "reviewed": preview["reviewed"]})
+    assert rejected.status_code == 409 and rejected.get_json()["saved"] is False
+    assert saved_blocks(uid)[0]["start_iso"] == f"{future}T16:00:00"
+    past = client.get(f"/api/scheduler/calendar?date={MONDAY - timedelta(days=1)}").get_json()
+    assert "supports_reviewed_reschedule" not in past
+
+
 @pytest.mark.parametrize("case", ["ambiguous", "duplicate_day", "overlap", "busy_changed", "cas"])
 def test_reschedule_rechecks_destination_and_concurrent_changes(client, monkeypatch, case):
     uid = make_user()

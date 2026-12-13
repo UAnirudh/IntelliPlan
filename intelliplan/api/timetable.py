@@ -683,7 +683,7 @@ def scheduler_calendar():
     if days == 1:
         payload["calendar_timezone_label"] = _move_timezone_label(*clock_timezone)
         _add_calendar_search_windows(uid, day, payload["items"], clock_timezone)
-    if day == now.date() and days == 1 and payload.get("plan_revision"):
+    if now.date() <= day <= now.date() + timedelta(days=366) and days == 1 and payload.get("plan_revision"):
         payload["supports_reviewed_move"] = True
         payload["supports_reviewed_reschedule"] = True
         payload["move_timezone_label"] = payload["calendar_timezone_label"]
@@ -830,12 +830,12 @@ def today_timeline_move():
             return _fail("Your plan's time zone changed. Review the updated schedule.",
                          409, error_code="move_review_changed", saved=False)
         now = now_for(uid, clock_timezone=clock_timezone)
-        if day != now.date():
-            return _fail("Today changed. Review the updated schedule before moving a session.",
+        if not 0 <= (day - now.date()).days <= 366:
+            return _fail("This session is outside the editable date range. Review the updated schedule.",
                          409, error_code="move_review_changed", saved=False)
-        if not 0 <= (destination - day).days <= 366:
+        if not 0 <= (destination - now.date()).days <= 366:
             return _fail("Choose today or a date within one year.", 422, saved=False)
-        if destination == day and start <= now.hour * 60 + now.minute:
+        if destination == now.date() and start <= now.hour * 60 + now.minute:
             return _fail("Choose a time later today.", 422, saved=False)
         # Include positional keys when checking collisions because the existing
         # move writer uses them as a fallback for older saved plans.
