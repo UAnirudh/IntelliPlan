@@ -24,7 +24,12 @@ assistant.studyOfferStatus().then(result => {
   if (!receivedOffer) showOffer(result.visible);
 });
 
-document.getElementById('expand').addEventListener('click', event => {
+for (const tool of ['voice', 'screen']) {
+  document.getElementById('quick-' + tool).addEventListener('click', event => {
+    if (event.isTrusted) void assistant.expand(tool);
+  });
+}
+expand.addEventListener('click', event => {
   if (event.isTrusted) window.studyAssistant.expand();
 });
 document.getElementById('hide').addEventListener('click', event => {
@@ -33,3 +38,31 @@ document.getElementById('hide').addEventListener('click', event => {
 document.getElementById('open-app').addEventListener('click', event => {
   if (event.isTrusted) window.studyAssistant.openApp();
 });
+
+let timer;
+const label = expand.querySelector('span');
+const unsubscribeClock = assistant.onBarClock(clock => {
+  clearInterval(timer);
+  expand.dataset.clock = clock?.state || 'idle';
+  const hint = clock ? 'Study timer ' + clock.state : 'Open Study Assistant from Study Bar';
+  expand.setAttribute('aria-label', hint);
+  expand.title = hint;
+  if (!clock) {
+    label.textContent = 'Plani';
+    return;
+  }
+  const anchor = performance.now();
+  const updateDisplay = () => {
+    const total = clock.seconds + Math.floor((performance.now() - anchor) / 1000);
+    const mins = Math.floor(total / 60);
+    const pad = n => String(n).padStart(2, '0');
+    label.textContent = mins < 60 ? pad(mins) + ':' + pad(total % 60) :
+      Math.floor(mins / 60) + 'h ' + pad(mins % 60) + 'm';
+  };
+  updateDisplay();
+  if (clock.state === 'running') timer = setInterval(updateDisplay, 1000);
+});
+window.addEventListener('pagehide', () => {
+  unsubscribeClock();
+  clearInterval(timer);
+}, { once: true });

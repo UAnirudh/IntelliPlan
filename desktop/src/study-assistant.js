@@ -164,7 +164,7 @@ function makeStudyAssistant({
     show('panel', panel?.displayId);
   }
 
-  function show(mode, displayId = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id) {
+  function show(mode, displayId = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id, tool) {
     if (mode === 'panel' && proactive.showingInBar()) proactive.dismiss();
     const state = panel || create(bounds(mode, displayId));
     state.lifecycle?.abort();
@@ -181,10 +181,14 @@ function makeStudyAssistant({
     window.setContentProtection(mode === 'panel');
     window.loadFile(mode === 'bar' ? BAR_PATH : PAGE_PATH).then(() => {
       if (lifecycle.signal.aborted || window.isDestroyed()) return;
-      if (mode === 'bar') window.showInactive();
+      if (mode === 'bar') {
+        window.showInactive();
+        publishBarClock();
+      }
       else {
         window.show();
         window.focus();
+        if (tool === 'voice' || tool === 'screen') window.webContents.send('study-assistant:quick-tool', tool);
       }
     }).catch(() => { if (!lifecycle.signal.aborted) destroy(); });
   }
@@ -336,14 +340,24 @@ function makeStudyAssistant({
       managed.pauseCount === studyClock(row).pauseCount);
   }
 
+  function publishBarClock() {
+    if (!barVisible()) return;
+    // The compact surface receives only elapsed time, never the session ID or title.
+    panel.window.webContents.send('study-assistant:bar-clock', managed ? {
+      state: managed.state, seconds: studyCounters(managed).active_seconds,
+    } : null);
+  }
+
   function stopManaging() {
     clearInterval(clockTimer);
     managed = null;
+    publishBarClock();
     scheduledSessionId = undefined;
   }
 
   function manage(row, now) {
     managed = studyClock(row, now);
+    publishBarClock();
     clearInterval(clockTimer);
     clockTimer = setInterval(() => updateManaged('pulse'), HEARTBEAT_MS);
   }
@@ -910,7 +924,7 @@ function makeStudyAssistant({
       const reply = text(result.reply, 20_000);
       if (!reply) return { error: 'Plani returned an empty reply. Try again.' };
       if (Number.isSafeInteger(result.conversation_id)) state.conversationId = result.conversation_id;
-      return { reply };
+      return { reply, canFollowUp: Boolean(state.conversationId) };
     } finally {
       if (!signal.aborted) state.answerPending = false;
     }
@@ -1027,7 +1041,7 @@ function makeStudyAssistant({
   localHandler('tutor', () => { dismiss(); openTutor(); });
   localHandler('planner', () => { dismiss(); openPlanner(); });
   localHandler('login', () => { dismiss(); openLogin(); });
-  localHandler('expand', state => show('panel', state.displayId), 'bar');
+  localHandler('expand', (state, tool) => show('panel', state.displayId, tool), 'bar');
   localHandler('open-app', openApp, 'bar');
   localHandler('hide-bar', hideBar, 'bar');
   localHandler('study-offer-status', () => ({ visible: proactive.showingInBar() }), 'bar');

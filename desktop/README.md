@@ -25,6 +25,36 @@ pause, resume, or finish a session it started. Ask Plani a question or continue
 your recent saved chat. You can record a short question or select a window or
 display for a screenshot; review the capture before sending it.
 
+The compact bar shows elapsed time for sessions managed by this desktop.
+It receives only the clock state and elapsed seconds. Its microphone shortcut
+focuses **Record** and its screen shortcut opens the source picker. Neither
+shortcut starts a recording or captures an image.
+
+To work through a problem, capture a screenshot, choose **Circle a problem**
+and draw a loop. The rectangle shows exactly what will be attached. Use the
+arrow keys to adjust the top left or hold Shift to adjust the bottom right.
+**Use selected area** prepares an editable walkthrough if the question is
+empty. **Send** submits the reviewed crop. For a reply with saved chat context,
+**Hint**, **Check my work** and **Practice** prepare follow-up drafts.
+
+### Browser companion integration
+
+When the signed-in panel regains focus after at least three seconds away,
+it refreshes Active Study from the account. This is a read of the existing
+shared session. The desktop does not take over a browser timer. Refresh is
+skipped during capture, study review, an in-flight action or finish confirmation.
+Browser tab controls and device-specific pairing are separate work described
+in the [proposed pairing contract](../docs/plani-desktop-extension-contract-v1.md).
+
+Run the focused Electron checks from this directory with synthetic data:
+
+```bash
+npm run test:assistant -- --quick-tools-only
+npm run test:assistant -- --bar-clock-only
+npm run test:assistant -- --circle-only
+npm run test:assistant -- --companion-return-only
+```
+
 The `Ctrl+Shift+Space` shortcut (`Command+Shift+Space` on macOS) is optional
 and can be enabled from the tray or app menu. Reminders are checked while the
 app is running, including when the full window is closed. They stop when the

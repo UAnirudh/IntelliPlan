@@ -23,6 +23,10 @@ let fullScreenshot = null;
 let assignment = null;
 let crop = null;
 let cropDrag = null;
+let circling = false;
+const walkthrough = 'Guide me through the selected problem one step at a time. Ask what I notice, give one hint, then wait for my attempt. Check my reasoning before moving on. Finish with a similar practice problem.';
+let preparedWalkthrough = false;
+const cropHelp = $('crop-help').textContent;
 let layout = 'compact';
 let sessionView;
 let suggestedQuestion;
@@ -96,7 +100,7 @@ function updateControls() {
   $('cancel-source').disabled = busy;
   $('discard-voice').disabled = busy;
   $('remove-snapshot').disabled = busy;
-  $('begin-crop').disabled = busy || Boolean(recording) || !snapshot.complete || !snapshot.naturalWidth;
+  $('circle-problem').disabled = $('begin-crop').disabled = busy || Boolean(recording) || !snapshot.complete || !snapshot.naturalWidth;
   $('restore-snapshot').disabled = busy || !snapshot.complete;
   sourceSelect.disabled = busy;
   $('attachment').hidden = ['source-picker', 'snapshot-preview', 'voice-preview'].every(id => $(id).hidden);
@@ -127,7 +131,39 @@ function showProblem(result) {
   feedback(result.error, true, result.signIn);
 }
 
-function addTurn(speaker, message) {
+function addPracticeActions(entry) {
+  const container = document.createElement('div');
+  container.className = 'conversation-starters practice-actions';
+
+  const prompts = [
+    { label: 'Hint', text: 'Can you give me a small hint about the next step?' },
+    { label: 'Check my work', text: 'Check my reasoning one step at a time. Here is what I tried: ' },
+    { label: 'Practice', text: 'Give me one similar practice problem with different details. Wait for my attempt before giving feedback.' }
+  ];
+
+  prompts.forEach(prompt => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'quiet';
+    btn.textContent = prompt.label;
+
+    btn.addEventListener('click', event => {
+      if (!event.isTrusted || busy || recording || crop || screenshot || !$('assignment-picker').hidden) return;
+      if (!question.value.trim()) {
+        question.value = prompt.text;
+        updateControls();
+      } else feedback('Send or clear your draft before choosing a follow-up.');
+      question.focus();
+    });
+
+    container.appendChild(btn);
+  });
+
+  entry.appendChild(container);
+}
+
+function addTurn(speaker, message, followUp = false) {
+  conversation.querySelector('.practice-actions')?.remove();
   const entry = document.createElement('article');
   entry.className = 'turn';
   entry.dataset.role = speaker === 'You' ? 'user' : 'assistant';
@@ -136,6 +172,7 @@ function addTurn(speaker, message) {
   const content = document.createElement('p');
   content.textContent = message;
   entry.append(heading, content);
+  if (followUp) addPracticeActions(entry);
   $('empty-chat').hidden = true;
   conversation.append(entry);
   conversation.scrollTop = conversation.scrollHeight;
@@ -479,7 +516,12 @@ function showScreenshot(dataUrl) {
   updateControls();
 }
 
+function clearWalkthrough() {
+  if (preparedWalkthrough && question.value === walkthrough) question.value = '';
+  preparedWalkthrough = false;
+}
 function removeScreenshot() {
+  clearWalkthrough();
   screenshot = null;
   fullScreenshot = null;
   snapshot.removeAttribute('src');
@@ -520,7 +562,57 @@ function updateCrop() {
   showImageSize(width, height, true);
 }
 
-function setCropMode(enabled) {
+function circleBounds(points) {
+  if (!Array.isArray(points) || points.length < 6) return null;
+
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  let sumArea = 0;
+
+  for (let i = 0; i < points.length; i++) {
+    const p1 = points[i];
+    const p2 = points[(i + 1) % points.length];
+
+    if (!Number.isFinite(p1?.x) || !Number.isFinite(p1?.y) ||
+        p1.x < 0 || p1.x > 100 || p1.y < 0 || p1.y > 100 || !p2) return null;
+
+    minX = Math.min(minX, p1.x);
+    minY = Math.min(minY, p1.y);
+    maxX = Math.max(maxX, p1.x);
+    maxY = Math.max(maxY, p1.y);
+
+    sumArea += (p1.x * p2.y) - (p2.x * p1.y);
+  }
+
+  const area = Math.abs(sumArea) / 2;
+  const width = maxX - minX;
+  const height = maxY - minY;
+  const bboxArea = width * height;
+
+  if (width < 4 || height < 4) return null;
+  if (bboxArea === 0 || area < (bboxArea * 0.3)) return null;
+
+  const maxDim = Math.max(width, height);
+  const first = points[0];
+  const last = points[points.length - 1];
+  const gap = Math.hypot(first.x - last.x, first.y - last.y);
+
+  if (gap > (maxDim * 0.45)) return null;
+
+  return {
+    left: minX,
+    top: minY,
+    right: maxX,
+    bottom: maxY
+  };
+}
+
+function setCropMode(enabled, circle = false) {
+  circling = enabled && circle;
+  $('problem-loop').removeAttribute('points');
+  $('crop-help').textContent = circling
+    ? 'Draw a loop around one problem. Review the highlighted rectangle. Arrow keys adjust its start, Shift + arrows adjust its end.'
+    : cropHelp;
+  $('apply-crop').textContent = circling ? 'Use selected area' : 'Apply crop';
   crop = enabled ? { left: 0, top: 0, right: 100, bottom: 100 } : null;
   cropDrag = null;
   for (const id of ['crop-area', 'crop-help', 'crop-actions']) $(id).hidden = !enabled;
@@ -544,6 +636,13 @@ snapshot.addEventListener('load', () => {
   updateControls();
 });
 
+$('circle-problem').addEventListener('click', event => {
+  if (!event.isTrusted) return;
+  setCropMode(true, true);
+  feedback('Your image stays here until you send it.');
+  cropArea.focus();
+});
+
 $('begin-crop').addEventListener('click', event => {
   if (!event.isTrusted) return;
   setCropMode(true);
@@ -554,11 +653,24 @@ $('begin-crop').addEventListener('click', event => {
 cropArea.addEventListener('pointerdown', event => {
   if (!crop || !event.isPrimary || event.button !== 0) return;
   cropDrag = { id: event.pointerId, start: positionInImage(event), previous: crop };
+  if (circling) {
+    cropDrag.points = [cropDrag.start];
+    $('apply-crop').disabled = true;
+  }
   cropArea.setPointerCapture(event.pointerId);
 });
 cropArea.addEventListener('pointermove', event => {
   if (event.pointerId !== cropDrag?.id) return;
   const end = positionInImage(event);
+  if (circling) {
+    const points = cropDrag.points;
+    const last = points.at(-1);
+    if (points.length < 1024 && (end.x !== last.x || end.y !== last.y)) {
+      points.push(end);
+      $('problem-loop').setAttribute('points', points.map(p => p.x + ',' + p.y).join(' '));
+    }
+    return;
+  }
   const start = cropDrag.start;
   crop = {
     left: Math.min(start.x, end.x),
@@ -568,9 +680,25 @@ cropArea.addEventListener('pointermove', event => {
   };
   updateCrop();
 });
+cropArea.addEventListener('pointerup', event => {
+  if (event.pointerId !== cropDrag?.id) return;
+  if (!circling) {
+    if (crop.left === crop.right || crop.top === crop.bottom) crop = cropDrag.previous;
+    cropDrag = null;
+    updateCrop();
+    return;
+  }
+  const selected = circleBounds([...cropDrag.points, positionInImage(event)]);
+  $('problem-loop').removeAttribute('points');
+  crop = selected || { left: 0, top: 0, right: 100, bottom: 100 };
+  cropDrag = null;
+  updateCrop();
+  feedback(selected ? 'Only the highlighted rectangle will be attached.' : 'Draw a complete loop around the problem and try again.', !selected);
+});
 cropArea.addEventListener('lostpointercapture', event => {
   if (event.pointerId !== cropDrag?.id) return;
-  if (crop.left === crop.right || crop.top === crop.bottom) {
+  $('problem-loop').removeAttribute('points');
+  if (circling || crop.left === crop.right || crop.top === crop.bottom) {
     crop = cropDrag.previous;
     updateCrop();
   }
@@ -583,7 +711,7 @@ cropArea.addEventListener('pointercancel', event => {
 });
 cropArea.addEventListener('keydown', event => {
   const direction = { ArrowLeft: -2, ArrowRight: 2, ArrowUp: -2, ArrowDown: 2 }[event.key];
-  if (!crop || !direction) return;
+  if (!crop || cropDrag || !direction) return;
   event.preventDefault();
   const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
   const start = horizontal ? 'left' : 'top';
@@ -594,16 +722,21 @@ cropArea.addEventListener('keydown', event => {
 });
 
 $('apply-crop').addEventListener('click', event => {
-  if (!event.isTrusted || !crop) return;
+  if (!event.isTrusted || !crop || (circling && cropDrag)) return;
   const { x, y, width, height } = cropSize();
   if (!width || !height) return;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   canvas.getContext('2d').drawImage(snapshot, x, y, width, height, 0, 0, width, height);
+  if (circling && !question.value.trim()) {
+    question.value = walkthrough;
+    preparedWalkthrough = true;
+  }
   setCropMode(false);
   showScreenshot(canvas.toDataURL('image/jpeg', .82));
-  feedback('Crop applied. Review the screenshot before sending.');
+  feedback(preparedWalkthrough ? 'Review the image and edit your walkthrough request before sending.' :
+    'Crop applied. Review the screenshot before sending.');
   question.focus();
 });
 
@@ -614,6 +747,7 @@ $('cancel-crop').addEventListener('click', () => {
 });
 
 $('restore-snapshot').addEventListener('click', () => {
+  clearWalkthrough();
   showScreenshot(fullScreenshot);
   feedback('Full screenshot restored. Review it before sending.');
   question.focus();
@@ -764,7 +898,10 @@ $('transcribe').addEventListener('click', event => {
 });
 
 $('screen').addEventListener('click', event => {
-  if (!event.isTrusted) return;
+  if (event.isTrusted) openScreenPicker();
+});
+
+function openScreenPicker() {
   run(async () => {
     feedback('Finding available windows and displays…');
     const result = await assistant.sources();
@@ -782,7 +919,19 @@ $('screen').addEventListener('click', event => {
     feedback('The screenshot stays in this panel until you send it.');
     sourceSelect.focus();
   });
+}
+
+const unsubscribeQuickTool = assistant.onQuickTool(tool => {
+  if (tool === 'screen') {
+    if (!$('screen').disabled) openScreenPicker();
+    else feedback('Screen capture is unavailable.', true);
+  } else if (tool === 'voice') {
+    if ($('mic').disabled) return feedback('Microphone unavailable. Type your question instead.', true);
+    $('mic').focus();
+    feedback('Choose Record to start a voice question.');
+  }
 });
+window.addEventListener('pagehide', unsubscribeQuickTool, { once: true });
 
 sourceSelect.addEventListener('change', updateControls);
 $('capture').addEventListener('click', event => {
@@ -813,6 +962,7 @@ $('capture').addEventListener('click', event => {
       canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
       canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
       canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+      clearWalkthrough();
       fullScreenshot = canvas.toDataURL('image/jpeg', .82);
       showScreenshot(fullScreenshot);
       $('source-picker').hidden = true;
@@ -864,7 +1014,7 @@ function sendQuestion(event) {
       return;
     }
     addTurn('You', draft + (screenshot ? ' [screenshot attached]' : ''));
-    addTurn('Plani', result.reply);
+    addTurn('Plani', result.reply, result.canFollowUp);
     if (question.value.trim() === draft) question.value = '';
     suggestedQuestion = null;
     removeScreenshot();
@@ -1115,6 +1265,7 @@ resizeGrip.addEventListener('click', event => {
 });
 
 question.addEventListener('input', () => {
+  preparedWalkthrough = false;
   suggestedQuestion = null;
   updateControls();
 });
@@ -1152,7 +1303,22 @@ function cancelUnfocusedRecording() {
     ? 'Microphone setup canceled when the assistant lost focus. If prompted, allow access and choose Record again.'
     : 'Recording canceled when the assistant lost focus.');
 }
-window.addEventListener('blur', cancelUnfocusedRecording);
+// The browser companion and desktop share Active Study via the signed-in account.
+// Reconcile on return without polling in the background or taking over a timer.
+let lastTrustedBlurTime = null;
+window.addEventListener('blur', event => {
+  cancelUnfocusedRecording();
+  if (event.isTrusted) lastTrustedBlurTime = performance.now();
+});
+window.addEventListener('focus', event => {
+  if (!event.isTrusted || lastTrustedBlurTime === null) return;
+  const timeAway = performance.now() - lastTrustedBlurTime;
+  lastTrustedBlurTime = null;
+  if (timeAway >= 3000 && !sessionBusy && !busy && !recording && !reviewSelection &&
+      agenda.hidden && $('finish-confirmation').hidden && sessionView && !sessionView.signIn) {
+    void refreshPlan();
+  }
+});
 document.addEventListener('visibilitychange', () => { if (document.hidden) cancelUnfocusedRecording(); });
 
 $('send-key').textContent = navigator.platform.startsWith('Mac') ? '⌘ + Enter' : 'Ctrl + Enter';

@@ -23,6 +23,7 @@ function fixture(options = {}) {
       this.setBounds({ x, y, width, height });
       this.webContents = Object.assign(new EventEmitter(), {
         setWindowOpenHandler() {},
+        send(channel, payload) { this.emit(channel, payload); },
         session: {
           setPermissionCheckHandler() {}, setPermissionRequestHandler() {},
           setDisplayMediaRequestHandler() {},
@@ -31,15 +32,16 @@ function fixture(options = {}) {
       window = this;
     }
     setMenu() {}
-    hide() {}
+    hide() { this.visible = false; }
+    isVisible() { return this.visible; }
     setBounds(bounds) { this.bounds = { ...bounds }; }
     getBounds() { return this.bounds; }
     setContentProtection() {}
     isDestroyed() { return false; }
-    show() {}
+    show() { this.visible = true; }
     focus() { this.focused = true; }
     isFocused() { return this.focused; }
-    showInactive() {}
+    showInactive() { this.visible = true; }
     async loadFile(file) { this.webContents.mainFrame = { url: pathToFileURL(file).href }; }
   }
   const electron = {
@@ -133,4 +135,19 @@ test('panel expansion near the screen edge keeps the whole window visible', asyn
   assert.deepEqual(window.bounds, { x: -1200, y: 30, width: 1200, height: 800 });
   window.focused = false;
   assert.ok((await invoke('resize', { dx: -25, dy: -25 })).error);
+});
+
+test('bar opens only supported quick tools and receives an empty clock on return', async () => {
+  const { assistant, invoke, window } = fixture();
+  const tools = [], clocks = [];
+  window.webContents.on('study-assistant:quick-tool', tool => tools.push(tool));
+  window.webContents.on('study-assistant:bar-clock', clock => clocks.push(clock));
+  await Promise.resolve();
+  for (const tool of ['voice', 'screen', 'record', { tool: 'voice' }]) {
+    await invoke('expand', tool);
+    assistant.dismiss();
+    await Promise.resolve();
+  }
+  assert.deepEqual(tools, ['voice', 'screen']);
+  assert.deepEqual(clocks, [null, null, null, null, null]);
 });

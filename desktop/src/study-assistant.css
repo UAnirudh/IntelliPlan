@@ -12,7 +12,7 @@ body {
   background: var(--shell);
   color: var(--ink);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: 21px;
   box-shadow: var(--edge-shadow);
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
@@ -27,7 +27,7 @@ button {
   min-height: 32px;
   padding: 4px 9px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 11px;
   background: var(--surface);
   font-weight: 620;
   text-align: left;
@@ -63,7 +63,7 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
   min-height: 52px;
   margin: 0 14px;
   padding: 8px 2px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 0;
   -webkit-app-region: drag;
 }
 .titlebar p { color: var(--ink); font-size: 1rem; font-weight: 660; }
@@ -82,7 +82,10 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
   background: var(--tint);
   color: var(--active);
 }
-.app-mark svg { width: 15px; height: 15px; }
+.app-mark { background: #191a1e; color: #79f5d4; border-radius: 50%; width: 28px; height: 28px; }
+.app-mark svg { width: 18px; height: 18px; stroke-width: 2.6; }
+.titlebar p { font-size: 1.16rem; letter-spacing: -.035em; }
+#open-monitoring { padding: 6px; color: var(--muted); }
 #show-agenda { border-color: var(--line); }
 #show-agenda[aria-expanded="true"] { border-color: var(--accent); background: var(--tint); color: var(--accent); }
 #close { color: var(--muted); }
@@ -90,10 +93,10 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
 .session, .agenda {
   display: grid;
   gap: 8px;
-  margin: 10px 14px 4px;
+  margin: 1px 14px 6px;
   padding: 10px 11px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 15px;
 }
 .session { background: var(--inset); }
 .session-summary {
@@ -214,11 +217,13 @@ main { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
 }
-#empty-chat { display: grid; gap: 3px; align-content: center; min-height: 100%; }
-#empty-chat h3 { font-size: 1.04rem; font-weight: 650; letter-spacing: -.01em; }
+#empty-chat { display: grid; gap: 4px; align-content: center; justify-items: center; text-align: center; min-height: 100%; }
+#empty-chat h3 { font-size: 1.32rem; font-weight: 640; letter-spacing: -.035em; }
 #empty-chat p { font-size: .92rem; }
-.conversation-starters { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.conversation-starters { display: flex; justify-content: center; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
 .conversation-starters button {
+  border-radius: 999px;
+  background: var(--surface);
   min-height: 28px;
   border-color: var(--line);
   color: var(--accent);
@@ -236,7 +241,20 @@ main { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0
 .turn p { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 form { display: grid; flex: 0 0 auto; gap: 5px; padding: 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
-form:focus-within { border-color: var(--accent); }
+#composer { border-radius: 17px; box-shadow: 0 2px 6px #00000008; }
+#composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--tint); }
+#composer textarea:focus-visible { outline: none; }
+.composer-actions button { padding-inline: 6px; font-size: .93rem; border-radius: 999px; }
+#send { padding: 0; }
+#open-assignments { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+#composer textarea { resize: none; }
+#mic:focus-visible { background: var(--tint); }
+@media (prefers-reduced-motion: no-preference) {
+  button:enabled:active:not(#resize-panel) { transform: scale(.97); }
+}
+@media (forced-colors: active) {
+  #composer textarea:focus-visible { outline: 2px solid Highlight; }
+}
 textarea, select {
   width: 100%;
   padding: 6px 8px;
@@ -266,6 +284,9 @@ textarea:focus-visible { outline-offset: -1px; }
 #crop-area { position: absolute; inset: 0; cursor: crosshair; touch-action: none; }
 #crop-area:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #crop-area svg { display: block; width: 100%; height: 100%; pointer-events: none; }
+#problem-loop { fill: none; stroke: #13cba5; stroke-width: 3px; stroke-linejoin: round; stroke-linecap: round; }
+#snapshot-frame:has(#crop-area:not([hidden])) { justify-self: center; }
+#snapshot-frame:has(#crop-area:not([hidden])) #snapshot { max-height: min(38vh, 340px); }
 #crop-mask { fill: #141526b8; }
 #crop-box { fill: none; stroke: #fff; stroke-width: 2px; }
 #snapshot-dimensions, #crop-help { font-size: .88rem; }
@@ -295,10 +316,10 @@ body:has(#crop-area:not([hidden])) .send-shortcut { display: none; }
 footer {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 5px;
   flex-wrap: wrap;
   min-height: 38px;
-  padding: 5px 14px;
+  padding: 5px 10px;
   color: var(--muted);
   font-size: .85rem;
 }
@@ -317,6 +338,7 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
 
 @media (max-width: 510px) {
   .send-shortcut { display: none; }
+  #open-planner { padding-inline: 4px; }
   html:is([data-text-size="large"], [data-text-size="extra-large"]) .titlebar {
     flex-wrap: wrap;
   }

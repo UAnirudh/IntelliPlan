@@ -273,7 +273,7 @@ const server = http.createServer(async (req, res) => {
       id: 92, state: 'running', active_seconds: 0, paused_seconds: 0, pause_count: 0 };
     return send(201, { session: active });
   }
-  if (req.url === '/api/active/92/heartbeat') {
+  if (active && req.url === '/api/active/' + active.id + '/heartbeat') {
     studyWrites.push({ route: 'heartbeat', body });
     active = { ...active, ...body };
     return send(200, { session: active });
@@ -773,6 +773,121 @@ async function main() {
     tray.destroy();
     return;
   }
+  if (process.argv.includes('--bar-clock-only')) {
+    assistant.setBar(true);
+    const bar = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'bar');
+    await assistant.checkScheduled();
+    await until(async () => (await readText(bar, '#expand span')) === '00:01', 'compact running timer');
+    assert.equal(await script(bar, 'document.body.innerText.includes("Synthetic")'), false);
+    await click(bar, '#expand');
+    await until(async () => bar.getBounds().height > 140 && await shownControl(bar, 'pause-study'), 'pause ready');
+    await click(bar, '#pause-study');
+    await until(async () => (await readText(bar, '#session-label')) === 'Paused', 'session paused');
+    await click(bar, '#close');
+    await until(() => bar.getBounds().height <= 45 && script(bar,
+      'document.querySelector("#expand")?.dataset.clock === "paused"'), 'paused compact timer');
+    const frozen = await readText(bar, '#expand span');
+    await pause(1200);
+    assert.equal(await readText(bar, '#expand span'), frozen);
+    assistant.releaseSession();
+    await until(async () => (await readText(bar, '#expand span')) === 'Plani', 'released clock');
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS compact timer ticks, freezes, and clears without exposing the session title');
+    return;
+  }
+  if (process.argv.includes('--circle-only')) {
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'panel');
+    await until(async () => (await readText(panel, '#session-label')) === 'Up next', 'plan');
+    await script(panel, `(() => {
+      const c = document.createElement('canvas');
+      c.width = 600; c.height = 360;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = 'white'; ctx.fillRect(0, 0, 600, 360);
+      ctx.fillStyle = 'black'; ctx.font = '30px sans-serif';
+      ctx.fillText('3x + 4 = 19', 210, 185);
+      ctx.fillText('Other work', 20, 42);
+      showScreenshot(fullScreenshot = c.toDataURL('image/jpeg'));
+    })()`);
+    await click(panel, '#circle-problem');
+    await until(() => shownControl(panel, 'crop-area'), 'circle tool opened');
+    const draw = async steps => {
+      const box = await until(() => script(panel, `(async () => {
+        const area = document.querySelector('#crop-area');
+        area.scrollIntoView({ block: 'center' });
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const rect = area.getBoundingClientRect();
+        return document.elementFromPoint(rect.x + .75 * rect.width, rect.y + .5 * rect.height) === area
+          ? rect.toJSON() : null;
+      })()`), 'circle selection hit target');
+      for (let i = 0; i <= steps; i++) {
+        const angle = i * Math.PI / 10;
+        const point = { x: Math.round(box.x + box.width * (.5 + .25 * Math.cos(angle))),
+          y: Math.round(box.y + box.height * (.5 + .22 * Math.sin(angle))) };
+        panel.webContents.sendInputEvent({ type: 'mouseMove', ...point });
+        if (!i || i === steps) panel.webContents.sendInputEvent({
+          type: i ? 'mouseUp' : 'mouseDown', button: 'left', clickCount: 1, ...point });
+        await pause(24);
+      }
+    };
+    await draw(10);
+    await until(async () => (await readText(panel, '#status')).includes('complete loop'), 'reject open arc');
+    assert.equal(await script(panel, 'document.querySelector("#apply-crop").disabled'), true);
+    await draw(20);
+    await until(() => script(panel, '!document.querySelector("#apply-crop").disabled'), 'selection ready');
+    await captureForReview(panel, 'study-circle.png');
+    await click(panel, '#apply-crop');
+    await until(() => script(panel, 'document.querySelector("#snapshot").naturalWidth === 300'), 'exact crop');
+    assert.match(await script(panel, 'document.querySelector("#question").value'), /wait for my attempt/);
+    assert.equal(received.length, 0);
+    await click(panel, '#send');
+    await until(() => received.some(call => call.route === 'vision'), 'selected problem sent');
+    const image = nativeImage.createFromDataURL('data:image/jpeg;base64,' + received[0].body.image_b64);
+    assert.equal(image.getSize().width, 300);
+    assert.ok(image.getSize().height < 180);
+    await click(panel, '.practice-actions button:last-child');
+    assert.match(await script(panel, 'document.querySelector("#question").value'), /Wait for my attempt/);
+    assert.equal(received.length, 1, 'practice stays editable until submitted');
+    await setQuestion(panel, 'My attempt');
+    await click(panel, '.practice-actions button:first-child');
+    assert.equal(await script(panel, 'document.querySelector("#question").value'), 'My attempt');
+    await click(panel, '#send');
+    await until(() => received.length === 2, 'text follow-up');
+    assert.equal(received[1].body.conversation_id, 14);
+    assert.equal(received[1].body.image_b64, undefined);
+    console.log('PASS circle selection rejects open arcs, prepares a guided draft and sends only reviewed crop');
+    assistant.suspend();
+    tray.destroy();
+    return;
+  }
+  if (process.argv.includes('--companion-return-only')) {
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'study panel');
+    await until(async () => (await readText(panel, '#session-label')) === 'Up next', 'initial plan');
+    await script(panel, 'document.querySelector("#question").value = "Keep this draft"');
+    const other = new BrowserWindow({ width: 320, height: 180, show: true });
+    const returnAfterChange = async (session, expected) => {
+      other.focus();
+      await until(() => !panel.isFocused(), 'working in another window');
+      active = session;
+      await pause(3100);
+      panel.focus();
+      await until(async () => (await readText(panel, '#session-label')) === expected, 'shared session ' + expected);
+      assert.equal(assistant.hasManagedSession(), false);
+      assert.equal(await script(panel, 'document.querySelector("#question").value'), 'Keep this draft');
+    };
+    const remote = { id: 431, title: 'Synthetic browser study', state: 'running', planned_minutes: 20 };
+    await returnAfterChange(remote, 'In progress');
+    await returnAfterChange({ ...remote, state: 'paused' }, 'Paused');
+    await returnAfterChange(null, 'Up next');
+    assert.equal(studyWrites.length, 0, 'returning to the panel never writes to the remote session');
+    other.destroy();
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS shared session refresh on return, draft preserved, no timer takeover');
+    return;
+  }
   if (process.argv.includes('--scheduled-refresh-only')) {
     assistant.toggle();
     const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'study panel');
@@ -1153,6 +1268,8 @@ async function main() {
     'document.querySelector("#question").getBoundingClientRect().top'), 'compact layout above composer');
   await pause(500);
   console.log('MEMORY tray and expanded assistant: ' + workingSet());
+  assert.equal(await script(bar, 'document.querySelector("#send").getBoundingClientRect().bottom <= ' +
+    'document.querySelector("footer").getBoundingClientRect().top'), true, 'send visible without scrolling');
   await captureForReview(bar, 'study-assistant.png');
   nativeTheme.themeSource = 'light';
   await pause(200);
@@ -1160,6 +1277,31 @@ async function main() {
   nativeTheme.themeSource = 'system';
   await click(bar, '#close');
   await until(() => bar.isVisible() && bar.getBounds().height <= 45, 'return to the bar');
+  assert.equal(await script(bar, 'document.body.scrollWidth <= document.body.clientWidth'), true);
+  await script(bar, 'document.querySelector("#quick-voice").click(); document.querySelector("#quick-screen").click()');
+  await pause(100);
+  assert.ok(bar.getBounds().height <= 45, 'ignore synthetic quick actions');
+  for (const tool of ['voice', 'screen']) {
+    await click(bar, '#quick-' + tool);
+    await until(() => bar.isVisible() && bar.getBounds().height > 140, 'open ' + tool);
+    if (tool === 'voice') {
+      await until(() => script(bar, 'document.activeElement.id === "mic"'), 'voice ready');
+      assert.equal(await shownControl(bar, 'capture-status'), false);
+    } else {
+      await until(() => shownControl(bar, 'source-picker'), 'screen picker ready');
+      assert.equal(await script(bar, 'document.querySelector("#screen-source").value'), '');
+      assert.equal(await script(bar, 'document.querySelector("#capture").disabled'), true);
+      assert.equal(await shownControl(bar, 'snapshot-preview'), false);
+    }
+    await click(bar, '#close');
+    await until(() => bar.isVisible() && bar.getBounds().height <= 45, 'return after ' + tool);
+  }
+  console.log('PASS voice and screen shortcuts require deliberate capture');
+  if (process.argv.includes('--quick-tools-only')) {
+    assistant.setBar(false);
+    tray.destroy();
+    return;
+  }
   await click(bar, '#hide');
   await until(() => bar.isDestroyed(), 'hide bar releasing renderer');
   console.log('PASS top bar toggle, one native window, full app shortcut, compact IPC isolation, and Hide');

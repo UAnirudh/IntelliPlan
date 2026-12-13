@@ -4,12 +4,22 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const call = (name, value) => ipcRenderer.invoke('study-assistant:' + name, value);
 contextBridge.exposeInMainWorld('studyAssistant', {
-  expand: () => call('expand'),
+  expand: tool => call('expand', tool),
+  onQuickTool(callback) {
+    const listener = (_event, tool) => callback(tool);
+    ipcRenderer.on('study-assistant:quick-tool', listener);
+    return () => ipcRenderer.removeListener('study-assistant:quick-tool', listener);
+  },
   openApp: () => call('open-app'),
   hideBar: () => call('hide-bar'),
   studyOfferStatus: () => call('study-offer-status'),
   reviewStudyOffer: () => call('review-study-offer'),
   dismissStudyOffer: () => call('dismiss-study-offer'),
+  onBarClock(callback) {
+    const listener = (_event, clock) => callback(clock);
+    ipcRenderer.on('study-assistant:bar-clock', listener);
+    return () => ipcRenderer.removeListener('study-assistant:bar-clock', listener);
+  },
   onStudyOffer(callback) {
     ipcRenderer.on('study-assistant:study-offer', (_event, visible) => callback(visible));
   },
