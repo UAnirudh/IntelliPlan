@@ -607,7 +607,7 @@ def _open_active_study(args, user_id):
     from App import feature_enabled
     from intelliplan.api.active import FLAG_KEY
     from intelliplan.api.timetable import _active_plan
-    from intelliplan.services.timeline import _completed, block_key
+    from intelliplan.services.timeline import block_completed, block_key
 
     if not feature_enabled(FLAG_KEY):
         return {'error': 'Active Study is unavailable in this workspace.'}
@@ -627,7 +627,7 @@ def _open_active_study(args, user_id):
         if not block_day or day and block_day != day.isoformat():
             continue
         for index, block in enumerate(entry.get('blocks') or []):
-            if block.get('is_break') or _completed(block, progress, index):
+            if block.get('is_break') or block_completed(block, progress, index):
                 continue
             names = [str(block.get(key) or '') for key in ('assignment', 'parent_title')]
             if title in [name.casefold() for name in names]:
