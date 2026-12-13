@@ -733,3 +733,38 @@ def test_update_interval_converts_date_range_to_numbered_occurrences(monkeypatch
     assert "endDate" not in new_range
     assert new_range["startDate"] == "2026-03-01"
     assert writes[0]["headers"]["If-Match"] == "s1"
+
+
+@pytest.mark.parametrize("zone,day,expected", [
+    ("Newfoundland Standard Time", "2026-01-15", "08:30"),
+    ("Newfoundland Standard Time", "2026-07-15", "09:30"),
+    ("Canada Central Standard Time", "2026-07-15", "06:00"),
+    ("Bangladesh Standard Time", "2026-07-15", "18:00"),
+    ("SE Asia Standard Time", "2026-07-15", "19:00"),
+    ("E. South America Standard Time", "2026-07-15", "09:00"),
+])
+def test_outlook_move_preserves_windows_zone_across_seasons(monkeypatch, zone, day, expected):
+    event = {"id": "e", "@odata.etag": "v", "type": "singleInstance",
+             "originalStartTimeZone": zone, "originalEndTimeZone": zone}
+    monkeypatch.setattr(editor.graph, "graph_get", lambda *_: event)
+    monkeypatch.setattr(editor, "_patch_event", lambda *args: args[-1])
+    body = editor.update_times({}, "cal", "e", "v", day + "T12:00:00Z", day + "T12:20:00Z", "UTC")
+    assert body["start"] == {"timeZone": zone, "dateTime": f"{day}T{expected}:00"}
+    assert body["end"]["timeZone"] == zone
+
+
+def test_outlook_all_day_move_preserves_dhaka_midnight_and_rejects_unknown_zone(monkeypatch):
+    zone = "Bangladesh Standard Time"
+    event = {"id": "e", "@odata.etag": "v", "isAllDay": True,
+             "originalStartTimeZone": zone, "originalEndTimeZone": zone,
+             "start": {"dateTime": "2026-12-01T18:00:00", "timeZone": "UTC"},
+             "end": {"dateTime": "2026-12-02T18:00:00", "timeZone": "UTC"}}
+    monkeypatch.setattr(editor.graph, "graph_get", lambda *_: event)
+    monkeypatch.setattr(editor, "_patch_event", lambda *args: args[-1])
+    args = ({}, "cal", "e", "v", "2026-12-04", "2026-12-06")
+    body = editor.update_dates(*args)
+    assert body["start"] == {"timeZone": zone, "dateTime": "2026-12-04T00:00:00"}
+    assert body["end"] == {"timeZone": zone, "dateTime": "2026-12-06T00:00:00"}
+    event["originalStartTimeZone"] = event["originalEndTimeZone"] = "Unknown School Zone"
+    with pytest.raises(editor.UnsupportedEvent):
+        editor.update_dates(*args)

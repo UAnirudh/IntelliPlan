@@ -19,48 +19,18 @@ from urllib.parse import quote, unquote, urlencode, urlsplit
 from uuid import NAMESPACE_URL, uuid5
 
 import requests
+from intelliplan.services.windows_zones_cldr import WINDOWS_ZONES as _CLDR_WINDOWS_ZONES
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 SCOPES = ("openid", "profile", "offline_access", "User.Read", "Calendars.ReadWrite")
 DEFAULT_TIMEZONE = "Pacific Standard Time"
 
-# Common Windows names emitted by Graph, mapped to CLDR's primary IANA zone.
-# https://github.com/unicode-org/cldr/blob/main/common/supplemental/windowsZones.xml
-# Unknown names are rejected rather than treating a local time as UTC.
+# Preserve previously used canonical spellings for CLDR aliases.
 _WINDOWS_TIMEZONES = {
+    **_CLDR_WINDOWS_ZONES,
     'UTC': 'UTC',
-    'Alaskan Standard Time': 'America/Anchorage',
-    'Hawaiian Standard Time': 'Pacific/Honolulu',
-    'Pacific Standard Time': 'America/Los_Angeles',
-    'Pacific Standard Time (Mexico)': 'America/Tijuana',
-    'Mountain Standard Time': 'America/Denver',
-    'US Mountain Standard Time': 'America/Phoenix',
-    'Central Standard Time': 'America/Chicago',
-    'Eastern Standard Time': 'America/New_York',
-    'US Eastern Standard Time': 'America/Indianapolis',
-    'Atlantic Standard Time': 'America/Halifax',
-    'Newfoundland Standard Time': 'America/St_Johns',
-    'GMT Standard Time': 'Europe/London',
-    'Greenwich Standard Time': 'Atlantic/Reykjavik',
-    'W. Europe Standard Time': 'Europe/Berlin',
-    'Romance Standard Time': 'Europe/Paris',
-    'Central Europe Standard Time': 'Europe/Budapest',
     'FLE Standard Time': 'Europe/Kyiv',
-    'GTB Standard Time': 'Europe/Bucharest',
-    'Turkey Standard Time': 'Europe/Istanbul',
-    'Israel Standard Time': 'Asia/Jerusalem',
-    'Arabian Standard Time': 'Asia/Dubai',
     'India Standard Time': 'Asia/Kolkata',
-    'Singapore Standard Time': 'Asia/Singapore',
-    'China Standard Time': 'Asia/Shanghai',
-    'Tokyo Standard Time': 'Asia/Tokyo',
-    'Korea Standard Time': 'Asia/Seoul',
-    'AUS Eastern Standard Time': 'Australia/Sydney',
-    'E. Australia Standard Time': 'Australia/Brisbane',
-    'AUS Central Standard Time': 'Australia/Darwin',
-    'Cen. Australia Standard Time': 'Australia/Adelaide',
-    'W. Australia Standard Time': 'Australia/Perth',
-    'New Zealand Standard Time': 'Pacific/Auckland',
 }
 
 
