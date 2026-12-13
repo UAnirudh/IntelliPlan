@@ -1,4 +1,5 @@
 [hidden] { display: none !important; }
+html { scroll-padding-block-start: 7rem; }
 body { margin: 0; background: var(--surface); color: var(--ink); }
 .statusbar {
   position: sticky;
@@ -34,5 +35,7 @@ select { max-width: 100%; min-width: 0; }
 #screen-tutor { padding-top: .8rem; border-top: 1px solid var(--border); }
 #screen-tutor h2 { margin: 0; font-size: 1rem; }
 .consent { display: flex; align-items: start; gap: .4rem; }
+.prompt-guide { display: grid; gap: .3rem; }
+.prompt-guide select { flex: 1 1 auto; }
 #screen-question button { justify-self: start; }
 #screen-reply { overflow-wrap: anywhere; white-space: pre-wrap; }

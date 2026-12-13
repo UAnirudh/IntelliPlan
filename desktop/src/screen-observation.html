@@ -7,6 +7,7 @@
   <title>Plani Screen Monitoring</title>
   <link rel="stylesheet" href="study-assistant-theme.css">
   <link rel="stylesheet" href="screen-observation.css">
+  <script src="screen-tutor-prompts.js" defer></script>
   <script src="screen-observation-renderer.js" defer></script>
 </head>
 <body>
@@ -35,9 +36,34 @@
       <label class="consent"><input id="cloud-consent" type="checkbox" aria-describedby="cloud-disclosure"> Allow cloud sharing for this monitoring session</label>
       <p class="muted">Pause, Stop or a source change resets this permission.</p>
       <form id="screen-question">
+        <div class="prompt-guide">
+          <label for="screen-guide">Choose how Plani helps</label>
+          <div class="actions">
+            <select id="screen-guide" aria-describedby="screen-guide-help">
+              <option value="">Choose a prompt</option>
+              <option value="question">Ask me a guiding question</option>
+              <option value="hint">Give me a small hint</option>
+              <option value="strategy">Suggest a strategy</option>
+              <option value="concept">Explain the concept directly</option>
+              <option value="simpler">Explain it more simply</option>
+              <option value="rephrase">Rephrase the explanation</option>
+              <option value="example">Show a different example</option>
+              <option value="practice">Give me a practice question</option>
+            </select>
+            <button id="insert-screen-guide" type="button" disabled>Insert prompt</button>
+          </div>
+          <p id="screen-guide-help" class="muted">Use a prompt to draft a question. You can edit everything before sending.</p>
+        </div>
         <label for="screen-draft">Your question</label>
-        <textarea id="screen-draft" rows="2" maxlength="4000" placeholder="What should I try next?" required></textarea>
-        <button id="ask-screen" type="button" disabled>Ask about screen</button>
+        <textarea id="screen-draft" rows="3" maxlength="4000" placeholder="What should I try next?" required></textarea>
+        <div id="screen-context-fields" class="prompt-guide" hidden>
+          <label for="screen-context">Context from your previous question</label>
+          <textarea id="screen-context" rows="3" maxlength="4000" aria-describedby="screen-context-help"></textarea>
+          <p id="screen-context-help" class="muted">This text will be sent with your question. You can edit or remove it.</p>
+          <button id="remove-screen-context" type="button">Remove previous context</button>
+        </div>
+        <p id="screen-length-error" role="status" hidden>Shorten the question or previous context to 4,000 characters total.</p>
+        <button id="ask-screen" type="button" aria-describedby="cloud-disclosure" disabled>Send question and frame</button>
       </form>
       <p id="cloud-message" role="status"></p>
       <p id="screen-reply" role="status" hidden></p>

@@ -20,6 +20,8 @@ let cloudGeneration = 0;
 let cloudAllowed = false;
 let checkingCloudConsent = false;
 let asking = false;
+let lastTutorTurn;
+let insertedTutorPrompt;
 
 function title(message) {
   $('status').textContent = message;
@@ -27,13 +29,18 @@ function title(message) {
 
 function controls() {
   const capturing = Boolean(stream);
+  const draft = $('screen-draft').value;
+  const tooLong = composeScreenTutorQuestion(draft, $('screen-context').value).length > screenTutorQuestionLimit;
   $('source').disabled = loading || pending || capturing;
   $('refresh').disabled = loading || pending || capturing;
   $('start').disabled = loading || pending || capturing || !$('source').value;
   $('start').textContent = paused ? 'Resume monitoring' : 'Start monitoring';
   $('pause').hidden = !pending && !capturing;
   $('stop').textContent = capturing || pending || paused ? 'Stop monitoring' : 'Close';
-  $('ask-screen').disabled = !capturing || pending || !cloudAllowed || asking || !$('screen-draft').value.trim();
+  $('ask-screen').disabled = !capturing || pending || !cloudAllowed || asking || !draft.trim() || tooLong;
+  $('screen-length-error').hidden = !tooLong;
+  $('screen-guide').disabled = !capturing || pending || asking;
+  $('insert-screen-guide').disabled = $('screen-guide').disabled || !$('screen-guide').value;
   $('cloud-progress').hidden = !asking;
   $('cloud-progress').textContent = asking ? 'Sharing one frame for Groq processing…' : '';
 }
@@ -41,6 +48,18 @@ function controls() {
 function clearCloudReply() {
   $('screen-reply').textContent = '';
   $('screen-reply').hidden = true;
+}
+
+function setTutorContext(context) {
+  $('screen-context').value = context;
+  $('screen-context-fields').hidden = !context;
+}
+
+function clearTutorContext() {
+  setTutorContext('');
+  insertedTutorPrompt = undefined;
+  lastTutorTurn = undefined;
+  $('screen-guide').value = '';
 }
 
 function release() {
@@ -53,6 +72,7 @@ function release() {
   $('cloud-unavailable').textContent = '';
   $('cloud-unavailable').hidden = true;
   $('cloud-message').textContent = '';
+  clearTutorContext();
   clearCloudReply();
   pending = false;
   clearInterval(sampler);
@@ -110,6 +130,7 @@ async function setCloudConsent(event) {
   checkingCloudConsent = allowed;
   $('cloud-message').textContent = allowed ? 'Checking account permission…' :
     wasAsking ? 'Sharing canceled. Groq may already have received the frame.' : 'Cloud sharing is off.';
+  if (!allowed) clearTutorContext();
   clearCloudReply();
   controls();
   try {
@@ -145,11 +166,32 @@ function captureCloudFrame() {
   }
 }
 
+function insertTutorGuide(event) {
+  if (!event.isTrusted || $('insert-screen-guide').disabled || document.hidden) return;
+  const draft = $('screen-draft');
+  const prompt = buildScreenTutorPrompt($('screen-guide').value, draft.value, lastTutorTurn, insertedTutorPrompt);
+  if (!prompt) {
+    $('cloud-message').textContent = 'Shorten the question to add this prompt.';
+    draft.focus();
+    return;
+  }
+  insertedTutorPrompt = prompt;
+  draft.value = prompt.text;
+  setTutorContext(prompt.context);
+  $('cloud-message').textContent = 'Prompt inserted. Review or edit your question before sending.';
+  controls();
+  draft.focus();
+}
+
 async function askAboutScreen(event) {
   event.preventDefault();
   if (!event.isTrusted || $('ask-screen').disabled || checkingCloudConsent || document.hidden) return;
   const draft = $('screen-draft');
-  const question = draft.value.trim();
+  const submittedDraft = draft.value;
+  const submittedContext = $('screen-context').value;
+  const question = composeScreenTutorQuestion(submittedDraft, submittedContext);
+  if (!submittedDraft.trim() || question.length > screenTutorQuestionLimit) return;
+  const topic = insertedTutorPrompt?.text === submittedDraft ? insertedTutorPrompt.topic || submittedDraft : submittedDraft;
   const generation = cloudGeneration;
   asking = true;
   $('cloud-message').textContent = '';
@@ -164,7 +206,12 @@ async function askAboutScreen(event) {
     }
     $('screen-reply').textContent = result.reply;
     $('screen-reply').hidden = false;
-    if (draft.value.trim() === question) draft.value = '';
+    lastTutorTurn = { question: topic.slice(0, 1500), reply: result.reply.slice(0, 1800) };
+    if (draft.value === submittedDraft && $('screen-context').value === submittedContext) {
+      draft.value = '';
+      insertedTutorPrompt = undefined;
+      setTutorContext('');
+    }
   } catch {
     if (generation === cloudGeneration) $('cloud-message').textContent =
       'Could not use the current screen frame. Check the source and try again.';
@@ -262,6 +309,16 @@ $('pause').addEventListener('click', event => { if (event.isTrusted) pause(); })
 $('refresh').addEventListener('click', event => { if (event.isTrusted) void loadSources(); });
 $('source').addEventListener('change', controls);
 $('cloud-consent').addEventListener('change', event => void setCloudConsent(event));
+$('screen-guide').addEventListener('change', controls);
+$('insert-screen-guide').addEventListener('click', insertTutorGuide);
+$('remove-screen-context').addEventListener('click', event => {
+  if (!event.isTrusted || document.hidden) return;
+  setTutorContext('');
+  $('cloud-message').textContent = 'Previous context removed from the question.';
+  controls();
+  $('screen-draft').focus();
+});
+$('screen-context').addEventListener('input', controls);
 $('screen-question').addEventListener('submit', event => event.preventDefault());
 $('ask-screen').addEventListener('click', event => void askAboutScreen(event));
 $('screen-draft').addEventListener('input', controls);
