@@ -289,6 +289,11 @@
       <input id="drill-input" aria-label="Missing word" aria-describedby="drill-sentence" placeholder="Type the missing word"
              autocomplete="off" spellcheck="false" maxlength="80">
       <p id="drill-result" role="status"></p>
+      <div id="drill-memory" hidden>
+        <button id="drill-save" type="button">Save card to Learning notes</button>
+        <p id="drill-save-status" role="status"></p>
+        <button id="drill-settings" type="button" class="quiet text-button" hidden>Open Learning notes ↗</button>
+      </div>
       <div class="capture-actions">
         <button type="button" id="drill-back" class="quiet">Back to reading</button>
         <button type="button" id="drill-check" class="primary">Check</button>

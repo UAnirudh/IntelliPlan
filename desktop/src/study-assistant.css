@@ -500,3 +500,8 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
 #assignment-match:enabled:hover { border-color: var(--accent); }
 #assignment-match span { color: var(--accent); font-size: .9rem; }
 #assignment-match strong { font-weight: 600; }
+
+#drill-memory { border-top: 1px solid var(--line); padding-top: 12px; }
+#drill-save { background: var(--tint); color: var(--accent); border-color: transparent; }
+#drill-save:enabled:hover { border-color: var(--accent); }
+#drill-save-status { margin-top: 5px; color: var(--muted); font-size: .92rem; }

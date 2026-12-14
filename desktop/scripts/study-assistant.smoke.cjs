@@ -28,6 +28,8 @@ const syntheticAssignmentScope = 'signed-synthetic-assignment-scope';
 let assignmentExpired = false;
 let pendingAssignmentList;
 let heldMaterials;
+const savedQuizCards = [];
+let notesOff = true;
 let ambiguousMatch = false;
 let pendingAssignmentReply;
 const guard = [
@@ -220,6 +222,11 @@ const server = http.createServer(async (req, res) => {
     return send(200, { text: 'Explain the synthetic parabola.' });
   }
   const body = JSON.parse(raw.toString('utf8'));
+  if (req.url === '/api/tutor/assignment-materials/desktop/card') {
+    if (notesOff) return send(409, { error: 'notes_disabled' });
+    savedQuizCards.push(body);
+    return send(200, { saved: true });
+  }
   if (req.url === '/api/tutor/assignment-materials/desktop') {
     if (body.assignment_selection !== syntheticAssignmentScope ||
         body.assignment_ref?.course_id !== '98' || body.assignment_ref?.assignment_id !== '25') {
@@ -964,10 +971,27 @@ async function main() {
     };
     await answerQuiz('parallel');
     assert.match(await readText(panel, '#drill-result'), /perpendicular/);
+    await script(panel, 'document.getElementById("drill-save").click()');
+    assert.deepEqual(savedQuizCards, [], 'no automatic or synthetic save');
+    await click(panel, '#drill-save');
+    await until(() => shownControl(panel, 'drill-settings'), 'saving disabled offers Learning notes settings');
+    assert.equal(savedQuizCards.length, 0);
+    notesOff = false;
+    await click(panel, '#drill-save');
+    await until(async () => (await readText(panel, '#drill-save-status')).includes('Saved in'), 'card saved');
+    assert.deepEqual(savedQuizCards, [{
+      assignment_ref: { course_id: '98', assignment_id: '25' },
+      assignment_selection: syntheticAssignmentScope,
+      before: 'The height is ', answer: 'perpendicular', after: ' to the base.',
+    }], 'save only the source sentence and scope');
+    await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await captureForReview(panel, 'study-quiz-saved.png');
     await click(panel, '#drill-next');
     await until(() => shownControl(panel, 'drill-check'), 'retry');
     assert.match(await readText(panel, '#drill-result'), /Starts with “p”/);
     await answerQuiz('PERPENDICULAR');
+    assert.equal(await shownControl(panel, 'drill-save'), false);
+    assert.equal(savedQuizCards.length, 1);
     await click(panel, '#drill-next');
     await until(async () => (await readText(panel, '#drill-sentence')) === 'Round complete', 'quiz summary');
     assert.match(await readText(panel, '#drill-result'), /another try/);

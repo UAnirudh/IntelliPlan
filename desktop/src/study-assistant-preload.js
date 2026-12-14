@@ -46,6 +46,7 @@ contextBridge.exposeInMainWorld('studyAssistant', {
   listAssignments: () => call('list-assignments'),
   chooseAssignment: selection => call('choose-assignment', selection),
   assignmentMaterials: selection => call('assignment-materials', selection),
+  saveQuizCard: (selection, card) => call('save-quiz-card', { selection, card }),
   closeMaterials: () => call('close-materials'),
   clearAssignment: () => call('clear-assignment'),
   reviewNotes: () => call('review-notes'),

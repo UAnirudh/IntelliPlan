@@ -306,6 +306,9 @@ function makeStudyAssistant({
       });
       const data = await response.json().catch(() => null);
       if (response.ok && data && typeof data === 'object' && !Array.isArray(data)) return data;
+      if (pathname === MATERIALS_API + '/card' && response.status === 409 && data?.error === 'notes_disabled') {
+        return { error: 'Turn on Learning notes before saving cards.', notesDisabled: true };
+      }
       if (response.status === 409 && data?.error === 'session_in_progress') {
         return { conflict: data.session };
       }
@@ -942,6 +945,7 @@ function makeStudyAssistant({
     if (state.answerPending || !state.window.isFocused() || !assignment) {
       return { error: 'Open Canvas assignments and choose an assignment again.' };
     }
+    state.materialText = null;
     state.assignment = assignment;
     state.assignmentChoices = null;
     state.conversationId = null;
@@ -955,6 +959,7 @@ function makeStudyAssistant({
     }
     const request = new AbortController();
     state.materialRequest?.abort();
+    state.materialText = null;
     state.materialRequest = request;
     const signal = AbortSignal.any([state.lifecycle.signal, request.signal]);
     try {
@@ -968,6 +973,7 @@ function makeStudyAssistant({
       if (signal.aborted || state.assignment !== assignment) return { cancelled: true };
       if (result.error) return { error: result.error };
       const content = text(result.content, 24000);
+      state.materialText = content;
       if (!content.trim()) return { error: 'No readable text was found for this assignment.' };
       return {
         title: text(result.title, 320), content,
@@ -978,11 +984,50 @@ function makeStudyAssistant({
     }
   });
 
-  localHandler('close-materials', state => { state.materialRequest?.abort(); });
+  localHandler('save-quiz-card', async (state, payload) => {
+    const assignment = state.assignment;
+    const { before, answer, after } = payload?.card || {};
+    if (!assignment || payload?.selection !== assignment.view.selection || !state.window.isFocused() ||
+        state.cardSavePending || ![before, answer, after].every(part => typeof part === 'string' && part.length <= 300) ||
+        !state.materialText?.includes(before + answer + after)) {
+      return { error: 'Open the reading and check the card again.' };
+    }
+
+    state.cardSavePending = true;
+
+    try {
+      const result = await api(state, MATERIALS_API + '/card', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assignment_ref: assignment.ref,
+          assignment_selection: assignment.scope,
+          before,
+          answer,
+          after
+        })
+      });
+
+      if (state.lifecycle.signal.aborted || state.assignment !== assignment) return { cancelled: true };
+      if (result.error || !result.saved) {
+        return { error: result.error || 'Could not save this card. Try again.', notesDisabled: result.notesDisabled === true };
+      }
+
+      return { saved: true };
+    } finally {
+      state.cardSavePending = false;
+    }
+  });
+
+  localHandler('close-materials', state => {
+    state.materialText = null;
+    state.materialRequest?.abort();
+  });
 
   localHandler('clear-assignment', (state) => {
     if (state.answerPending) return { error: 'Wait for Plani to finish replying, then remove the assignment.' };
     state.materialRequest?.abort();
+    state.materialText = null;
     if (state.assignment) state.conversationId = null;
     state.assignment = state.assignmentChoices = null;
     return { cleared: true };

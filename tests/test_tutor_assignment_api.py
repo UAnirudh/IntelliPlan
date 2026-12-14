@@ -888,3 +888,34 @@ def test_desktop_preview_requires_selection_and_never_starts_chat(client, monkey
     assert reads == [('4', '8')]
     assert response.json['content'] == 'Assignment directions: Find the area.\n\nGuide: Choose a base.'
     assert response.json['skipped_count'] == 1
+
+
+def test_desktop_card_requires_live_selection_and_opt_in(client, monkeypatch):
+    import json
+    from uuid import uuid4
+
+    _sign_in(client, consent=True)
+    monkeypatch.setattr(assignment_materials, 'list_assignments', lambda *args: [])
+    monkeypatch.setattr(chatbot_api, '_llm_chat', lambda **kwargs: pytest.fail('Unexpected AI request'))
+    path = '/api/tutor/assignment-materials/desktop/card'
+    payload = {'assignment_ref': {'course_id': '4', 'assignment_id': '8'},
+               'assignment_selection': client.get('/api/tutor/assignments?desktop=1').json['assignment_selection'],
+               'before': 'The height is ', 'answer': 'perpendicular', 'after': ' to the base.'}
+    assert client.post(path, json=payload).status_code == 409
+    with App.app.app_context():
+        user = User.query.filter_by(email='tam+student@example.com').one()
+        user.learning_notes_json = json.dumps({'enabled': True, 'items': [], 'revision': uuid4().hex})
+        db.session.commit()
+    assert client.post(path, json=dict(payload, attempt='private guess')).status_code == 400
+    assert client.post(path, json=dict(payload, assignment_selection='invalid')).status_code == 409
+    for _ in range(2):
+        response = client.post(path, json=payload)
+        assert response.status_code == 200, response.json
+        assert response.json == {'saved': True}
+        assert response.headers['Cache-Control'] == 'no-store, private'
+    deck = client.get('/api/learning-notes/review').json
+    [card] = deck['items']
+    assert card['title'] == 'The height is _____ to the base.'
+    reveal = client.get('/api/learning-notes/review?note_id=' + card['id'],
+                        headers={'X-Review-Proof': deck['proof']})
+    assert reveal.json['text'] == 'The height is perpendicular to the base.'

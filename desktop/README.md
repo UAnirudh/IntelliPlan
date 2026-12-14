@@ -56,7 +56,10 @@ Removing the assignment clears an untouched draft prepared by Plani.
 **Quick quiz** creates up to five missing-word questions from the loaded
 reading or highlighted passage. Plani checks the source wording locally,
 ignoring case. Missed words return with a clue. Leaving the quiz clears the
-answers and progress. No quiz data goes to the tutor.
+answers and progress. After checking an answer, choose **Save card to Learning
+notes** to keep the source sentence in your account. Revisit it under **Review
+notes** and manage or delete it in Settings. Saving requires Learning notes to
+be enabled and permitted by your school. Your attempt and score stay local.
 
 ### Browser companion integration
 

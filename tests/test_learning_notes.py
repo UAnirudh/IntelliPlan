@@ -223,3 +223,23 @@ def test_review_notes_api(account_app, monkeypatch):
     permitted['notes'] = True
     post(a, 'disable')
     assert a.get(reveal, headers=headers).json == disabled
+
+
+def test_quiz_card_respects_account_policy_and_concurrent_edits(account_app, monkeypatch):
+    app, repo, (owner, other), (browser, _), permitted = clients(account_app, monkeypatch)
+    app.add_url_rule('/test-card', view_func=lambda: learning_notes.save_quiz_card(
+        'A long sentence ' * 10, 'gravity', ' is a force.'), methods=['POST'])
+    post(browser, 'enable')
+    permitted['notes'] = False
+    assert browser.post('/test-card').status_code == 403
+    permitted['notes'] = True
+    assert browser.post('/test-card').status_code == 200
+    stored = repo.learning_notes(owner.id)
+    [item] = json.loads(stored)['items']
+    assert len(item['title']) <= 120 and '_____' in item['title']
+    assert item['text'].endswith('gravity is a force.')
+    assert repo.learning_notes(other.id) is None
+    post(browser, 'delete', note_id=item['id'])
+    monkeypatch.setattr(type(repo), 'replace_learning_notes', lambda *args: False)
+    assert browser.post('/test-card').status_code == 409
+    assert not json.loads(repo.learning_notes(owner.id))['items']

@@ -1583,6 +1583,25 @@ def desktop_assignment_materials():
     return _material_preview_response(context)
 
 
+@chatbot_bp.route('/api/tutor/assignment-materials/desktop/card', methods=['POST'])
+def save_desktop_quiz_card():
+    from intelliplan.api.learning_notes import save_quiz_card
+
+    request.max_content_length = 8192
+    access_error = _schoolwork_access_error() or _schoolwork_policy_error()
+    if access_error:
+        return access_error
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or set(data) != {
+        'assignment_selection', 'assignment_ref', 'before', 'answer', 'after'
+    }:
+        return jsonify(message='Invalid review card.'), 400
+    _, error = _desktop_assignment_authority(data['assignment_selection'], data['assignment_ref'])
+    if error:
+        return error
+    return save_quiz_card(data['before'], data['answer'], data['after'])
+
+
 def _material_preview_response(context):
     content = _assignment_study_content(context)
     if not content:

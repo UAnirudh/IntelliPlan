@@ -20,6 +20,7 @@
     <a href="{{ url_for('settings') }}#privacyCard">Back to Settings</a>
     <h1>Learning notes</h1>
     <p>Keep topics, explanations, practice goals or your own session recaps in your IntelliPlan account.</p>
+    <p>In the desktop Quick Quiz, you can save a card for later review. The card contains the source sentence with a missing word and the full sentence as its answer. Your guess and score stay on your device.</p>
     <p>To use a saved note in tutoring, copy the text into your question yourself. This setting controls only these notes; it does not turn off existing adaptive tutor memory.</p>
   </header>
   {% if message %}<p class="learning-notes-status" role="status">{{ message }}</p>{% endif %}
@@ -30,7 +31,7 @@
     {% elif notes.enabled %}
       <p>Turn off new saves anytime. You can still review and delete your saved notes.</p>
     {% else %}
-      <p>Turn this on to save the notes you type here.</p>
+      <p>Turn this on to save notes here and review cards you choose in Plani.</p>
     {% endif %}
     {% if notes.enabled or can_write %}
       <form method="post" action="{{ url_for('.manage') }}">

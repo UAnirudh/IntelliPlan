@@ -1540,7 +1540,9 @@ function setupRecall() {
       practice: 'What would you practice next?',
       topic: 'What are the key ideas?',
     };
-    message(item.title, prompts[item.kind] || 'Explain it in your own words before looking.');
+    const missingWord = item.kind === 'practice' && item.title.includes('_____');
+    message(item.title, missingWord ? 'Which word completes this sentence?' :
+      prompts[item.kind] || 'Explain it in your own words before looking.');
     scratch.hidden = revealBtn.disabled = revealBtn.hidden = false;
     revealBtn.focus({ preventScroll: true });
   }
@@ -1638,10 +1640,44 @@ function setupDrill() {
   const next = $('drill-next');
 
   let reviewRound;
+  let revealedCard;
+  const save = $('drill-save');
+  const saveStatus = $('drill-save-status');
+
+  function showSave(card) {
+    revealedCard = card;
+    $('drill-memory').hidden = !card;
+    $('drill-settings').hidden = true;
+    save.hidden = Boolean(card?.saved);
+    save.disabled = Boolean(card?.saving);
+    saveStatus.textContent = !card ? '' : card.saved ? 'Saved in Learning notes.' :
+      card.saving ? 'Saving…' : 'Saves the source sentence to your account. Your attempt stays here.';
+  }
+
+  save.addEventListener('click', async event => {
+    const card = revealedCard;
+    if (!event.isTrusted || !card || !assignment || card.saved || card.saving || !$('materials').open) return;
+    const { before, answer, after } = card;
+    card.saving = true;
+    showSave(card);
+    const response = await assistant.saveQuizCard(assignment.selection, { before, answer, after }).catch(() => null);
+    card.saving = false;
+    card.saved = response?.saved === true;
+    if (revealedCard !== card || !$('materials').open) return;
+    showSave(card);
+    $('drill-settings').hidden = !response?.notesDisabled;
+    if (!card.saved) saveStatus.textContent = response?.error || 'Could not save this card. Try again.';
+    else if (document.activeElement === document.body) next.focus();
+  });
+
+  $('drill-settings').addEventListener('click', event => {
+    if (event.isTrusted && !$('drill-settings').hidden) assistant.manageNotes();
+  });
 
   const normalize = word => word.normalize('NFKC').toLowerCase().trim();
 
   function showCard() {
+    showSave(null);
     const card = reviewRound.current();
     const { total, remaining, retries } = reviewRound;
     label.textContent = `${total - remaining} of ${total} recalled`;
@@ -1665,6 +1701,7 @@ function setupDrill() {
     result.textContent = correct ? 'That matches the text.' : `The text uses “${card.answer}”. Try it again this round.`;
     sentence.textContent = card.before + card.answer + card.after;
     if (!correct) card.missed = true;
+    showSave(card);
     reviewRound.grade(!correct);
     check.hidden = input.readOnly = true;
     next.textContent = reviewRound.remaining ? 'Next' : 'Finish';
@@ -1691,6 +1728,7 @@ function setupDrill() {
     },
     reset() {
       reviewRound = null;
+      showSave(null);
       drill.hidden = true;
       input.value = label.textContent = sentence.textContent = result.textContent = '';
     },
@@ -1748,7 +1786,7 @@ function setupMaterials() {
     }
     body.hidden = actions.hidden = true;
     title.textContent = 'Quick quiz';
-    status.textContent = 'Recall the missing word from the reading. Answers stay in this window.';
+    status.textContent = 'Recall the missing word from the reading. Your attempt stays in this window.';
     drill.start(cards);
   });
   $('drill-back').addEventListener('click', () => {

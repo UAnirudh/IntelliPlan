@@ -1,8 +1,9 @@
-"""Account-owned notes that are typed and saved by the student."""
+"""Account-owned notes that are explicitly saved by the student."""
 from datetime import timezone
 import hmac
 import json
 import re
+import unicodedata
 from uuid import uuid4
 
 from flask import Blueprint, current_app, make_response, redirect, render_template, request, session, url_for
@@ -232,3 +233,57 @@ def review_notes():
         if note['id'] == note_id:
             return reply({key: note[key] for key in ('title', 'kind', 'text')})
     return reply({'error': 'not_found'}, 404)
+
+
+def save_quiz_card(before, answer, after):
+    """Append one student-selected source sentence after desktop authorization."""
+    if not all(isinstance(part, str) for part in (before, answer, after)):
+        return {'message': 'Invalid card.'}, 400
+    sentence = before + answer + after
+    if (not _plain_field(sentence, 300) or not 5 <= len(answer) <= 48 or
+            not answer[0].isalpha() or not (before + after).strip() or
+            any(not (char.isalpha() or unicodedata.category(char).startswith('M')) for char in answer) or
+            any(0xD800 <= ord(char) <= 0xDFFF for char in sentence)):
+        return {'message': 'Choose another sentence for review.'}, 400
+
+    repository = accounts()
+    account = repository.get(current_user.id)
+    if not account or not _session_active(account):
+        return {'message': 'Sign in again.'}, 401
+    if not policy.decision(account, 'memories')[0]:
+        return {'message': 'Your school settings limit saving learning notes.'}, 403
+    try:
+        raw = repository.learning_notes(account.id)
+        saved = _checked_notes(raw)
+    except Exception as error:
+        return _unavailable(error)
+    if not saved['enabled']:
+        return {'error': 'notes_disabled', 'message': 'Turn on Learning notes before saving cards.'}, 409
+
+    # Keep the missing word in view even for long reading passages.
+    title = (before + '_____' + after).strip()
+    if len(title) > TITLE_MAX:
+        title = ('…' if len(before) > 56 else '') + before[-56:] + '_____' + after[:56]
+        if len(after) > 56:
+            title += '…'
+    title = title.strip()
+    if any(item['kind'] == 'practice' and item['title'] == title and item['text'] == sentence.strip()
+           for item in saved['items']):
+        return {'saved': True}, 200
+    try:
+        _mutate(saved, {'action': 'create', 'kind': 'practice', 'title': title, 'text': sentence})
+    except ValueError as error:
+        return {'message': str(error)}, 400
+    saved['revision'] = uuid4().hex
+    value = json.dumps(saved, ensure_ascii=False, separators=(',', ':'))
+    if len(value.encode()) > DOCUMENT_MAX_BYTES:
+        return {'message': 'Your notes storage is full. Remove a note and try again.'}, 409
+    if not _session_active(account):
+        return {'message': 'Sign in again.'}, 401
+    try:
+        changed = repository.replace_learning_notes(account.id, int(account.session_epoch or 0), raw, value)
+    except Exception as error:
+        return _unavailable(error)
+    if not changed:
+        return {'message': 'Your notes changed. Try saving again.'}, 409
+    return {'saved': True}, 200
