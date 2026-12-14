@@ -469,7 +469,25 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
   line-height: 1.65;
 }
 #materials-text:focus-visible { outline: 2px solid var(--accent); }
-#materials-hint { text-align: center; min-height: 38px; }
+#materials-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#materials-actions button { flex: 1 1 auto; text-align: center; min-height: 38px; }
+#drill { display: grid; gap: 14px; }
+#drill-label { color: var(--accent); font-size: .95rem; }
+#drill-sentence { font-size: 1.2rem; line-height: 1.55; }
+#drill-input {
+  width: 100%;
+  font: inherit;
+  color: var(--ink);
+  background: var(--inset);
+  padding: 11px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+}
+#drill-input:focus-visible { outline: 2px solid var(--accent); }
+#drill-result:empty { display: none; }
+#drill-result { color: var(--muted); }
+#drill-back { margin-right: auto; }
+#drill .primary { text-align: center; min-width: 84px; min-height: 36px; }
 
 #assignment-match {
   display: grid;

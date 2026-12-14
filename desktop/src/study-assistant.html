@@ -279,7 +279,22 @@
     <h2 id="materials-title"></h2>
     <p id="materials-status" role="status"></p>
     <div id="materials-text" tabindex="0" role="region" aria-label="Assignment text" hidden></div>
-    <button id="materials-hint" class="primary" type="button" hidden>Draft a hint request</button>
+    <div id="materials-actions" hidden>
+      <button id="materials-hint" type="button" hidden>Draft a hint request</button>
+      <button id="materials-practice" class="primary" type="button">Quick quiz</button>
+    </div>
+    <section id="drill" aria-labelledby="drill-label" hidden>
+      <h3 id="drill-label"></h3>
+      <p id="drill-sentence" aria-live="polite"></p>
+      <input id="drill-input" aria-label="Missing word" aria-describedby="drill-sentence" placeholder="Type the missing word"
+             autocomplete="off" spellcheck="false" maxlength="80">
+      <p id="drill-result" role="status"></p>
+      <div class="capture-actions">
+        <button type="button" id="drill-back" class="quiet">Back to reading</button>
+        <button type="button" id="drill-check" class="primary">Check</button>
+        <button type="button" id="drill-next" class="primary" hidden>Next</button>
+      </div>
+    </section>
   </dialog>
   <dialog id="recall" aria-labelledby="recall-heading">
     <header>

@@ -1628,12 +1628,86 @@ function setupRecall() {
 }
 setupRecall();
 
+function setupDrill() {
+  const drill = $('drill');
+  const label = $('drill-label');
+  const sentence = $('drill-sentence');
+  const input = $('drill-input');
+  const check = $('drill-check');
+  const result = $('drill-result');
+  const next = $('drill-next');
+
+  let reviewRound;
+
+  const normalize = word => word.normalize('NFKC').toLowerCase().trim();
+
+  function showCard() {
+    const card = reviewRound.current();
+    const { total, remaining, retries } = reviewRound;
+    label.textContent = `${total - remaining} of ${total} recalled`;
+    sentence.textContent = card ? card.before + '_____' + card.after : 'Round complete';
+    input.value = '';
+    input.readOnly = false;
+    input.hidden = check.hidden = !card;
+    check.disabled = true;
+    next.hidden = true;
+    result.textContent = card ? (card.missed
+      ? `Hint · Starts with “${Array.from(card.answer)[0]}” and has ${Array.from(card.answer).length} letters.` : '') : retries
+      ? `You recalled ${retries} ${retries === 1 ? 'word' : 'words'} after another try.`
+      : 'You recalled every word on the first try.';
+    (card ? input : $('drill-back')).focus();
+  }
+
+  function checkAnswer(event) {
+    if (!event.isTrusted || check.hidden || check.disabled || !reviewRound?.remaining) return;
+    const card = reviewRound.current();
+    const correct = normalize(input.value) === normalize(card.answer);
+    result.textContent = correct ? 'That matches the text.' : `The text uses “${card.answer}”. Try it again this round.`;
+    sentence.textContent = card.before + card.answer + card.after;
+    if (!correct) card.missed = true;
+    reviewRound.grade(!correct);
+    check.hidden = input.readOnly = true;
+    next.textContent = reviewRound.remaining ? 'Next' : 'Finish';
+    next.hidden = false;
+    next.focus();
+  }
+
+  input.addEventListener('input', () => { check.disabled = !input.value.trim(); });
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing && !event.repeat) {
+      event.preventDefault();
+      checkAnswer(event);
+    }
+  });
+  check.addEventListener('click', checkAnswer);
+  next.addEventListener('click', event => {
+    if (event.isTrusted && reviewRound && !next.hidden) showCard();
+  });
+  return {
+    start(cards) {
+      reviewRound = makeReviewRound(cards, []);
+      drill.hidden = false;
+      showCard();
+    },
+    reset() {
+      reviewRound = null;
+      drill.hidden = true;
+      input.value = label.textContent = sentence.textContent = result.textContent = '';
+    },
+  };
+}
+
 function setupMaterials() {
   const dialog = $('materials');
   const status = $('materials-status');
   const title = $('materials-title');
   const body = $('materials-text');
   const hintBtn = $('materials-hint');
+  const actions = $('materials-actions');
+  const quiz = $('materials-practice');
+  const drill = setupDrill();
+  let readingStatus = '';
+  let readingTitle = '';
   let generation = 0;
   let excerpt = '';
 
@@ -1655,19 +1729,47 @@ function setupMaterials() {
     }
     title.textContent = result.title || selected.title;
     body.textContent = result.content;
-    body.hidden = false;
+    body.hidden = actions.hidden = false;
     body.scrollTop = 0;
     hintBtn.hidden = Boolean(question.value.trim());
     status.textContent = (result.skippedCount ? `${result.skippedCount} ${result.skippedCount === 1 ? 'file was' : 'files were'} skipped. ` : '') +
-      (hintBtn.hidden ? 'Your draft is unchanged.' : 'Highlight a passage for a hint. You’ll review the question before sending.');
+      (hintBtn.hidden ? 'Your draft is unchanged.' : 'Highlight a passage for a quiz or hint.');
+    readingTitle = title.textContent;
+    readingStatus = status.textContent;
     body.focus({ preventScroll: true });
   }
+
+  quiz.addEventListener('click', event => {
+    if (!event.isTrusted || !dialog.open || body.hidden) return;
+    const cards = makeClozeCards(excerpt || body.textContent);
+    if (!cards.length) {
+      status.textContent = 'Choose a longer passage with an explanation to make a quiz.';
+      return;
+    }
+    body.hidden = actions.hidden = true;
+    title.textContent = 'Quick quiz';
+    status.textContent = 'Recall the missing word from the reading. Answers stay in this window.';
+    drill.start(cards);
+  });
+  $('drill-back').addEventListener('click', () => {
+    drill.reset();
+    title.textContent = readingTitle;
+    status.textContent = readingStatus;
+    excerpt = '';
+    window.getSelection()?.removeAllRanges();
+    quiz.textContent = 'Quick quiz';
+    hintBtn.disabled = false;
+    hintBtn.textContent = 'Draft a hint request';
+    body.hidden = actions.hidden = false;
+    body.focus();
+  });
 
   document.addEventListener('selectionchange', () => {
     if (!dialog.open || body.hidden) return;
     const range = window.getSelection();
     excerpt = range && body.contains(range.anchorNode) && body.contains(range.focusNode)
       ? range.toString().trim() : '';
+    quiz.textContent = excerpt ? 'Quiz this passage' : 'Quick quiz';
     hintBtn.disabled = excerpt.length > 600;
     hintBtn.textContent = hintBtn.disabled ? 'Select up to 600 characters' :
       excerpt ? 'Draft a hint for this passage' : 'Draft a hint request';
@@ -1687,6 +1789,10 @@ function setupMaterials() {
   dialog.addEventListener('close', () => {
     generation++;
     assistant.closeMaterials();
+    drill.reset();
+    readingStatus = readingTitle = '';
+    actions.hidden = true;
+    quiz.textContent = 'Quick quiz';
     title.textContent = body.textContent = status.textContent = excerpt = '';
     body.hidden = hintBtn.hidden = true;
     hintBtn.disabled = false;

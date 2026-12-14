@@ -51,4 +51,43 @@ function makeReviewRound(items, matches) {
   };
 }
 
-if (typeof module !== 'undefined') module.exports = { relatedNotes, makeReviewRound };
+// Build a short, extractive quiz from the visible reading. Answers reference
+// the exact source wording and are never inferred or sent to a provider.
+function makeClozeCards(text) {
+  if (typeof text !== 'string' || !text.trim()) return [];
+  const segmenter = new Intl.Segmenter(undefined, { granularity: 'sentence' });
+  const stopWords = new Set(('about above after again against along already always another answer because before ' +
+    'being below between both could different during first following found given however important include ' +
+    'instead known might often other people possible question should similar since sometimes their there ' +
+    'these those through under using usually which where while would without within').split(' '));
+  const cards = [];
+  const seen = new Set();
+  const sentences = new Set();
+  const normalize = word => word.normalize('NFKC').toLowerCase();
+  for (const { segment } of segmenter.segment(text.slice(0, 12000))) {
+    const sentence = segment.trim();
+    if (sentence.length > 300 || /[?？@<>]|https?:\/\/|_{2,}/i.test(sentence) ||
+        /^(?:\d+[.)]|assignment directions:|draw |compare |describe |explain |calculate |show |find |submit |write |read |choose |list |solve |identify |complete |what |why |how )/i.test(sentence)) continue;
+    // A filename or section label before a colon isn't a study term.
+    const start = sentence.indexOf(':') + 1;
+    const words = [...sentence.slice(start).matchAll(/\p{L}[\p{L}\p{M}]*/gu)];
+    if (words.length < 5) continue;
+    const normalized = normalize(sentence);
+    if (sentences.has(normalized)) continue;
+    sentences.add(normalized);
+    const best = words.filter(([word]) => {
+      const key = normalize(word);
+      return word.length >= 5 && word.length <= 48 && !stopWords.has(key) && !seen.has(key) &&
+        normalized.indexOf(key) === normalized.lastIndexOf(key);
+    }).sort((a, b) => b[0].length - a[0].length)[0];
+    if (!best) continue;
+    const answer = best[0];
+    const index = start + best.index;
+    cards.push({ before: sentence.slice(0, index), answer, after: sentence.slice(index + answer.length) });
+    seen.add(normalize(answer));
+    if (cards.length === 5) break;
+  }
+  return cards;
+}
+
+if (typeof module !== 'undefined') module.exports = { relatedNotes, makeReviewRound, makeClozeCards };

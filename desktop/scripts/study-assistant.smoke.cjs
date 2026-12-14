@@ -944,11 +944,39 @@ async function main() {
     await until(() => shownControl(panel, 'materials-text'), 'materials preview');
     assert.equal(await script(panel, 'document.querySelector("#materials-text").childElementCount'), 0);
     assert.match(await readText(panel, '#materials-status'), /1 file was skipped/);
-    await script(panel, `(() => {
+    const highlight = () => script(panel, `(() => {
       const node = document.querySelector("#materials-text").firstChild;
       const start = node.data.indexOf("The height");
       window.getSelection().setBaseAndExtent(node, start, node, node.data.indexOf(".", start) + 1);
     })()`);
+    await highlight();
+    await until(async () => (await readText(panel, '#materials-practice')).includes('passage'), 'quiz selection');
+    await click(panel, '#materials-practice');
+    await until(() => shownControl(panel, 'drill'), 'inline quiz');
+    assert.equal(await readText(panel, '#drill-sentence'), 'The height is _____ to the base.');
+    await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await captureForReview(panel, 'study-quiz.png');
+    const answerQuiz = async value => {
+      await click(panel, '#drill-input');
+      await panel.webContents.insertText(value);
+      await click(panel, '#drill-check');
+      await until(() => shownControl(panel, 'drill-next'), 'review result');
+    };
+    await answerQuiz('parallel');
+    assert.match(await readText(panel, '#drill-result'), /perpendicular/);
+    await click(panel, '#drill-next');
+    await until(() => shownControl(panel, 'drill-check'), 'retry');
+    assert.match(await readText(panel, '#drill-result'), /Starts with “p”/);
+    await answerQuiz('PERPENDICULAR');
+    await click(panel, '#drill-next');
+    await until(async () => (await readText(panel, '#drill-sentence')) === 'Round complete', 'quiz summary');
+    assert.match(await readText(panel, '#drill-result'), /another try/);
+    assert.equal(await draft(), '');
+    assert.equal(received.length, 0);
+    await click(panel, '#drill-back');
+    await until(() => shownControl(panel, 'materials-text'), 'return to reading');
+    assert.equal(await readText(panel, '#drill-sentence'), '');
+    await highlight();
     await until(async () => (await readText(panel, '#materials-hint')).includes('passage'), 'passage selected');
     await captureForReview(panel, 'study-materials.png');
     await click(panel, '#materials-hint');
@@ -963,7 +991,15 @@ async function main() {
     await click(panel, '#assignment-materials');
     await until(() => shownControl(panel, 'materials-text'), 'preview with draft');
     assert.equal(await shownControl(panel, 'materials-hint'), false);
+    await click(panel, '#materials-practice');
+    await until(() => shownControl(panel, 'drill'), 'full reading quiz');
+    assert.match(await readText(panel, '#drill-sentence'), /height is _____ to the base/);
+    await click(panel, '#drill-input');
+    await panel.webContents.insertText('unsent private guess');
     await click(panel, '#materials-close');
+    await until(async () => !(await readText(panel, '#drill-sentence')), 'clear quiz on close');
+    assert.equal(await script(panel, 'document.querySelector("#drill-input").value'), '');
+    assert.equal(await draft(), 'Keep this question');
     await click(panel, '#assignment-practice');
     await until(async () => (await readText(panel, '#status')).includes('clear your draft'), 'draft protected');
     assert.equal(await draft(), 'Keep this question');

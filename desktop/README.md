@@ -53,6 +53,11 @@ to draft a similar problem request. Review the question before sending. Sending
 can also share the selected assignment and matching files with the AI provider.
 Removing the assignment clears an untouched draft prepared by Plani.
 
+**Quick quiz** creates up to five missing-word questions from the loaded
+reading or highlighted passage. Plani checks the source wording locally,
+ignoring case. Missed words return with a clue. Leaving the quiz clears the
+answers and progress. No quiz data goes to the tutor.
+
 ### Browser companion integration
 
 When the signed-in panel regains focus after at least three seconds away,
