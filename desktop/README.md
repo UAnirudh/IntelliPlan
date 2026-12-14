@@ -36,10 +36,14 @@ focuses **Record** and its screen shortcut opens the source picker. Neither
 shortcut starts a recording or captures an image.
 
 To work through a problem, capture a screenshot, choose **Circle a problem**
-and draw a loop. The rectangle shows exactly what will be attached. Use the
-arrow keys to adjust the top left or hold Shift to adjust the bottom right.
-**Use selected area** prepares an editable walkthrough if the question is
-empty. **Send** submits the reviewed crop. For a reply with saved chat context,
+and draw a loop in the enlarged preview. The rectangle shows exactly what
+will be attached. Arrow keys adjust the top left. Hold Shift to adjust the
+bottom right, or add Ctrl (Command on Mac) for one-pixel changes. Press
+Escape to cancel and return to your draft.
+
+With an empty question, choose **Hint**, **Walkthrough** or **Check my work**.
+**Use selected area** prepares an editable question and restores the panel
+size. An existing question is preserved. **Send** submits the reviewed crop. For a reply with saved chat context,
 **Hint**, **Check my work** and **Practice** prepare follow-up drafts.
 
 Open **Canvas** to see assignments from the current or upcoming course first.

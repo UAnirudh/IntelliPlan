@@ -26,8 +26,12 @@ let assignmentMatch = null;
 let crop = null;
 let cropDrag = null;
 let circling = false;
-const walkthrough = 'Guide me through the selected problem one step at a time. Ask what I notice, give one hint, then wait for my attempt. Check my reasoning before moving on. Finish with a similar practice problem.';
-let preparedWalkthrough = false;
+const guidance = {
+  hint: 'Give me one small hint for the selected problem. Ask me a question that helps me take the next step, then wait. Do not reveal the answer.',
+  check: 'Check the visible steps in my work. If a step is unclear, ask me about it. Point me to the first step that needs another look and let me correct it before continuing.',
+  guide: 'Guide me through the selected problem one step at a time. Ask what I notice, give one hint, then wait for my attempt. Check my reasoning before moving on. Finish with a similar practice problem.',
+};
+let preparedPrompt = '';
 const cropHelp = $('crop-help').textContent;
 let layout = 'compact';
 let sessionView;
@@ -50,6 +54,7 @@ function feedback(message = '', error = false, signIn = false) {
 }
 
 function escapeAction() {
+  if (crop) return 'crop';
   if (recording) return 'recording';
   if (!$('assignment-picker').hidden && agenda.hidden) return busy ? 'wait' : 'assignment';
   if (!agenda.hidden) {
@@ -61,7 +66,7 @@ function escapeAction() {
 }
 
 function updateEscapeHint() {
-  const labels = { recording: 'Cancel recording', review: 'Cancel review', move: 'Cancel move',
+  const labels = { crop: 'Cancel selection', recording: 'Cancel recording', review: 'Cancel review', move: 'Cancel move',
     assignment: 'Cancel assignment selection', agenda: 'Back to Ask Plani',
     wait: 'Update in progress', close: 'Close' };
   $('escape-action').textContent = labels[escapeAction()];
@@ -117,7 +122,7 @@ function updateControls() {
   $('attachment').hidden = ['source-picker', 'snapshot-preview', 'voice-preview'].every(id => $(id).hidden);
   const needsRoom = Boolean(captureMessage || assignment) || choosingAssignment || !$('attachment').hidden ||
     $('empty-chat').hidden || !$('finish-confirmation').hidden || !agenda.hidden;
-  const nextLayout = needsRoom ? 'expanded' : sessionView?.managed ? 'session' : 'compact';
+  const nextLayout = crop ? 'crop' : needsRoom ? 'expanded' : sessionView?.managed ? 'session' : 'compact';
   if (layout !== nextLayout) {
     layout = nextLayout;
     assistant.layout(layout);
@@ -665,8 +670,8 @@ function showScreenshot(dataUrl) {
 }
 
 function clearWalkthrough() {
-  if (preparedWalkthrough && question.value === walkthrough) question.value = '';
-  preparedWalkthrough = false;
+  if (preparedPrompt && question.value === preparedPrompt) question.value = '';
+  preparedPrompt = '';
 }
 function removeScreenshot() {
   clearWalkthrough();
@@ -756,10 +761,20 @@ function circleBounds(points) {
 
 function setCropMode(enabled, circle = false) {
   circling = enabled && circle;
+  document.body.classList.toggle('cropping', enabled);
+  $('selection-heading').hidden = !enabled;
+  $('selection-title').textContent = circling ? 'Circle a problem' : 'Select an area';
+  $('selection-goal').hidden = !circling || Boolean(question.value.trim() && !preparedPrompt);
+  if (circling) {
+    const selected = Object.keys(guidance).find(key => guidance[key] === preparedPrompt);
+    $('composer').elements.guidance.value = selected || 'guide';
+  }
   $('problem-loop').removeAttribute('points');
   $('crop-help').textContent = circling
     ? 'Draw a loop around one problem. Review the highlighted rectangle. Arrow keys adjust its start, Shift + arrows adjust its end.'
     : cropHelp;
+  if (enabled) $('crop-help').textContent += navigator.platform.startsWith('Mac')
+    ? ' Hold ⌘ for single pixels.' : ' Hold Ctrl for single pixels.';
   $('apply-crop').textContent = circling ? 'Use selected area' : 'Apply crop';
   crop = enabled ? { left: 0, top: 0, right: 100, bottom: 100 } : null;
   cropDrag = null;
@@ -858,14 +873,18 @@ cropArea.addEventListener('pointercancel', event => {
   updateCrop();
 });
 cropArea.addEventListener('keydown', event => {
-  const direction = { ArrowLeft: -2, ArrowRight: 2, ArrowUp: -2, ArrowDown: 2 }[event.key];
+  const direction = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[event.key];
   if (!crop || cropDrag || !direction) return;
   event.preventDefault();
   const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
   const start = horizontal ? 'left' : 'top';
   const end = horizontal ? 'right' : 'bottom';
-  if (event.shiftKey) crop[end] = Math.min(100, Math.max(crop[start] + 1, crop[end] + direction));
-  else crop[start] = Math.min(crop[end] - 1, Math.max(0, crop[start] + direction));
+  const dimension = horizontal ? snapshot.naturalWidth : snapshot.naturalHeight;
+  const delta = direction * (event.ctrlKey || event.metaKey ? 1 : Math.max(1, Math.round(dimension * .02)));
+  const first = Math.round(crop[start] * dimension / 100);
+  const last = Math.round(crop[end] * dimension / 100);
+  if (event.shiftKey) crop[end] = Math.min(dimension, Math.max(first + 1, last + delta)) * 100 / dimension;
+  else crop[start] = Math.max(0, Math.min(last - 1, first + delta)) * 100 / dimension;
   updateCrop();
 });
 
@@ -877,22 +896,24 @@ $('apply-crop').addEventListener('click', event => {
   canvas.width = width;
   canvas.height = height;
   canvas.getContext('2d').drawImage(snapshot, x, y, width, height, 0, 0, width, height);
-  if (circling && !question.value.trim()) {
-    question.value = walkthrough;
-    preparedWalkthrough = true;
+  if (circling && (!question.value.trim() || question.value === preparedPrompt)) {
+    preparedPrompt = guidance[$('composer').elements.guidance.value] || guidance.guide;
+    question.value = preparedPrompt;
   }
   setCropMode(false);
   showScreenshot(canvas.toDataURL('image/jpeg', .82));
-  feedback(preparedWalkthrough ? 'Review the image and edit your walkthrough request before sending.' :
+  feedback(preparedPrompt ? 'Review the image and edit your question before sending.' :
     'Crop applied. Review the screenshot before sending.');
   question.focus();
 });
 
-$('cancel-crop').addEventListener('click', () => {
+function cancelCrop() {
+  const trigger = circling ? 'circle-problem' : 'begin-crop';
   setCropMode(false);
   feedback('Review the screenshot before sending.');
-  $('begin-crop').focus();
-});
+  $(trigger).focus();
+}
+$('cancel-crop').addEventListener('click', cancelCrop);
 
 $('restore-snapshot').addEventListener('click', () => {
   clearWalkthrough();
@@ -1448,7 +1469,7 @@ resizeGrip.addEventListener('click', event => {
 });
 
 question.addEventListener('input', () => {
-  preparedWalkthrough = false;
+  preparedPrompt = '';
   assignmentDraft = null;
   suggestedQuestion = null;
   updateControls();
@@ -1457,7 +1478,9 @@ document.addEventListener('keydown', event => {
   if ($('recall').open || $('materials').open) return;
   if (event.isTrusted && event.key === 'Escape') {
     const action = escapeAction();
-    if (action === 'recording') {
+    if (action === 'crop') {
+      cancelCrop();
+    } else if (action === 'recording') {
       discardRecording('Recording canceled.');
       question.focus();
     } else if (action === 'move') {

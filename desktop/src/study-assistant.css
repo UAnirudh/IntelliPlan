@@ -536,3 +536,54 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
 #recall-schedule { display: grid; gap: 12px; padding-block: 10px; }
 #recall-schedule-status { font-size: .9rem; line-height: 1.45; color: var(--muted); }
 #recall-save { text-align: center; min-height: 38px; }
+
+/* Keep the selection overlay exactly aligned with the displayed image. */
+body.cropping :is(.session, .tutor-heading, #show-agenda, #open-monitoring, #resize-panel, #open-planner) { display: none; }
+body.cropping #composer, body.cropping #attachment {
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+body.cropping #composer { margin: auto 0; }
+body.cropping #snapshot-preview { gap: 10px; grid-template-columns: minmax(0, 1fr); }
+body.cropping #snapshot-frame { margin: auto; }
+body.cropping #snapshot-frame #snapshot { max-height: max(160px, calc(100vh - 300px)); }
+body.cropping #crop-help, body.cropping #snapshot-dimensions { text-align: center; }
+body.cropping #crop-actions, body.cropping .feedback { justify-content: center; gap: 10px; }
+body.cropping #apply-crop { padding: 8px 18px; }
+body.cropping footer { justify-content: space-between; }
+#selection-heading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  padding: 0 6px 4px;
+}
+#selection-heading h2 { font-size: 1.25rem; letter-spacing: -.03em; }
+#selection-goal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--inset);
+  margin: 0;
+  padding: 3px;
+  min-width: 0;
+}
+#selection-goal label {
+  padding: 7px 12px;
+  font-size: .94rem;
+  color: var(--muted);
+  font-weight: 600;
+  border-radius: 10px;
+  cursor: pointer;
+}
+#selection-goal input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+#selection-goal label:has(:checked) { background: var(--tint); color: var(--accent); }
+#selection-goal label:focus-within { outline: 2px solid var(--accent); }
+@media (forced-colors: active) {
+  #selection-goal label:has(:checked) { text-decoration: underline; }
+}

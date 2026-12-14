@@ -130,6 +130,15 @@ function makeStudyAssistant({
     };
   }
 
+  function cropWindowBounds(current, workArea) {
+    const available = size => size <= 640 ? size : size - 32;
+    const width = Math.min(workArea.width, Math.max(current.width, Math.min(1120, available(workArea.width))));
+    const height = Math.min(workArea.height, Math.max(current.height, Math.min(860, available(workArea.height))));
+    const x = workArea.x + Math.floor((workArea.width - width) / 2);
+    const y = workArea.y + Math.floor((workArea.height - height) / 2);
+    return { x, y, width, height };
+  }
+
   function reposition() {
     if (!panel || panel.window.isDestroyed()) return;
     if (panel.mode === 'bar') {
@@ -138,7 +147,9 @@ function makeStudyAssistant({
     }
     const current = panel.window.getBounds();
     const { workArea } = screen.getDisplayMatching(current);
-    panel.window.setBounds(fitPanel(current, panelSize(panel.layout), workArea));
+    panel.window.setBounds(panel.beforeCrop
+      ? cropWindowBounds(panel.beforeCrop, workArea)
+      : fitPanel(current, panelSize(panel.layout), workArea));
   }
 
   function dismiss() {
@@ -173,7 +184,7 @@ function makeStudyAssistant({
     cancelSharedClock();
     state.lifecycle?.abort();
     const lifecycle = new AbortController();
-    Object.assign(state, { mode, displayId, lifecycle, layout: 'compact', audioUntil: 0, answerPending: false,
+    Object.assign(state, { mode, displayId, lifecycle, layout: 'compact', beforeCrop: null, audioUntil: 0, answerPending: false,
       voicePending: false, conversationId: null, startOffer: null, agendaRequest: null, agendaToday: null,
       agendaReviews: new Map(), calendarIntervals: new Map(), reviewedOffer: null, sources: [],
       selectedSource: null, screenUntil: 0, assignmentLoading: false,
@@ -1272,9 +1283,16 @@ function makeStudyAssistant({
   });
 
   localHandler('layout', (state, layout) => {
-    if (!['compact', 'session', 'expanded'].includes(layout) || state.layout === layout) return;
+    if (!['compact', 'session', 'expanded', 'crop'].includes(layout) || state.layout === layout) return;
     state.layout = layout;
-    if (!preferredSize) reposition();
+    if (layout === 'crop') {
+      state.beforeCrop = state.window.getBounds();
+      reposition();
+    } else if (state.beforeCrop) {
+      const previous = state.beforeCrop;
+      state.beforeCrop = null;
+      state.window.setBounds(fitPanel(previous, panelSize(layout), screen.getDisplayMatching(previous).workArea));
+    } else if (!preferredSize) reposition();
   });
   localHandler('text-size', (_state, value) => {
     if (value === undefined) {
@@ -1286,6 +1304,7 @@ function makeStudyAssistant({
     return { textSize: value };
   });
   localHandler('resize', (state, change) => {
+    if (state.beforeCrop) return { error: 'Finish selecting the image before resizing.' };
     if (!state.window.isFocused()) return { error: 'Focus Study Assistant to resize it.' };
     if (change?.reset === true) {
       preferredSize = undefined;

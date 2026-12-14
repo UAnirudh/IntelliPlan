@@ -214,3 +214,29 @@ test('shared snapshots expire and cannot clear a later desktop clock', () => {
   assert.equal(label.textContent, '01:40');
   assert.equal(timers.size, 0);
 });
+
+test('crop temporarily enlarges the panel and restores the preferred bounds', async () => {
+  const { window, invoke, display } = fixture();
+  const { workArea } = display;
+  await invoke('expand');
+  await invoke('resize', { dx: 10, dy: 10 });
+  const before = window.getBounds();
+
+  await invoke('layout', 'crop');
+  const croppedBounds = window.getBounds();
+  assert.ok(croppedBounds.width > before.width || croppedBounds.height > before.height, 'Cropped bounds should be bigger');
+
+  // Verify within workArea
+  assert.ok(croppedBounds.x >= workArea.x, 'Cropped window x should be within workArea');
+  assert.ok(croppedBounds.y >= workArea.y, 'Cropped window y should be within workArea');
+  assert.ok(croppedBounds.x + croppedBounds.width <= workArea.x + workArea.width, 'Cropped window width should be within workArea');
+  assert.ok(croppedBounds.y + croppedBounds.height <= workArea.y + workArea.height, 'Cropped window height should be within workArea');
+
+  await invoke('layout', 'crop');
+  assert.deepEqual(window.getBounds(), croppedBounds);
+  const resizeResult = await invoke('resize', { dx: 100, dy: 100 });
+  assert.ok(resizeResult.error, 'Resize while cropping should return error object');
+
+  await invoke('layout', 'expanded');
+  assert.deepEqual(window.getBounds(), before, 'Expanded layout should restore original bounds exactly');
+});

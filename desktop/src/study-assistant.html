@@ -193,6 +193,15 @@
           </div>
         </div>
         <div id="snapshot-preview" hidden>
+          <div id="selection-heading" hidden>
+            <h2 id="selection-title">Circle a problem</h2>
+            <fieldset id="selection-goal">
+              <legend class="sr-only">Choose the help you want</legend>
+              <label><input type="radio" name="guidance" value="hint">Hint</label>
+              <label><input type="radio" name="guidance" value="guide" checked>Walkthrough</label>
+              <label><input type="radio" name="guidance" value="check">Check my work</label>
+            </fieldset>
+          </div>
           <div id="snapshot-frame">
             <img id="snapshot" alt="Screenshot preview" draggable="false">
             <div id="crop-area" role="application" tabindex="0" aria-label="Screenshot crop" aria-describedby="crop-help" hidden>
@@ -215,7 +224,7 @@
             <button type="button" class="quiet" id="remove-snapshot">Remove</button>
           </div>
           <div class="capture-actions" id="crop-actions" hidden>
-            <button type="button" id="apply-crop">Apply crop</button>
+            <button type="button" id="apply-crop" class="primary">Apply crop</button>
             <button type="button" class="quiet" id="cancel-crop">Cancel</button>
           </div>
         </div>

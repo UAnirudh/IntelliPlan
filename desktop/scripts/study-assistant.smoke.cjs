@@ -1272,8 +1272,27 @@ async function main() {
       ctx.fillText('Other work', 20, 42);
       showScreenshot(fullScreenshot = c.toDataURL('image/jpeg'));
     })()`);
-    await click(panel, '#circle-problem');
-    await until(() => shownControl(panel, 'crop-area'), 'circle tool opened');
+    await until(() => script(panel, 'document.querySelector("#snapshot").naturalWidth === 600'), 'loaded screenshot');
+    const beforeCrop = panel.getBounds();
+    const draft = () => script(panel, 'document.querySelector("#question").value');
+    const startCircle = async () => {
+      await click(panel, '#circle-problem');
+      await until(() => shownControl(panel, 'crop-area'), 'circle tool opened');
+      await until(() => panel.getBounds().width > beforeCrop.width, 'expanded selection workspace');
+    };
+    const restored = async () => {
+      await until(() => panel.getBounds().width === beforeCrop.width, 'restored panel');
+      assert.deepEqual(panel.getBounds(), beforeCrop);
+    };
+    await setQuestion(panel, 'Is my first step valid?');
+    await startCircle();
+    assert.equal(await shownControl(panel, 'selection-goal'), false);
+    panel.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    await restored();
+    assert.equal(await draft(), 'Is my first step valid?');
+    assert.equal(await script(panel, 'document.activeElement.id'), 'circle-problem');
+    await setQuestion(panel, '');
+    await startCircle();
     const draw = async steps => {
       const box = await until(() => script(panel, `(async () => {
         const area = document.querySelector('#crop-area');
@@ -1293,11 +1312,25 @@ async function main() {
         await pause(24);
       }
     };
+    for (const [goal, prompt] of [['hint', /one small hint/], ['check', /visible steps/]]) {
+      await click(panel, '#selection-goal label:has(input[value="' + goal + '"])');
+      await draw(20);
+      await click(panel, '#apply-crop');
+      await restored();
+      assert.match(await draft(), prompt);
+      await click(panel, '#restore-snapshot');
+      await until(async () => !(await draft()), 'only the generated draft is cleared');
+      await startCircle();
+    }
     await draw(10);
     await until(async () => (await readText(panel, '#status')).includes('complete loop'), 'reject open arc');
     assert.equal(await script(panel, 'document.querySelector("#apply-crop").disabled'), true);
     await draw(20);
     await until(() => script(panel, '!document.querySelector("#apply-crop").disabled'), 'selection ready');
+    panel.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Right', modifiers: ['control'] });
+    await until(async () => (await readText(panel, '#snapshot-dimensions')).includes('299 ×'), 'one pixel trim');
+    panel.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Right', modifiers: ['control', 'shift'] });
+    await until(async () => (await readText(panel, '#snapshot-dimensions')).includes('300 ×'), 'one pixel extension');
     await captureForReview(panel, 'study-circle.png');
     await click(panel, '#apply-crop');
     await until(() => script(panel, 'document.querySelector("#snapshot").naturalWidth === 300'), 'exact crop');
