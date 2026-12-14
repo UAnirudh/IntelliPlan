@@ -46,7 +46,8 @@ function fixture(options = {}) {
   }
   const electron = {
     BrowserWindow: Window,
-    session: { defaultSession: { cookies: new EventEmitter() } },
+    session: { defaultSession: { cookies: new EventEmitter(),
+      fetch: options.fetch || (async () => Response.json({ clock: null })) } },
     ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
     screen: {
       getAllDisplays: () => [display],
@@ -58,9 +59,11 @@ function fixture(options = {}) {
   const module = {};
   runInNewContext(source, {
     module, require: name => name === 'electron' ? electron : loadModule(name),
-    __dirname: path.dirname(modulePath), AbortController,
+    __dirname: path.dirname(modulePath), AbortController, AbortSignal, URL,
   });
-  const assistant = module.exports.makeStudyAssistant(options);
+  const assistant = module.exports.makeStudyAssistant({
+    origin: () => 'https://fixture.example', userAgent: () => 'Test', ...options,
+  });
   assistant.setBar(true);
   const invoke = (name, args, senderFrame = window.webContents.mainFrame) =>
     handlers.get('study-assistant:' + name)({ sender: window.webContents, senderFrame }, args);
@@ -150,4 +153,64 @@ test('bar opens only supported quick tools and receives an empty clock on return
   }
   assert.deepEqual(tools, ['voice', 'screen']);
   assert.deepEqual(clocks, [null, null, null, null, null]);
+});
+
+test('a shared clock response cannot survive sign-out or expose course details', async () => {
+  let resolve;
+  const { assistant, window } = fixture({ fetch: () => new Promise(done => { resolve = done; }) });
+  const clocks = [];
+  window.webContents.on('study-assistant:bar-clock', clock => clocks.push(clock));
+  await Promise.resolve();
+  assistant.cancelScheduled();
+  resolve(Response.json({ clock: { state: 'running', seconds: 50, title: 'Private' } }));
+  await new Promise(done => setImmediate(done));
+  assert.ok(clocks.every(clock => clock === null));
+});
+
+test('compact clock strips all extra fields and rejects invalid times', async () => {
+  for (const seconds of [45, -1, '123', 5.5]) {
+    const { window } = fixture({ fetch: async () => Response.json({
+      clock: { state: 'paused', seconds, id: 23, title: 'Private' },
+    }) });
+    const clocks = [];
+    window.webContents.on('study-assistant:bar-clock', clock => clocks.push(clock));
+    await new Promise(done => setImmediate(done));
+    assert.equal(clocks.length, 2);
+    assert.deepEqual(clocks[1] && { ...clocks[1] },
+      seconds === 45 ? { state: 'paused', seconds: 45, shared: true } : null);
+  }
+});
+
+test('shared snapshots expire and cannot clear a later desktop clock', () => {
+  const timers = new Set();
+  const label = {};
+  const button = { dataset: {}, addEventListener() {}, toggleAttribute() {}, setAttribute() {},
+    querySelector: () => label };
+  let render;
+  const studyAssistant = {
+    onBarClock(listener) { render = listener; },
+    onStudyOffer() {},
+    studyOfferStatus: async () => ({ visible: false }),
+  };
+  runInNewContext(fs.readFileSync(path.join(__dirname, '../src/study-assistant-bar-renderer.js'), 'utf8'), {
+    window: { studyAssistant, addEventListener() {} },
+    document: { getElementById: () => button }, performance,
+    setTimeout(callback, delay) {
+      assert.equal(delay, 80000);
+      timers.add(callback);
+      return callback;
+    },
+    clearTimeout: callback => timers.delete(callback),
+    clearInterval() {},
+    setInterval() { assert.fail('shared and paused clocks must not tick'); },
+  });
+  render({ state: 'running', seconds: 81, shared: true });
+  assert.equal(label.textContent, '01:21');
+  [...timers][0]();
+  assert.equal(label.textContent, 'Plani');
+  render({ state: 'paused', seconds: 91, shared: true });
+  assert.equal(timers.size, 1);
+  render({ state: 'paused', seconds: 100 });
+  assert.equal(label.textContent, '01:40');
+  assert.equal(timers.size, 0);
 });

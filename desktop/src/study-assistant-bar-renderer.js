@@ -40,9 +40,12 @@ document.getElementById('open-app').addEventListener('click', event => {
 });
 
 let timer;
+let clockTimeout;
 const label = expand.querySelector('span');
-const unsubscribeClock = assistant.onBarClock(clock => {
+function setClock(clock) {
   clearInterval(timer);
+  clearTimeout(clockTimeout);
+  expand.toggleAttribute('data-shared', Boolean(clock?.shared));
   expand.dataset.clock = clock?.state || 'idle';
   const hint = clock ? 'Study timer ' + clock.state : 'Open Study Assistant from Study Bar';
   expand.setAttribute('aria-label', hint);
@@ -53,16 +56,26 @@ const unsubscribeClock = assistant.onBarClock(clock => {
   }
   const anchor = performance.now();
   const updateDisplay = () => {
-    const total = clock.seconds + Math.floor((performance.now() - anchor) / 1000);
+    const total = clock.seconds + (clock.shared ? 0 : Math.floor((performance.now() - anchor) / 1000));
     const mins = Math.floor(total / 60);
     const pad = n => String(n).padStart(2, '0');
     label.textContent = mins < 60 ? pad(mins) + ':' + pad(total % 60) :
       Math.floor(mins / 60) + 'h ' + pad(mins % 60) + 'm';
   };
   updateDisplay();
-  if (clock.state === 'running') timer = setInterval(updateDisplay, 1000);
-});
+  if (clock.shared) {
+    const description = 'Shared study · ' + clock.state + ' · ' + label.textContent + ' saved';
+    expand.setAttribute('aria-label', description);
+    expand.title = description;
+    // A missed tray refresh must not leave old progress on the desktop.
+    clockTimeout = setTimeout(() => setClock(null), 80_000);
+  } else if (clock.state === 'running') {
+    timer = setInterval(updateDisplay, 1000);
+  }
+}
+const unsubscribeClock = assistant.onBarClock(setClock);
 window.addEventListener('pagehide', () => {
   unsubscribeClock();
+  clearTimeout(clockTimeout);
   clearInterval(timer);
 }, { once: true });

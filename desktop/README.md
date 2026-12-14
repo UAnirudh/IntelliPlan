@@ -63,6 +63,13 @@ be enabled and permitted by your school. Your attempt and score stay local.
 
 ### Browser companion integration
 
+The compact Study Bar shows a cloud icon and the last saved time when the
+same account has a study session running or paused elsewhere. Hover to see
+its state. Plani checks on opening the bar and during the existing one-minute
+tray refresh while the computer is active. This display never advances time
+or sends a heartbeat for the other client. It clears after 80 seconds without
+a refresh. Only desktop-managed timers tick locally.
+
 When the signed-in panel regains focus after at least three seconds away,
 it refreshes Active Study from the account. This is a read of the existing
 shared session. The desktop does not take over a browser timer. Refresh is

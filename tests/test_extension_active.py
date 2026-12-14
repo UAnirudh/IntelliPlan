@@ -471,3 +471,27 @@ def test_extension_tutor_uses_study_account_and_assessment_policy(client, accoun
     assert client.post(TUTOR, headers=bearer(other_token), json={**QUESTION, "assignment_ref": {"assignment_id": 1}}).status_code == 400
     assert client.post(TUTOR, headers=bearer(other_token), json={**QUESTION, "conversation_id": True}).status_code == 400
     assert tutor_provider == []
+
+
+def test_desktop_bar_reports_only_saved_companion_clock(client, accounts):
+    (owner_id, token), (other_id, _) = accounts
+    url = '/api/active/current?bar=1'
+    browser = App.app.test_client()
+    assert browser.get(url).status_code == 401
+    set_browser_session(browser, owner_id)
+    assert browser.get(url).json == {'clock': None}
+    headers = bearer(token)
+    started = client.post(f'{PREFIX}/start', json=START, headers=headers)
+    assert started.status_code == 201
+    path = f"{PREFIX}/{started.json['session']['id']}"
+    clock = browser.get(url)
+    assert clock.headers['Cache-Control'] == 'private, no-store'
+    assert clock.json == {'clock': {'state': 'running', 'seconds': 0}}
+    other = App.app.test_client()
+    set_browser_session(other, other_id)
+    assert other.get(url).json == {'clock': None}
+    pause = {'state': 'paused', 'pause_count': 1, 'active_seconds': 0, 'paused_seconds': 0}
+    assert client.post(path + '/heartbeat', json=pause, headers=headers).status_code == 200
+    assert browser.get(url).json == {'clock': {'state': 'paused', 'seconds': 0}}
+    assert client.post(path + '/finish', json={'completed': True}, headers=headers).status_code == 200
+    assert browser.get(url).json == {'clock': None}

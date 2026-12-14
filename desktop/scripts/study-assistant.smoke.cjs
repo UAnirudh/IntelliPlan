@@ -28,6 +28,7 @@ const syntheticAssignmentScope = 'signed-synthetic-assignment-scope';
 let assignmentExpired = false;
 let pendingAssignmentList;
 let heldMaterials;
+let sharedClock = null;
 const savedQuizCards = [];
 let notesOff = true;
 let ambiguousMatch = false;
@@ -125,6 +126,7 @@ const server = http.createServer(async (req, res) => {
         agendaItems.filter(item => !selectedMovedAway || item.id !== selectedStudy.block_id),
       exams: [{ title: 'Synthetic unused exam' }] });
   }
+  if (req.url === '/api/active/current?bar=1') return send(200, { clock: sharedClock });
   if (req.url === '/api/active/current') {
     if (planState === 'signed-out') return send(401, { error: 'sign_in_required' });
     if (planState === 'unavailable') return send(503, { message: 'Synthetic plan temporarily unavailable.' });
@@ -138,7 +140,7 @@ const server = http.createServer(async (req, res) => {
     return send(200, { session: current, supports_atomic_start: supportsAtomicStart });
   }
   if (req.url === '/api/active/scheduled-start' && req.method === 'POST') {
-    if (studyOfferCandidate) return send(200, { started: false });
+    if (studyOfferCandidate || process.argv.includes('--shared-clock-only')) return send(200, { started: false });
     active = { id: 823, state: 'running', title: 'Synthetic automatic session', planned_minutes: 25 };
     return send(201, { started: true, session: active });
   }
@@ -1124,6 +1126,32 @@ async function main() {
     assistant.suspend();
     tray.destroy();
     console.log('PASS external pause refreshes visible panel without overwriting the session or draft');
+    return;
+  }
+  if (process.argv.includes('--shared-clock-only')) {
+    sharedClock = { state: 'running', seconds: 754 };
+    assistant.setBar(true);
+    const bar = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'bar');
+    const label = () => readText(bar, '#expand span');
+    await until(async () => await label() === '12:34', 'shared elapsed time');
+    const title = await script(bar, 'document.querySelector("#expand").title');
+    assert.match(title, /running.*saved/);
+    await pause(1100);
+    assert.equal(await label(), '12:34', 'saved time does not tick locally');
+    await captureForReview(bar, 'study-shared.png');
+    sharedClock = { state: 'paused', seconds: 900 };
+    await assistant.checkScheduled();
+    await until(async () => await label() === '15:00', 'paused time');
+    assert.match(await script(bar, 'document.querySelector("#expand").title'), /paused.*saved/);
+    assert.equal(assistant.hasManagedSession(), false);
+    sharedClock = null;
+    await assistant.checkScheduled();
+    await until(async () => await label() === 'Plani', 'finished externally');
+    assert.equal(assistant.hasManagedSession(), false);
+    assert.deepEqual(studyWrites, []);
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS compact bar displays saved companion time without taking over');
     return;
   }
   if (process.argv.includes('--bar-clock-only')) {

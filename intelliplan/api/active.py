@@ -365,12 +365,20 @@ def create_active_blueprint(deps: ActiveDeps, *, companion: bool = False) -> Blu
     @bp.route(prefix + "/current", methods=["GET"])
     def current_session():
         _require_flag()
+        compact = not companion and request.args.get('bar') == '1'
+        if compact and deps.current_user_id() is None:
+            return jsonify(error='sign_in_required'), 401, {'Cache-Control': 'no-store'}
         uid, gid = _identity()
         repo = deps.get_repository()
         # Sweep first: a session the student abandoned yesterday must not
         # come back as "resume?" today.
         repo.expire_stale(user_id=uid, guest_id=gid)
         row = repo.active(user_id=uid, guest_id=gid)
+        if compact:
+            clock = None
+            if row and row.state in ('running', 'paused'):
+                clock = {'state': row.state, 'seconds': max(0, int(row.active_seconds or 0))}
+            return jsonify(clock=clock), 200, {'Cache-Control': 'private, no-store'}
         allowed = deps.focus_allowed()
         payload = {
             "session": _session_payload(row) if row else None,

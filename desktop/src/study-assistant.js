@@ -74,6 +74,7 @@ function makeStudyAssistant({
   let preferredSize;
   let studyRequestPending = false;
   const activeContext = { lifecycle: new AbortController() };
+  let sharedClockRequest;
   let scheduledRequest;
   let scheduledSessionId;
   const barVisible = () => panel?.mode === 'bar' && !panel.window.isDestroyed() && panel.window.isVisible();
@@ -168,12 +169,14 @@ function makeStudyAssistant({
   function show(mode, displayId = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id, tool) {
     if (mode === 'panel' && proactive.showingInBar()) proactive.dismiss();
     const state = panel || create(bounds(mode, displayId));
+    cancelSharedClock();
     state.lifecycle?.abort();
     const lifecycle = new AbortController();
     Object.assign(state, { mode, displayId, lifecycle, layout: 'compact', audioUntil: 0, answerPending: false,
       voicePending: false, conversationId: null, startOffer: null, agendaRequest: null, agendaToday: null,
       agendaReviews: new Map(), calendarIntervals: new Map(), reviewedOffer: null, sources: [],
       selectedSource: null, screenUntil: 0, assignmentLoading: false,
+      deck: null, materialText: null, materialRequest: null,
       assignmentChoices: null, assignment: null });
     const { window } = state;
     window.hide();
@@ -185,6 +188,7 @@ function makeStudyAssistant({
       if (mode === 'bar') {
         window.showInactive();
         publishBarClock();
+        void refreshSharedClock();
       }
       else {
         window.show();
@@ -344,6 +348,30 @@ function makeStudyAssistant({
       managed.pauseCount === studyClock(row).pauseCount);
   }
 
+  function cancelSharedClock() {
+    sharedClockRequest?.abort();
+    sharedClockRequest = null;
+  }
+
+  async function refreshSharedClock() {
+    if (!barVisible() || managed || sharedClockRequest) return;
+    const controller = new AbortController();
+    sharedClockRequest = controller;
+    const target = origin();
+    const signal = AbortSignal.any([panel.lifecycle.signal, controller.signal]);
+    try {
+      const data = await api({ lifecycle: { signal } }, ACTIVE_API + '/current?bar=1');
+      if (signal.aborted || managed || target !== origin() || !barVisible()) return;
+      const { state, seconds } = data.clock || {};
+      const valid = !data.error && ['running', 'paused'].includes(state) &&
+        Number.isSafeInteger(seconds) && seconds >= 0;
+      panel.window.webContents.send('study-assistant:bar-clock',
+        valid ? { state, seconds, shared: true } : null);
+    } finally {
+      if (sharedClockRequest === controller) sharedClockRequest = null;
+    }
+  }
+
   function publishBarClock() {
     if (!barVisible()) return;
     // The compact surface receives only elapsed time, never the session ID or title.
@@ -377,6 +405,7 @@ function makeStudyAssistant({
   }
 
   function manage(row, now) {
+    cancelSharedClock();
     managed = studyClock(row, now);
     publishBarClock();
     clearInterval(clockTimer);
@@ -390,6 +419,8 @@ function makeStudyAssistant({
   }
 
   function cancelScheduled() {
+    cancelSharedClock();
+    if (!managed) publishBarClock();
     proactive.cancel();
     scheduledRequest?.abort();
     if (scheduledSessionId && managed?.id === scheduledSessionId) stopManaging();
@@ -401,6 +432,7 @@ function makeStudyAssistant({
       return;
     }
     void proactive.check();
+    void refreshSharedClock();
     if (scheduledRequest) return;
     const lifecycle = new AbortController();
     const target = origin();
