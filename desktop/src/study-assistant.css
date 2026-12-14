@@ -135,6 +135,13 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
 .session-actions, .capture-actions, .agenda-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
 .session-actions:not(:has(button:not([hidden]))) { display: none; }
 #open-active.quiet { color: var(--accent); }
+#session-timer span {
+  display: block;
+  font-size: .8rem;
+  line-height: 1.15;
+  font-weight: 500;
+  color: var(--muted);
+}
 #session-timer {
   max-width: 9ch;
   padding: 4px 6px;

@@ -573,10 +573,16 @@ function showSession(plan) {
   clearInterval(sessionClock);
   if (!active) return;
   const anchor = performance.now();
+  timer.title = plan.managed ? 'Desktop study timer' : 'Last saved study time from your account';
   const tick = () => {
     const elapsed = plan.kind === 'running' && plan.managed
       ? Math.floor((performance.now() - anchor) / 1000) : 0;
-    timer.textContent = displayTime((plan.seconds || 0) + elapsed) + (plan.managed ? '' : ' saved');
+    timer.textContent = displayTime((plan.seconds || 0) + elapsed);
+    if (!plan.managed) {
+      const saved = document.createElement('span');
+      saved.textContent = ' saved';
+      timer.append(saved);
+    }
   };
   tick();
   if (plan.kind === 'running' && plan.managed) sessionClock = setInterval(tick, 1000);
@@ -1447,7 +1453,33 @@ function cancelUnfocusedRecording() {
     : 'Recording canceled when the assistant lost focus.');
 }
 // The browser companion and desktop share Active Study via the signed-in account.
-// Reconcile on return without polling in the background or taking over a timer.
+// The existing tray check and focus return both skip interactive work.
+function canRefreshSession() {
+  return sessionView && !sessionView.signIn && !sessionBusy && !busy && !recording &&
+    !capturingScreen && !clip && !screenshot && !crop && !reviewSelection && agenda.hidden &&
+    $('source-picker').hidden && $('assignment-picker').hidden && $('finish-confirmation').hidden &&
+    !$('recall').open && !$('materials').open && !document.hidden;
+}
+
+let sharedReadPending = false;
+async function refreshSharedSession() {
+  if (sharedReadPending || !canRefreshSession() || sessionView.managed) return;
+  const previous = sessionView;
+  sharedReadPending = true;
+  try {
+    const result = await assistant.sharedSession().catch(() => null);
+    if (!result || result.cancelled || result.error || previous !== sessionView || !canRefreshSession()) return;
+    if (result.view) {
+      showSession(result.view);
+      updateStudyControls();
+    } else if (result.view === null && previous.sessionId) {
+      await refreshPlan();
+    }
+  } finally {
+    sharedReadPending = false;
+  }
+}
+
 let lastTrustedBlurTime = null;
 window.addEventListener('blur', event => {
   cancelUnfocusedRecording();
@@ -1457,8 +1489,7 @@ window.addEventListener('focus', event => {
   if (!event.isTrusted || lastTrustedBlurTime === null) return;
   const timeAway = performance.now() - lastTrustedBlurTime;
   lastTrustedBlurTime = null;
-  if (timeAway >= 3000 && !sessionBusy && !busy && !recording && !reviewSelection &&
-      agenda.hidden && $('finish-confirmation').hidden && sessionView && !sessionView.signIn) {
+  if (timeAway >= 3000 && canRefreshSession()) {
     void refreshPlan();
   }
 });
@@ -1481,7 +1512,8 @@ for (const starter of document.querySelectorAll('[data-starter]')) {
   });
 }
 updateControls();
-const unsubscribeSessionChanges = assistant.onSessionChanged(() => {
+const unsubscribeSessionChanges = assistant.onSessionChanged(reason => {
+  if (reason === 'poll') return void refreshSharedSession();
   sessionRefreshPending = true;
   void refreshPlan();
 });

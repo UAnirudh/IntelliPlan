@@ -140,7 +140,7 @@ const server = http.createServer(async (req, res) => {
     return send(200, { session: current, supports_atomic_start: supportsAtomicStart });
   }
   if (req.url === '/api/active/scheduled-start' && req.method === 'POST') {
-    if (studyOfferCandidate || process.argv.includes('--shared-clock-only')) return send(200, { started: false });
+    if (studyOfferCandidate || process.argv.includes('--shared-clock-only') || process.argv.includes('--shared-panel-only')) return send(200, { started: false });
     active = { id: 823, state: 'running', title: 'Synthetic automatic session', planned_minutes: 25 };
     return send(201, { started: true, session: active });
   }
@@ -1242,6 +1242,60 @@ async function main() {
     tray.destroy();
     return;
   }
+  if (process.argv.includes('--shared-panel-only')) {
+    await session.defaultSession.cookies.set({ url: origin, name: 'session', httpOnly: true, value: 'synthetic-shared' });
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+    const expectLabel = label => until(async () => (await readText(panel, '#session-label')) === label, label);
+    await expectLabel('Up next');
+    await setQuestion(panel, 'Keep this draft');
+    const remote = { id: 431, title: 'Synthetic browser study', state: 'running', active_seconds: 60, planned_minutes: 20 };
+    active = remote;
+    await assistant.checkScheduled();
+    await expectLabel('In progress');
+    assert.equal(await shownControl(panel, 'study-controls'), false);
+    assert.equal(await readText(panel, '#session-timer'), '01:00 saved');
+    active = { ...remote, state: 'paused', active_seconds: 89 };
+    const held = Promise.withResolvers();
+    const pending = { pending: held.promise };
+    holdNextCurrent = pending;
+    await assistant.checkScheduled();
+    await until(() => pending.requested, 'pending shared read');
+    await click(panel, '#review-notes');
+    await until(() => shownControl(panel, 'recall-reveal'), 'review open');
+    held.resolve();
+    await pause(200);
+    assert.equal(await readText(panel, '#session-label'), 'In progress', 'late result ignored during review');
+    await click(panel, '#recall-close');
+    await assistant.checkScheduled();
+    await expectLabel('Paused');
+    assert.equal(await readText(panel, '#session-timer'), '01:29 saved');
+    await captureForReview(panel, 'study-shared-panel.png');
+    const stale = Promise.withResolvers();
+    const staleRead = { pending: stale.promise };
+    active = remote;
+    holdNextCurrent = staleRead;
+    await assistant.checkScheduled();
+    await until(() => staleRead.requested, 'pending older running status');
+    active = { ...remote, title: 'New session', id: 433, state: 'paused' };
+    await click(panel, '#refresh-session');
+    await until(async () => (await readText(panel, '#session-title')) === 'New session', 'manual refresh');
+    stale.resolve();
+    await pause(200);
+    assert.equal(await readText(panel, '#session-title'), 'New session');
+    active = null;
+    await assistant.checkScheduled();
+    await expectLabel('Up next');
+    assert.equal(await script(panel, 'document.querySelector("#question").value'), 'Keep this draft');
+    assert.equal(assistant.hasManagedSession(), false);
+    assert.deepEqual(studyWrites, []);
+    await session.defaultSession.cookies.remove(origin, 'session');
+    await until(() => panel.isDestroyed() || !panel.isVisible(), 'clear shared study data on logout');
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS visible shared session sync, late read guards and draft preservation');
+    return;
+  }
   if (process.argv.includes('--companion-return-only')) {
     assistant.toggle();
     const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'study panel');
@@ -1942,6 +1996,13 @@ async function main() {
   await until(async () => (await readText(panel, '#capture-message')) === 'Microphone recording', 'microphone recording');
   assert.equal(await readText(panel, '#escape-action'), 'Cancel recording');
   assert.match(await readText(panel, '#capture-countdown'), /^30s left$/);
+  const recordingProbe = { pending: Promise.resolve() };
+  holdNextCurrent = recordingProbe;
+  panel.webContents.send('study-assistant:session-changed', 'poll');
+  await pause(200);
+  assert.equal(recordingProbe.requested, undefined, 'background session check skips voice capture');
+  holdNextCurrent = null;
+  assert.equal(await readText(panel, '#capture-message'), 'Microphone recording');
   await captureForReview(panel, 'study-assistant-recording.png');
   await click(panel, '#cancel-recording');
   await until(() => script(panel, 'document.getElementById("capture-status").hidden && ' +

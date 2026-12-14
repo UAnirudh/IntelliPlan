@@ -70,10 +70,11 @@ tray refresh while the computer is active. This display never advances time
 or sends a heartbeat for the other client. It clears after 80 seconds without
 a refresh. Only desktop-managed timers tick locally.
 
-When the signed-in panel regains focus after at least three seconds away,
-it refreshes Active Study from the account. This is a read of the existing
-shared session. The desktop does not take over a browser timer. Refresh is
-skipped during capture, study review, an in-flight action or finish confirmation.
+The expanded panel checks for sessions started, paused or finished on another
+device during the same tray refresh and after returning from another window.
+Shared progress is read-only. Checks skip capture, note and materials review,
+assignment selection, in-flight actions and finish confirmation. Returning after
+at least three seconds away also refreshes the plan.
 Browser tab controls and device-specific pairing are separate work described
 in the [proposed pairing contract](../docs/plani-desktop-extension-contract-v1.md).
 
@@ -82,6 +83,8 @@ Run the focused Electron checks from this directory with synthetic data:
 ```bash
 npm run test:assistant -- --quick-tools-only
 npm run test:assistant -- --bar-clock-only
+npm run test:assistant -- --shared-clock-only
+npm run test:assistant -- --shared-panel-only
 npm run test:assistant -- --circle-only
 npm run test:assistant -- --companion-return-only
 npm run test:assistant -- --future-agenda-only

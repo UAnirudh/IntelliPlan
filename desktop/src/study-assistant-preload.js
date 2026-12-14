@@ -37,8 +37,9 @@ contextBridge.exposeInMainWorld('studyAssistant', {
   startReviewedStudy: review => call('start-reviewed-study', review),
   startStudy: () => call('start-study'),
   updateStudy: action => call('update-study', action),
+  sharedSession: () => call('shared-session'),
   onSessionChanged(callback) {
-    const listener = () => callback();
+    const listener = (_event, reason) => callback(reason);
     ipcRenderer.on('study-assistant:session-changed', listener);
     return () => ipcRenderer.removeListener('study-assistant:session-changed', listener);
   },

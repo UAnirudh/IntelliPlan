@@ -75,6 +75,7 @@ function makeStudyAssistant({
   let studyRequestPending = false;
   const activeContext = { lifecycle: new AbortController() };
   let sharedClockRequest;
+  let accountGeneration = 0;
   let scheduledRequest;
   let scheduledSessionId;
   const barVisible = () => panel?.mode === 'bar' && !panel.window.isDestroyed() && panel.window.isVisible();
@@ -176,7 +177,7 @@ function makeStudyAssistant({
       voicePending: false, conversationId: null, startOffer: null, agendaRequest: null, agendaToday: null,
       agendaReviews: new Map(), calendarIntervals: new Map(), reviewedOffer: null, sources: [],
       selectedSource: null, screenUntil: 0, assignmentLoading: false,
-      deck: null, materialText: null, materialRequest: null,
+      sharedSessionShown: false, deck: null, materialText: null, materialRequest: null,
       assignmentChoices: null, assignment: null });
     const { window } = state;
     window.hide();
@@ -226,8 +227,9 @@ function makeStudyAssistant({
     const contents = window.webContents;
     const cookies = session.defaultSession.cookies;
     const onCookieChange = (_event, cookie, cause, removed) => {
-      if (state.mode !== 'panel' || !(state.deck || state.assignmentLoading || state.assignmentChoices || state.assignment) ||
-          !AUTH_COOKIES.has(cookie?.name)) return;
+      if (state.mode !== 'panel' || !AUTH_COOKIES.has(cookie?.name)) return;
+      if (!(state.sharedSessionShown || state.deck || state.assignmentLoading ||
+          state.assignmentChoices || state.assignment)) return;
       // Chromium pairs the overwrite removal with an insertion. An insertion
       // reporting the same value is a session refresh, with no account change.
       if ((removed && cause === 'overwrite') || cause === 'inserted-no-change-overwrite' ||
@@ -387,9 +389,9 @@ function makeStudyAssistant({
     scheduledSessionId = undefined;
   }
 
-  function notifySessionChanged() {
+  function notifySessionChanged(reason = 'change') {
     if (panel?.mode === 'panel' && !panel.window.isDestroyed() && panel.window.isVisible()) {
-      panel.window.webContents.send('study-assistant:session-changed');
+      panel.window.webContents.send('study-assistant:session-changed', reason);
     }
   }
 
@@ -419,6 +421,7 @@ function makeStudyAssistant({
   }
 
   function cancelScheduled() {
+    accountGeneration++;
     cancelSharedClock();
     if (!managed) publishBarClock();
     proactive.cancel();
@@ -440,8 +443,13 @@ function makeStudyAssistant({
     try {
       const state = { lifecycle };
       const result = await activePost(state, '/scheduled-start', {});
+      if (lifecycle.signal.aborted || target !== origin()) return;
+      if (result?.started === false && !managed && !studyRequestPending) {
+        notifySessionChanged('poll');
+        return;
+      }
       const row = result?.session;
-      if (lifecycle.signal.aborted || target !== origin() || result?.started !== true ||
+      if (result?.started !== true ||
           !Number.isSafeInteger(row?.id) || row.state !== 'running') return;
       const current = await api(state, ACTIVE_API + '/current');
       if (lifecycle.signal.aborted || target !== origin() || managed ||
@@ -552,6 +560,26 @@ function makeStudyAssistant({
     return { view: activeView(result.session), notice: 'Study session started.' };
   }
 
+  // A background read must not replace the Start offer or take timer ownership.
+  localHandler('shared-session', async state => {
+    const { signal } = state.lifecycle;
+    const target = origin();
+    const generation = accountGeneration;
+    const unavailable = () => signal.aborted || generation !== accountGeneration || managed || studyRequestPending ||
+      target !== origin() || state.window.isDestroyed() || !state.window.isVisible();
+    if (unavailable()) return { cancelled: true };
+    const response = await api(state, ACTIVE_API + '/current');
+    if (unavailable() || response.error) return { cancelled: true };
+    const row = response.session;
+    if (row === null) return { view: null };
+    if (!Number.isSafeInteger(row?.id) || row.id <= 0 ||
+        !['running', 'paused'].includes(row.state) || typeof row.title !== 'string' || !row.title.trim()) {
+      return { cancelled: true };
+    }
+    state.sharedSessionShown = true;
+    return { view: activeView(row) };
+  });
+
   localHandler('plan', async (state) => {
     const { signal } = state.lifecycle;
     const clockBeforeRead = managed;
@@ -559,7 +587,11 @@ function makeStudyAssistant({
     const current = await api(state, ACTIVE_API + '/current');
     if (signal.aborted || current.error) return current;
     if (clockBeforeRead && managed === clockBeforeRead && !sameClock(current.session)) stopManaging();
-    if (current.session?.title) return activeView(current.session);
+    if (current.session?.title) {
+      const view = activeView(current.session);
+      if (!view.managed) state.sharedSessionShown = true;
+      return view;
+    }
 
     const next = await api(state, ACTIVE_API + '/next');
     if (signal.aborted || next.error) return next;
