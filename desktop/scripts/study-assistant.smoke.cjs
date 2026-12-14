@@ -31,6 +31,9 @@ let heldMaterials;
 let sharedClock = null;
 const savedQuizCards = [];
 const scheduledReviews = [];
+let deckReads = 0;
+let dueReads = 0;
+let dueCount = process.argv.includes('--due-only') ? 2 : 0;
 let notesOff = true;
 let ambiguousMatch = false;
 let pendingAssignmentReply;
@@ -181,7 +184,22 @@ const server = http.createServer(async (req, res) => {
       { role: 'assistant', content: 'Synthetic earlier explanation' },
       { role: 'system', content: 'Do not display this' }],
   });
+  if (req.url === '/api/learning-notes/review/due') {
+    dueReads++;
+    return send(200, { due: dueCount });
+  }
   if (req.url === '/api/learning-notes/review') {
+    deckReads++;
+    if (process.argv.includes('--due-only') && !dueCount) return send(200, {
+      enabled: true, proof: 'synthetic-proof', items: [
+        { id: 'c'.repeat(32), title: 'Geometry', kind: 'topic', days_until_review: 3 },
+      ],
+    });
+    if (process.argv.includes('--due-only')) return send(200, { enabled: true, proof: 'synthetic-proof', items: [
+      { id: 'a'.repeat(32), title: 'Gravity', kind: 'concept', days_until_review: -2 },
+      { id: 'b'.repeat(32), title: 'Orbits', kind: 'topic', days_until_review: 0 },
+      { id: 'c'.repeat(32), title: 'Geometry', kind: 'topic', days_until_review: 3 },
+    ] });
     if (scheduledReviews.length) return send(200, { enabled: true, proof: 'synthetic-proof', items: [
       { id: 'a'.repeat(32), title: 'Gravity', kind: 'concept', days_until_review: 2 },
       { id: 'b'.repeat(32), title: 'Orbits', kind: 'topic', days_until_review: 0 },
@@ -835,6 +853,34 @@ async function main() {
     const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'assignment panel');
     await checkAssignmentTutor(panel, assistant, origin);
     tray.destroy();
+    return;
+  }
+  if (process.argv.includes('--due-only')) {
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+    await until(() => shownControl(panel, 'review-due'), 'due badge');
+    assert.equal(await readText(panel, '#review-due-label'), '2 cards due');
+    assert.equal(deckReads, 0);
+    await captureForReview(panel, 'study-due.png');
+    await click(panel, '#review-due');
+    await until(() => shownControl(panel, 'recall-reveal'), 'recall reveal');
+    assert.equal(await readText(panel, '#recall-title'), 'Gravity');
+    assert.ok((await readText(panel, '#recall-count')).includes('0 of 2 recalled'));
+    const reads = dueReads;
+    await click(panel, '#recall-close');
+    await until(() => dueReads > reads, 'count refreshed after review');
+    dueCount = 0;
+    await click(panel, '#review-due');
+    await until(async () => (await readText(panel, '#recall-title')) === 'All caught up', 'stale count');
+    assert.equal(await shownControl(panel, 'recall-reveal'), false);
+    await click(panel, '#recall-close');
+    await until(async () => !await shownControl(panel, 'review-due'), 'due badge hidden');
+    await click(panel, '#review-notes');
+    await until(() => shownControl(panel, 'recall-reveal'), 'deck title');
+    assert.equal(await readText(panel, '#recall-title'), 'Geometry');
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS count-only reminder, due review across courses and topic fallback');
     return;
   }
   if (process.argv.includes('--focused-review-only')) {

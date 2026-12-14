@@ -71,7 +71,12 @@ notes return the next UTC day. A first successful recall starts at three days.
 Successful reviews on or after the due date advance to seven, fourteen and
 then thirty days. Early practice never lengthens the interval.
 
-When you open review, Plani starts with due notes in your current topic,
+The expanded assistant shows a **cards due** shortcut beside your study
+status. Its check requests only the count. Click the shortcut to review
+due cards across subjects, starting with the most overdue. The deck is
+checked again on opening in case you already reviewed on another device.
+
+When you choose **Review notes**, Plani starts with due notes in your current topic,
 or due notes across subjects if no topic matches. **Include all** opens
 the rest. These dates order practice inside Plani and create no calendar
 events or notifications. In **Learning notes**, you can inspect and clear

@@ -234,7 +234,8 @@ def manage():
 
 
 @learning_notes_bp.get('/api/learning-notes/review')
-def review_notes():
+@learning_notes_bp.get('/api/learning-notes/review/due', defaults={'count_only': True})
+def review_notes(count_only=False):
     """Offer titles first. Reveal only a requested card from the same saved revision."""
     def reply(payload, status=200):
         return payload, status, {'Cache-Control': 'private, no-store'}
@@ -247,7 +248,7 @@ def review_notes():
     account = repository.get(current_user.id)
     if not account or not _session_active(account):
         return reply({'error': 'unauthorized'}, 401)
-    disabled = {'enabled': False, 'items': []}
+    disabled = {'due': 0} if count_only else {'enabled': False, 'items': []}
     if not policy.decision(account, 'memories')[0]:
         return reply(disabled)
     try:
@@ -257,6 +258,11 @@ def review_notes():
         return _unavailable(error)
     if not saved['enabled']:
         return reply(disabled)
+
+    if count_only:
+        today = utcnow().date().isoformat()
+        return reply({'due': sum(1 for note in saved['items']
+                                 if 'review' in note and note['review']['due'] <= today)})
 
     # Domain separate read proofs so they cannot authorize a settings POST.
     signer = URLSafeTimedSerializer(current_app.secret_key, salt='learning-notes-review-v1')

@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { relatedNotes, makeReviewRound, makeClozeCards } = require('../src/study-assistant-recall.js');
+const { chooseReview, relatedNotes, makeReviewRound, makeClozeCards } = require('../src/study-assistant-recall.js');
 
 test('relatedNotes matches exact title first', () => {
   const items = [
@@ -107,4 +107,43 @@ test('repeated words cannot give away the answer and cards are bounded', () => {
   assert.equal(makeClozeCards(input).length, 5);
   const twice = 'The height is perpendicular to the base. The height is perpendicular to the base.';
   assert.equal(makeClozeCards(twice).length, 1);
+});
+
+test('chooseReview with dueOnly true', () => {
+  const result = chooseReview(
+    [
+      { daysUntilReview: -2 },
+      { daysUntilReview: 1 },
+      { daysUntilReview: null },
+      { daysUntilReview: 0 },
+      { daysUntilReview: -1 }
+    ],
+    [],
+    true
+  );
+
+  assert.deepEqual(result.ordered, [
+    { daysUntilReview: -2 },
+    { daysUntilReview: -1 },
+    { daysUntilReview: 0 },
+    { daysUntilReview: null },
+    { daysUntilReview: 1 }
+  ]);
+
+  assert.deepEqual(result.selection, [
+    { daysUntilReview: -2 },
+    { daysUntilReview: -1 },
+    { daysUntilReview: 0 }
+  ]);
+
+  assert.strictEqual(result.dueCount, 3);
+});
+
+test('topic review keeps relevance for ties and excludes unrelated due cards', () => {
+  const items = [0, 0, -1, 3].map(daysUntilReview => ({ daysUntilReview }));
+  const matches = [items[1], items[0], items[3]];
+  assert.deepEqual(chooseReview(items, matches, false).selection, matches.slice(0, 2));
+  assert.deepEqual(chooseReview(items, [items[3]], false).selection, [items[3]]);
+  assert.deepEqual(chooseReview([items[3]], [], true).selection, []);
+  assert.equal(items[0].daysUntilReview, 0);
 });

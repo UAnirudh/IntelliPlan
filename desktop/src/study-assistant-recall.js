@@ -26,6 +26,18 @@ function relatedNotes(items, plan) {
     .map(row => row.item);
 }
 
+function chooseReview(items, matches, dueOnly) {
+  // Unscheduled cards follow due cards, ahead of future reviews.
+  const priority = item => item.daysUntilReview ?? 0.5;
+  const byDue = (a, b) => priority(a) - priority(b);
+  const ordered = [...items].sort(byDue);
+  const focused = !dueOnly && matches.length > 0;
+  const pool = focused ? [...matches].sort(byDue) : ordered;
+  const due = pool.filter(item => Number.isInteger(item.daysUntilReview) && item.daysUntilReview <= 0);
+  const selection = dueOnly || due.length ? due : focused ? pool : [];
+  return { ordered, selection, dueCount: due.length };
+}
+
 function makeReviewRound(items, matches) {
   const queue = matches.length ? [...matches] : [...items];
   const omitted = items.filter(item => !queue.includes(item));
@@ -90,4 +102,4 @@ function makeClozeCards(text) {
   return cards;
 }
 
-if (typeof module !== 'undefined') module.exports = { relatedNotes, makeReviewRound, makeClozeCards };
+if (typeof module !== 'undefined') module.exports = { chooseReview, relatedNotes, makeReviewRound, makeClozeCards };

@@ -932,6 +932,12 @@ function makeStudyAssistant({
     return { error: 'Choose a study session action.' };
   });
 
+  localHandler('due-count', async state => {
+    if (!state.window.isVisible()) return 0;
+    const { due } = await api(state, '/api/learning-notes/review/due');
+    return Number.isInteger(due) && due > 0 && due <= 24 ? due : 0;
+  });
+
   localHandler('review-notes', async state => {
     if (!state.window.isFocused()) return { enabled: false, items: [] };
 

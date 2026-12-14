@@ -291,3 +291,30 @@ def test_review_intervals_reward_spaced_recall_only():
     grades[0]['again'] = True
     learning_notes._apply_review_schedule(items, grades, today)
     assert items[0]['review']['days'] == 1
+
+
+def test_due_count(account_app, monkeypatch):
+    from datetime import datetime
+    app, _, _, (browser, other), permitted = clients(account_app, monkeypatch)
+    path = '/api/learning-notes/review'
+    due = path + '/due'
+    assert app.test_client().get(due).status_code == 401
+    assert browser.get(due).json == {'due': 0}
+    monkeypatch.setattr(learning_notes, 'utcnow', lambda: datetime(2026, 12, 31, 23))
+    post(browser, 'enable')
+    post(other, 'enable')
+    post(browser, 'create', kind='topic', text='secret', title='test')
+    deck = browser.get(path).json
+    response = browser.post(path + '/schedule', json={
+        'proof': deck['schedule_proof'],
+        'grades': [{'id': deck['items'][0]['id'], 'again': True}]
+    })
+    assert response.status_code == 200
+    assert browser.get(due).json == {'due': 0}
+    monkeypatch.setattr(learning_notes, 'utcnow', lambda: datetime(2027, 1, 1))
+    result = browser.get(due + '?note_id=' + deck['items'][0]['id'])
+    assert result.headers['Cache-Control'] == 'private, no-store'
+    assert result.json == {'due': 1}
+    assert other.get(due).json == {'due': 0}
+    permitted['notes'] = False
+    assert browser.get(due).json == {'due': 0}

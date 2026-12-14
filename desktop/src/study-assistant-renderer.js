@@ -86,7 +86,8 @@ function updateControls() {
     (!agenda.hidden && !$('agenda-planner').hidden);
   const choosingAssignment = !$('assignment-picker').hidden;
   $('send').disabled = busy || choosingAssignment || Boolean(recording || crop) || !question.value.trim();
-  $('review-notes').disabled = busy || choosingAssignment || Boolean(recording || crop || screenshot || clip);
+  const reviewBusy = busy || choosingAssignment || Boolean(recording || crop || screenshot || clip);
+  $('review-notes').disabled = $('review-due').disabled = reviewBusy;
   $('resume-chat').disabled = busy || Boolean(recording || assignment);
   $('mic').disabled = !recordingNow && (busy || Boolean(recording || crop || clip) ||
     !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder);
@@ -534,6 +535,26 @@ function setAgendaOpen(open) {
   updateControls();
 }
 
+let dueRequest = 0;
+let dueCheckedDay;
+const utcDay = () => new Date().toISOString().slice(0, 10);
+function clearDueCount() {
+  dueRequest++;
+  $('review-due').hidden = true;
+  $('review-due-label').textContent = '';
+}
+
+async function refreshDueCount() {
+  if (!sessionView || sessionView.signIn || sessionView.error || document.hidden || $('recall').open) return;
+  dueCheckedDay = utcDay();
+  const request = ++dueRequest;
+  const count = await assistant.dueCount().catch(() => 0);
+  if (request !== dueRequest) return;
+  if (!Number.isInteger(count) || count < 1 || count > 24) return clearDueCount();
+  $('review-due-label').textContent = count === 1 ? '1 card due' : count + ' cards due';
+  $('review-due').hidden = false;
+}
+
 function showSession(plan) {
   if (assignmentMatch && ['sessionId', 'title', 'course', 'kind', 'date', 'time'].some(key =>
     plan[key] !== sessionView?.[key])) clearAssignmentMatch();
@@ -547,6 +568,7 @@ function showSession(plan) {
     suggestedQuestion = null;
   }
   sessionView = plan;
+  if (plan.error || plan.signIn) clearDueCount();
   studySection.dataset.state = plan.signIn ? 'signed-out' : plan.error ? 'error' : plan.kind;
   const sessionStates = { running: 'In progress', paused: 'Paused', next: 'Up next' };
   const active = plan.kind === 'running' || plan.kind === 'paused';
@@ -601,6 +623,7 @@ async function refreshPlan() {
   updateStudyControls();
   try {
     showSession(await assistant.plan());
+    void refreshDueCount();
   } catch {
     showSession({ error: 'Could not check your plan.' });
   } finally {
@@ -1506,7 +1529,12 @@ window.addEventListener('focus', event => {
     void refreshPlan();
   }
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden) cancelUnfocusedRecording(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    clearDueCount();
+    cancelUnfocusedRecording();
+  } else void refreshDueCount();
+});
 
 $('send-key').textContent = navigator.platform.startsWith('Mac') ? '⌘ + Enter' : 'Ctrl + Enter';
 for (const starter of document.querySelectorAll('[data-starter]')) {
@@ -1526,7 +1554,10 @@ for (const starter of document.querySelectorAll('[data-starter]')) {
 }
 updateControls();
 const unsubscribeSessionChanges = assistant.onSessionChanged(reason => {
-  if (reason === 'poll') return void refreshSharedSession();
+  if (reason === 'poll') {
+    if (dueCheckedDay !== utcDay() && canRefreshSession()) void refreshDueCount();
+    return void refreshSharedSession();
+  }
   sessionRefreshPending = true;
   void refreshPlan();
 });
@@ -1606,8 +1637,12 @@ function setupRecall() {
     revealBtn.focus({ preventScroll: true });
   }
 
-  $('review-notes').addEventListener('click', async event => {
-    if (!event.isTrusted || dialog.open) return;
+  $('review-notes').addEventListener('click', event => openReview(event, false));
+  $('review-due').addEventListener('click', event => openReview(event, true));
+
+  async function openReview(event, dueOnly) {
+    if (!event.isTrusted || dialog.open || (dueOnly && $('review-due').hidden)) return;
+    dueRequest++;
     const currentGen = ++generation;
     message('Opening notes…', '');
     dialog.showModal();
@@ -1617,26 +1652,25 @@ function setupRecall() {
       message('Review unavailable', result?.error || 'Close review and try again.');
     } else if (!result.enabled) {
       message('Review is off', 'Check your learning notes settings. Your school may limit this feature.');
-    } else if (!result.items.length) {
+    } else if (!result.items.length && !dueOnly) {
       message('Make your first card', 'Save a learning note with a question as the title and an answer in the note.');
     } else {
       canSchedule = result.canSchedule === true;
-      // Stable sort preserves topic relevance for cards with the same urgency.
-      const priority = item => item.daysUntilReview ?? 0.5;
-      const byDue = (a, b) => priority(a) - priority(b);
-      const matches = relatedNotes(result.items, sessionView).sort(byDue);
-      const ordered = result.items.sort(byDue);
-      const pool = matches.length ? matches : ordered;
-      const due = pool.filter(item => Number.isInteger(item.daysUntilReview) && item.daysUntilReview <= 0);
-      round = makeReviewRound(ordered, due.length ? due : matches);
+      const matches = dueOnly ? [] : relatedNotes(result.items, sessionView);
+      const { ordered, selection, dueCount } = chooseReview(result.items, matches, dueOnly);
+      if (dueOnly && !dueCount) {
+        message('All caught up', 'No cards are due right now.');
+        return;
+      }
+      round = makeReviewRound(ordered, selection);
       if (round.omitted) {
-        const context = due.length ? 'Due now' : sessionView.kind === 'next' ? 'Next up' : 'Studying';
+        const context = dueCount ? 'Due now' : sessionView.kind === 'next' ? 'Next up' : 'Studying';
         $('recall-context').textContent = matches.length ? context + ' · ' + (sessionView.title || sessionView.course) : context;
         includeAll.textContent = 'Include all (' + result.items.length + ')';
       }
       renderNote();
     }
-  });
+  }
 
   includeAll.addEventListener('click', event => {
     if (!event.isTrusted || !dialog.open || !round?.omitted) return;
@@ -1714,6 +1748,7 @@ function setupRecall() {
     countEl.textContent = '';
     progressEl.hidden = true;
     assistant.closeNotes();
+    void refreshDueCount();
   });
 }
 setupRecall();

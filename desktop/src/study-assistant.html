@@ -36,7 +36,13 @@
   <section class="session" aria-labelledby="session-label" aria-busy="true" data-state="loading">
     <div class="session-summary">
       <div class="session-copy" aria-live="polite" aria-atomic="true">
-        <h2 id="session-label">Active Study</h2>
+        <div class="session-heading">
+          <h2 id="session-label">Active Study</h2>
+          <button id="review-due" type="button" aria-haspopup="dialog" hidden>
+            <span id="review-due-label"></span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+        </div>
         <p id="session-title">Checking your plan…</p>
         <p id="session-info" class="muted" hidden></p>
       </div>

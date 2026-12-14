@@ -50,6 +50,7 @@ contextBridge.exposeInMainWorld('studyAssistant', {
   saveQuizCard: (selection, card) => call('save-quiz-card', { selection, card }),
   closeMaterials: () => call('close-materials'),
   clearAssignment: () => call('clear-assignment'),
+  dueCount: () => call('due-count'),
   reviewNotes: () => call('review-notes'),
   scheduleReview: grades => call('schedule-review', grades),
   revealNote: selection => call('reveal-note', selection),
