@@ -395,9 +395,56 @@ def reviewed_move(client, monkeypatch, uid, *, day=MONDAY, local_now=None, block
     agenda = client.get("/api/scheduler/calendar").get_json()
     assert agenda["date"] == day.isoformat() and agenda["supports_reviewed_move"] is True
     assert agenda["supports_reviewed_reschedule"] is True
+    assert agenda["supports_opening_search"] is True
     return {"block_id": block_id, "date": agenda["date"], "start": "15:00",
             "expected_plan_revision": agenda["plan_revision"],
             "expected_timezone_label": agenda["move_timezone_label"]}
+
+
+def test_find_later_time(client, monkeypatch):
+    uid = make_user()
+    save_plan(uid, [block("b1", "Essay", 900, 930), block("b2", "Reading", 960, 1000)])
+
+    move = {**reviewed_move(client, monkeypatch, uid), "destination_date": MONDAY.isoformat(), "duration_minutes": 25}
+
+    busy = [(915, 945)]
+    monkeypatch.setattr(App, "_calendar_busy_by_date", lambda *a, **k: {MONDAY: busy})
+
+    response = client.post("/api/today/timeline/move", json={**move, "preview": True, "find_opening": True})
+    assert response.status_code == 200
+    preview = response.get_json()
+
+    # Only 15 minutes are free between the calendar event and Reading.
+    assert preview["block"]["start"] == "16:40"
+    assert preview["warnings"] == preview["conflicts"] == []
+    assert preview["found_opening"] and not preview["saved"]
+
+    assert _minute(saved_blocks(uid)[0]["start_iso"]) == 900
+
+    commit = {**move, "start": "16:40", "reviewed": preview["reviewed"]}
+    busy.append((1010, 1040))
+    conflict = client.post("/api/today/timeline/move", json=commit)
+    assert conflict.status_code == 409 and conflict.get_json()["saved"] is False
+    assert _minute(saved_blocks(uid)[0]["start_iso"]) == 900
+    busy.pop()
+    response = client.post("/api/today/timeline/move", json=commit)
+    assert response.status_code == 200
+    assert _minute(next(b for b in saved_blocks(uid) if b["block_id"] == "b1")["start_iso"]) == 1000
+
+
+def test_opening_search_requires_preview_and_respects_deadline(client, monkeypatch):
+    uid = make_user()
+    work = block("b1", "Essay", 900, 930)
+    work["deadline_at"] = f"{MONDAY}T15:39:00"
+    save_plan(uid, [work])
+    move = {**reviewed_move(client, monkeypatch, uid), "destination_date": MONDAY.isoformat(),
+            "duration_minutes": 25, "find_opening": True}
+    url = "/api/today/timeline/move"
+    assert client.post(url, json=move).status_code == 400
+    for start in ("15:00", "23:30"):
+        result = client.post(url, json={**move, "preview": True, "start": start})
+        assert result.status_code == 422 and result.get_json()["saved"] is False
+    assert _minute(saved_blocks(uid)[0]["start_iso"]) == 900
 
 
 def test_reschedule_creates_destination_day_preserves_metadata_and_revises_totals(client, monkeypatch):

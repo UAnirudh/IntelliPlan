@@ -639,7 +639,8 @@ function makeStudyAssistant({
           ? [Math.floor(startMinute / 60), startMinute % 60].map(part => String(part).padStart(2, '0')).join(':')
           : '';
         reviews.set(row.review, { block: item.id, date: data.date, revision: data.plan_revision,
-          moveZone, canChangeDateDuration, startTime, today });
+          moveZone, canChangeDateDuration, startTime, today,
+          canFindOpening: canChangeDateDuration && data.supports_opening_search === true });
       }
       if (zone && items.length < AGENDA_LIMIT && item.kind === 'busy') {
         const { start_minute: start, end_minute: end } = item;
@@ -727,10 +728,12 @@ function makeStudyAssistant({
     offer.moveZone = current.session === null ? selection.moveZone : '';
     offer.minutes = next.planned_minutes;
     offer.canChangeDateDuration = Boolean(offer.moveZone) && selection.canChangeDateDuration;
+    offer.canFindOpening = offer.canChangeDateDuration && selection.canFindOpening;
     return { review: { title: text(next.title, 512), course: text(next.course, 256),
       minutes: offer.minutes, time: text(next.time_slot, 80), date: selection.date,
       startTime: offer.moveZone ? selection.startTime : '',
-      canStart: offer.canStart, moveZone: offer.moveZone, canChangeDateDuration: offer.canChangeDateDuration },
+      canStart: offer.canStart, moveZone: offer.moveZone, canChangeDateDuration: offer.canChangeDateDuration,
+      canFindOpening: offer.canFindOpening },
     ...(current.session?.title ? { view: activeView(current.session) } : {}) };
   });
 
@@ -766,6 +769,17 @@ function makeStudyAssistant({
     return !range || (block?.date === range.date && block.duration_minutes === range.minutes && block.end === range.end);
   }
 
+  function validOpening(result, requestedStart, duration) {
+    if (!result || result.found_opening !== true) return false;
+    if (typeof result.block?.start !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(result.block.start)) return false;
+    if (![result.conflicts, result.warnings].every(list => Array.isArray(list) && !list.length)) return false;
+    const [reqHours, reqMinutes] = requestedStart.split(':').map(Number);
+    const [startHours, startMinutes] = result.block.start.split(':').map(Number);
+    const requestedTime = reqHours * 60 + reqMinutes;
+    const startTime = startHours * 60 + startMinutes;
+    return startTime >= requestedTime + 15 && startTime + duration <= 1440;
+  }
+
   localHandler('preview-move', async (state, input) => {
     const offer = reviewedMoveOffer(state, input?.review);
     if (!offer || studyRequestPending) return { error: 'Review a study session in Agenda before moving it.' };
@@ -791,11 +805,14 @@ function makeStudyAssistant({
         payload.duration_minutes = durationMinutes;
       }
     }
-    const range = reviewedRange(payload, offer);
+    const findOpening = input.findOpening === true;
+    if (findOpening && (!offer.canFindOpening || !destinationDate || !durationMinutes)) {
+      return { error: 'Choose a date and length on a supported planner.' };
+    }
     const lookup = {};
     offer.moveLookup = lookup;
     const { signal } = state.lifecycle;
-    const result = await postMove(state, { ...payload, preview: true });
+    const result = await postMove(state, { ...payload, preview: true, ...(findOpening ? { find_opening: true } : {}) });
     if (signal.aborted || state.reviewedOffer !== offer || offer.moveLookup !== lookup) return {};
     if (result.error) return { ...result, refreshAgenda: result.stale === true };
     const summary = text(result.summary, 450);
@@ -803,15 +820,20 @@ function makeStudyAssistant({
       return { error: 'IntelliPlan could not check this time.' };
     }
     if (result.allowed !== true) return { denied: summary };
+    if (findOpening) {
+      if (!validOpening(result, input.start, durationMinutes)) return { error: 'Could not verify this opening.' };
+      payload.start = result.block.start;
+    }
+    const range = reviewedRange(payload, offer);
     if (result.reviewed?.block_id !== block || result.reviewed.date !== date ||
         result.reviewed.plan_revision !== revision || result.reviewed.timezone_label !== offer.moveZone ||
-        result.block?.start !== input.start || !exactMoveRange(result.block, range) ||
+        result.block?.start !== payload.start || !exactMoveRange(result.block, range) ||
         (range && (result.reviewed.destination_date !== range.date || result.reviewed.duration_minutes !== range.minutes ||
-          !exactMoveRange(result.reviewed.details?.block, range) || result.reviewed.details.block.start !== input.start))) {
+          !exactMoveRange(result.reviewed.details?.block, range) || result.reviewed.details.block.start !== payload.start))) {
       return { error: 'Refresh IntelliPlan before moving this session.' };
     }
     offer.move = { payload, reviewed: result.reviewed, range };
-    return { summary, ...(range ? { destinationDate: range.date, durationMinutes: range.minutes } : {}) };
+    return { summary, ...(findOpening ? { suggestedStart: payload.start } : {}), ...(range ? { destinationDate: range.date, durationMinutes: range.minutes } : {}) };
   });
 
   localHandler('cancel-move', (state, review) => {

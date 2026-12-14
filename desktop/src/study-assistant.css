@@ -191,7 +191,13 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
 #study-review { display: grid; gap: 6px; overflow-wrap: anywhere; }
 #study-review-heading { font-size: .9rem; }
 #study-review-info, #study-move-zone, #study-move-scope, #study-move-status { font-size: .88rem; }
-#study-move { display: grid; gap: 6px; justify-items: start; }
+body:has(#study-move:not([hidden])) .session:has(#session-timer[hidden]):has(#study-controls[hidden]) { display: none; }
+#study-move { display: grid; gap: 9px; justify-items: start; padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); }
+#study-move:has(#confirm-study-move:not([hidden])) #study-move-status {
+  color: var(--accent);
+  font-weight: 600;
+}
+#find-study-opening { color: var(--accent); }
 .study-move-fields { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
 .study-move-fields label { display: grid; gap: 4px; min-width: 0; font-size: .88rem; color: var(--muted); }
 .study-move-fields input {
@@ -202,7 +208,7 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
   padding: 5px 8px;
   font: inherit;
 }
-#study-move-duration { width: 8.5rem; max-width: 100%; }
+#study-move-duration { width: 5rem; max-width: 100%; }
 #agenda-items {
   max-height: clamp(9rem, calc(100vh - 415px), 20rem);
   margin: 0;

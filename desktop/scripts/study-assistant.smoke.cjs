@@ -122,6 +122,7 @@ const server = http.createServer(async (req, res) => {
       calendar_timezone_label: calendarZone,
       supports_reviewed_move: supportsReviewedMove, move_timezone_label: 'America/Los_Angeles',
       supports_reviewed_reschedule: supportsReviewedReschedule,
+      supports_opening_search: process.argv.includes('--future-agenda-only'),
       calendar_unavailable: state === 'partial', items: state === 'empty' ? [] :
         agendaItems.filter(item => !selectedMovedAway || item.id !== selectedStudy.block_id),
       exams: [{ title: 'Synthetic unused exam' }] });
@@ -272,13 +273,13 @@ const server = http.createServer(async (req, res) => {
     if (moveOutcome === 'unavailable') {
       return send(503, { message: 'Calendar availability could not be checked.', saved: false });
     }
-    const block = { start: body.start, label: '3:00 PM – 3:25 PM' };
+    const block = { start: body.find_opening ? '15:00' : body.start, label: '3:00 PM – 3:25 PM' };
     const reviewed = { block_id: selectedStudy.block_id, date: selectedStudy.date,
       plan_revision: currentAgendaRevision, timezone_label: 'America/Los_Angeles', marker: 'server-owned-review-payload' };
     const expanded = body.destination_date !== undefined || body.duration_minutes !== undefined;
     if (expanded) {
       const duration = body.duration_minutes ?? selectedStudy.planned_minutes;
-      const [hour, minute] = body.start.split(':').map(Number);
+      const [hour, minute] = block.start.split(':').map(Number);
       const endMinute = hour * 60 + minute + duration;
       const end = [Math.floor(endMinute / 60), endMinute % 60].map(part => String(part).padStart(2, '0')).join(':');
       Object.assign(block, { date: body.destination_date ?? selectedStudy.date, duration_minutes: duration,
@@ -289,8 +290,9 @@ const server = http.createServer(async (req, res) => {
     if (body.preview === true) {
       const allowed = moveOutcome !== 'denied';
       return send(200, { preview: true, saved: false, allowed, reviewed, block,
+        found_opening: body.find_opening, warnings: [], conflicts: [],
         summary: allowed ? 'Moves to ' + block.label + (expanded ? ' on ' + block.date : '') +
-          '. It overlaps a busy time on your calendar.' :
+          (body.find_opening ? '.' : '. It overlaps a busy time on your calendar.') :
           'That would overlap another study block.' });
     }
     if (moveOutcome === 'uncertain') {
@@ -443,6 +445,7 @@ async function checkOverlayMove(reviewPanel) {
   assert.equal(await script(reviewPanel, 'document.getElementById("study-move-time").value'), '',
     'a display label alone cannot seed the start time');
   assert.equal(await script(reviewPanel, 'document.getElementById("preview-study-move").disabled'), true);
+  assert.equal(await shownControl(reviewPanel, 'find-study-opening'), false);
   assert.match(await readText(reviewPanel, '#study-move-scope'), /another day/);
   assert.equal(await shownControl(reviewPanel, 'study-move-date-field'), false, 'older move server stays on Today');
   assert.equal(await shownControl(reviewPanel, 'study-move-duration-field'), false, 'older move server keeps length');
@@ -1082,7 +1085,7 @@ async function main() {
 
       dateInput.value = today;
       durationInput.value = '15';
-      timeInput.value = '15:00';
+      timeInput.value = '14:00';
 
       [dateInput, durationInput, timeInput].forEach(el => {
         el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -1090,11 +1093,19 @@ async function main() {
       });
     })()`);
 
-    await click(panel, '#preview-study-move');
+    await click(panel, '#find-study-opening');
+    await until(() => shownControl(panel, 'confirm-study-move'), 'opening preview');
+    assert.equal(moveRequests.at(-1).find_opening, true);
+    assert.equal(moveRequests.at(-1).start, '14:00');
+    assert.ok(moveRequests.every(request => request.preview === true));
+    assert.equal(await script(panel, 'document.querySelector("#study-move-time").value'), '15:00');
+    await captureForReview(panel, 'study-opening.png');
     await click(panel, '#confirm-study-move');
 
     await until(() => moveRequests.at(-1)?.preview === false, 'move-confirmed');
 
+    assert.equal(moveRequests.at(-1).find_opening, undefined);
+    assert.equal(moveRequests.at(-1).start, '15:00');
     assert.equal(moveRequests.at(-1).date, '2026-12-07');
     assert.equal(moveRequests.at(-1).destination_date, '2026-12-06');
     assert.equal(moveRequests.at(-1).duration_minutes, 15);

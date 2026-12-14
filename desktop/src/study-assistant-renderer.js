@@ -288,9 +288,13 @@ function updateStudyControls() {
   const changed = reviewSelection && (startTime.value !== reviewSelection.startTime ||
     (extendedMove && (date.value !== reviewSelection.date || Number(duration.value) !== reviewSelection.minutes)));
   date.disabled = duration.disabled = sessionBusy || !extendedMove;
-  $('preview-study-move').disabled = sessionBusy || !changed || !startTime.validity.valid ||
+  const invalid = sessionBusy || !startTime.validity.valid ||
     (extendedMove && (!date.validity.valid || !duration.validity.valid));
+  $('preview-study-move').disabled = invalid || !changed;
+  $('find-study-opening').hidden = !reviewSelection?.canFindOpening;
+  $('find-study-opening').disabled = invalid || !reviewSelection?.canFindOpening;
   $('confirm-study-move').disabled = sessionBusy || !moveReady;
+  $('preview-study-move').hidden = moveReady;
   $('confirm-study-move').hidden = !moveReady;
   $('start-study').hidden = Boolean(reviewSelection) || !sessionView?.canStart;
   $('open-active').hidden = Boolean(reviewSelection) ||
@@ -339,7 +343,8 @@ async function reviewAgenda(item, trigger) {
   const { title, course, minutes, time, canStart, moveZone, date, startTime = '', canChangeDateDuration } = result.review;
   const extendedMove = canChangeDateDuration === true && /^\d{4}-\d{2}-\d{2}$/.test(date || '') &&
     Number.isInteger(minutes);
-  reviewSelection = { token: item.review, trigger, canChangeDateDuration: extendedMove, date, minutes, startTime };
+  reviewSelection = { token: item.review, trigger, canChangeDateDuration: extendedMove, date, minutes, startTime,
+    canFindOpening: extendedMove && result.review.canFindOpening === true };
   $('study-review-title').textContent = title;
   $('study-review-info').textContent = [course, minutes + ' min', time].filter(Boolean).join(' · ');
   $('start-reviewed-study').hidden = !canStart;
@@ -347,7 +352,8 @@ async function reviewAgenda(item, trigger) {
   $('study-move-zone').textContent = moveZone ? 'Planner time zone ' + moveZone : '';
   $('study-move-date-field').hidden = $('study-move-duration-field').hidden = !extendedMove;
   $('preview-study-move').textContent = extendedMove ? 'Review changes' : 'Check time';
-  $('study-move-scope').textContent = extendedMove ?
+  $('study-move-scope').textContent = reviewSelection.canFindOpening ?
+    'Find a time at least 15 minutes later on the selected day.' : extendedMove ?
     'Choose a day and a length from 5 to 300 minutes. Check the time before saving.' :
     'Keeps the session length. Open Planner to choose another day.';
   if (extendedMove) {
@@ -1288,22 +1294,29 @@ for (const id of ['study-move-time', 'study-move-date', 'study-move-duration']) 
     moveStatus();
   });
 }
-$('study-move').addEventListener('submit', async event => {
+$('study-move').addEventListener('submit', event => {
   event.preventDefault();
-  if (!event.isTrusted || $('preview-study-move').disabled) return;
+  if (event.isTrusted && !$('preview-study-move').disabled) previewStudyMove(false);
+});
+$('find-study-opening').addEventListener('click', event => {
+  if (event.isTrusted && !$('find-study-opening').disabled) previewStudyMove(true);
+});
+async function previewStudyMove(findOpening) {
   const selection = reviewSelection;
-  moveStatus('Checking this time…');
+  moveStatus(findOpening ? 'Looking for a later opening…' : 'Checking this time…');
   const options = selection.canChangeDateDuration ? {
+    findOpening,
     destinationDate: $('study-move-date').value,
     durationMinutes: Number($('study-move-duration').value),
   } : undefined;
   const result = await studyAction(() => assistant.previewMove(selection.token, $('study-move-time').value, options));
   if (result?.refreshAgenda && !agenda.hidden) $('agenda-date').focus();
   if (selection !== reviewSelection) return;
+  if (result?.suggestedStart) $('study-move-time').value = result.suggestedStart;
   moveStatus(result?.summary || result?.denied || result?.error || 'Could not check this time.',
     Boolean(result?.summary));
   (result?.summary ? $('confirm-study-move') : $('study-move-time')).focus();
-});
+}
 $('confirm-study-move').addEventListener('click', async event => {
   if (!event.isTrusted || !reviewSelection || !moveReady || sessionBusy) return;
   moveStatus('Moving this session…');

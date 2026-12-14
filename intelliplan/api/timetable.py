@@ -687,6 +687,7 @@ def scheduler_calendar():
     if now.date() <= day <= now.date() + timedelta(days=366) and days == 1 and payload.get("plan_revision"):
         payload["supports_reviewed_move"] = True
         payload["supports_reviewed_reschedule"] = True
+        payload["supports_opening_search"] = True
         payload["move_timezone_label"] = payload["calendar_timezone_label"]
     return _app()._no_store(jsonify(payload))
 
@@ -797,6 +798,10 @@ def today_timeline_move():
     if start is None:
         return _fail("start must be a time like 16:30.")
     preview = bool(body.get("preview"))
+    find_opening = body.get("find_opening") is True
+    if "find_opening" in body and (not find_opening or body.get("preview") is not True
+                                   or "destination_date" not in body or "duration_minutes" not in body):
+        return _fail("Find an opening from a reviewed session before saving.", 400, saved=False)
     expanded = "destination_date" in body or "duration_minutes" in body
     destination = day
     duration = None
@@ -836,7 +841,7 @@ def today_timeline_move():
                          409, error_code="move_review_changed", saved=False)
         if not 0 <= (destination - now.date()).days <= 366:
             return _fail("Choose today or a date within one year.", 422, saved=False)
-        if destination == now.date() and start <= now.hour * 60 + now.minute:
+        if not find_opening and destination == now.date() and start <= now.hour * 60 + now.minute:
             return _fail("Choose a time later today.", 422, saved=False)
         # Include positional keys when checking collisions because the existing
         # move writer uses them as a fallback for older saved plans.
@@ -876,6 +881,17 @@ def today_timeline_move():
         return _fail("Calendar availability couldn't be checked. Try again before moving this session.",
                      503, error_code="calendar_unavailable", saved=False)
     busy = list(calendar_busy.get(destination, ())) + _weekly_commitments(uid).get(DAY_ABBR[destination.weekday()], [])
+    if find_opening:
+        earliest = start + 15
+        if destination == now.date():
+            earliest = max(earliest, now.hour * 60 + now.minute + 1)
+        start = timeline_service.next_open_start(
+            day, block_id, earliest, duration, destination=destination, schedule_data=data,
+            meetings=meetings, rotation=rotation, bell=bell, busy=busy,
+        )
+        if start is None or _deadline_warning(matches[0][2], destination, start + duration, clock_timezone):
+            return _fail("No later opening fits before midnight and the deadline. Shorten the session or choose another day.",
+                         422, saved=False)
     check = timeline_service.check_move(
         day, block_id, start, schedule_data=data, meetings=meetings,
         rotation=rotation, bell=bell, busy=busy, destination_day=destination if expanded else None,
@@ -907,6 +923,8 @@ def today_timeline_move():
             details["warnings"].append(due)
             details["summary"] += " This session would finish after the assignment deadline."
     result = {"status": "ok", "preview": preview, **details}
+    if find_opening:
+        result["found_opening"] = True
     source = {key: str(original.get(key) or "") for key in
               ("task_id", "assignment", "start_iso", "end_iso", "time_slot", "duration_minutes")}
     source["unplaced"] = bool(original.get("unplaced"))
