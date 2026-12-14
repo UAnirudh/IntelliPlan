@@ -167,8 +167,9 @@
         </div>
         <p id="assignment-disclosure">When you send, Plani can share assignment instructions and matching connected files with its AI provider.</p>
         <div class="capture-actions">
-          <button type="button" id="assignment-practice">Practice this topic</button>
-          <button type="button" class="quiet" id="remove-assignment">Remove assignment</button>
+          <button type="button" id="assignment-materials" aria-haspopup="dialog">Read materials</button>
+          <button type="button" id="assignment-practice">Practice</button>
+          <button type="button" class="quiet" id="remove-assignment" aria-label="Remove assignment">Remove</button>
         </div>
       </div>
       <div id="attachment" hidden>
@@ -264,6 +265,18 @@
     <span id="resize-panel-status" class="sr-only" role="status"></span>
     <p id="panel-text-size-status" role="status"></p>
   </footer>
+  <dialog id="materials" aria-labelledby="materials-title">
+    <header>
+      <span>Canvas · Study materials</span>
+      <button type="button" class="quiet icon-button" id="materials-close" aria-label="Close materials">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+      </button>
+    </header>
+    <h2 id="materials-title"></h2>
+    <p id="materials-status" role="status"></p>
+    <div id="materials-text" tabindex="0" role="region" aria-label="Assignment text" hidden></div>
+    <button id="materials-hint" class="primary" type="button" hidden>Draft a hint request</button>
+  </dialog>
   <dialog id="recall" aria-labelledby="recall-heading">
     <header>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10M5 6h14"/><rect x="3" y="9" width="18" height="12" rx="3"/></svg>

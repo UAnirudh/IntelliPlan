@@ -24,6 +24,7 @@ const TEXT_SIZES = new Set(['default', 'large', 'extra-large']);
 const AUDIO_LIMIT = 2 * 1024 * 1024;
 const IMAGE_LIMIT = 2 * 1024 * 1024;
 const AGENDA_LIMIT = 6;
+const MATERIALS_API = '/api/tutor/assignment-materials/desktop';
 const ASSIGNMENTS_API = '/api/tutor/assignments?desktop=1';
 const AUTH_COOKIES = new Set(['session', 'remember_token']);
 const agendaTitles = new Map([
@@ -312,7 +313,7 @@ function makeStudyAssistant({
         return changedStudyBlock();
       }
       if (response.status === 401) return { error: 'Sign in to IntelliPlan and try again.', signIn: true };
-      const error = text(data?.message || data?.reply || (pathname === ASSIGNMENTS_API ? data?.error : ''), 450);
+      const error = text(data?.message || data?.reply || ([ASSIGNMENTS_API, MATERIALS_API].includes(pathname) ? data?.error : ''), 450);
       return { error: error || 'IntelliPlan could not complete that request. Try again.',
         ...(pathname === '/api/tutor' && (response.status === 403 || data?.error === 'assignment_selection_changed') && {
           assignmentChanged: true,
@@ -947,8 +948,41 @@ function makeStudyAssistant({
     return { assignment: assignment.view };
   });
 
+  localHandler('assignment-materials', async (state, selection) => {
+    const assignment = state.assignment;
+    if (!assignment || selection !== assignment.view.selection || !state.window.isFocused() || state.answerPending) {
+      return { error: 'Choose an assignment in Plani to read its materials.' };
+    }
+    const request = new AbortController();
+    state.materialRequest?.abort();
+    state.materialRequest = request;
+    const signal = AbortSignal.any([state.lifecycle.signal, request.signal]);
+    try {
+      const result = await api({ lifecycle: { signal } }, MATERIALS_API, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assignment_ref: assignment.ref,
+          assignment_selection: assignment.scope,
+        }),
+      }, 35_000);
+      if (signal.aborted || state.assignment !== assignment) return { cancelled: true };
+      if (result.error) return { error: result.error };
+      const content = text(result.content, 24000);
+      if (!content.trim()) return { error: 'No readable text was found for this assignment.' };
+      return {
+        title: text(result.title, 320), content,
+        skippedCount: Number.isSafeInteger(result.skipped_count) && result.skipped_count > 0 ? result.skipped_count : 0,
+      };
+    } finally {
+      if (state.materialRequest === request) state.materialRequest = null;
+    }
+  });
+
+  localHandler('close-materials', state => { state.materialRequest?.abort(); });
+
   localHandler('clear-assignment', (state) => {
     if (state.answerPending) return { error: 'Wait for Plani to finish replying, then remove the assignment.' };
+    state.materialRequest?.abort();
     if (state.assignment) state.conversationId = null;
     state.assignment = state.assignmentChoices = null;
     return { cleared: true };

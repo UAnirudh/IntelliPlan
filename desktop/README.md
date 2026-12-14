@@ -44,8 +44,12 @@ empty. **Send** submits the reviewed crop. For a reply with saved chat context,
 
 Open **Canvas** to see assignments from the current or upcoming course first.
 The picker compares course names locally and leaves the choice to you.
-**Practice this topic** prepares a question about your selection that you can
-edit before sending. Removing the assignment clears an untouched practice draft.
+Choose **Read materials** to preview assignment directions and matching connected
+files. The reader fetches bounded text on request. It does not call the tutor.
+Highlight up to 600 characters to draft a hint request, or choose **Practice**
+to draft a similar problem request. Review the question before sending. Sending
+can also share the selected assignment and matching files with the AI provider.
+Removing the assignment clears an untouched draft prepared by Plani.
 
 ### Browser companion integration
 

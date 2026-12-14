@@ -414,7 +414,7 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
   #show-agenda[aria-expanded="true"] { border-color: Highlight; }
 }
 
-#recall {
+#materials, #recall {
   width: min(90vw, 28rem);
   max-height: 90vh;
   margin: auto;
@@ -427,7 +427,7 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
   overflow-wrap: anywhere;
   scrollbar-width: thin;
 }
-#recall::backdrop { background: #080a104d; backdrop-filter: blur(8px); }
+#materials::backdrop, #recall::backdrop { background: #080a104d; backdrop-filter: blur(8px); }
 #recall header, #recall-actions { display: flex; align-items: center; gap: 9px; }
 #recall header > svg { width: 20px; stroke: var(--accent); stroke-width: 1.7; fill: none; stroke-linecap: round; }
 #recall-close { margin-left: auto; }
@@ -440,7 +440,7 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
 #recall-reveal, #recall-actions button { width: 100%; min-height: 38px; text-align: center; }
 #manage-notes { margin: 10px auto 0; display: block; font-size: .9rem; }
 @media (prefers-reduced-transparency: reduce) {
-  #recall::backdrop { background: var(--shell); backdrop-filter: none; }
+  #materials::backdrop, #recall::backdrop { background: var(--shell); backdrop-filter: none; }
 }
 
 #recall-focus { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--muted); font-size: .92rem; }
@@ -450,3 +450,22 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
 #recall-attempt { box-sizing: border-box; width: 100%; padding: 9px; background: var(--inset); border: 1px solid var(--line); border-radius: 10px; margin-top: 5px; }
 #recall-attempt:focus-visible { border-color: var(--accent); }
 #recall:has(#recall-scratch:not([hidden])) #recall-body { margin-bottom: 12px; }
+
+#materials[open] { display: flex; flex-direction: column; gap: 12px; }
+#materials header { display: flex; align-items: center; justify-content: space-between; color: var(--accent); font-weight: 600; }
+#materials-title { font-size: 1.35rem; letter-spacing: -.025em; line-height: 1.25; }
+#materials-status { color: var(--muted); font-size: .94rem; }
+#materials-text {
+  background: var(--inset);
+  padding: 14px;
+  border-radius: 12px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  min-height: 5rem;
+  max-height: 46vh;
+  white-space: pre-wrap;
+  user-select: text;
+  line-height: 1.65;
+}
+#materials-text:focus-visible { outline: 2px solid var(--accent); }
+#materials-hint { text-align: center; min-height: 38px; }

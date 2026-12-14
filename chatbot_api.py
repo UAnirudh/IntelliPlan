@@ -1557,6 +1557,33 @@ def tutor_assignment_materials():
     context, error = _load_assignment_ref(data.get('assignment_ref'))
     if error:
         return error
+    return _material_preview_response(context)
+
+
+@chatbot_bp.route('/api/tutor/assignment-materials/desktop', methods=['POST'])
+def desktop_assignment_materials():
+    """Read selected course text without starting a tutor turn."""
+    access_error = _schoolwork_access_error() or _schoolwork_policy_error()
+    if access_error:
+        return access_error
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error='Invalid request'), 400
+    selection = data.get('assignment_selection')
+    ref = data.get('assignment_ref')
+    account, error = _desktop_assignment_authority(selection, ref)
+    if error:
+        return error
+    canvas_ref = {key: ref[key] for key in ('course_id', 'assignment_id')}
+    context, load_error = _load_assignment_ref(canvas_ref, canvas_account=account)
+    # Canvas and connected file lookups may outlast the login or school grant.
+    _, error = _desktop_assignment_authority(selection, canvas_ref)
+    if error or load_error:
+        return error or load_error
+    return _material_preview_response(context)
+
+
+def _material_preview_response(context):
     content = _assignment_study_content(context)
     if not content:
         return jsonify({'error': 'No readable class text was found for this assignment. Try your notes or another file.'}), 409

@@ -27,6 +27,7 @@ const assignmentReads = [];
 const syntheticAssignmentScope = 'signed-synthetic-assignment-scope';
 let assignmentExpired = false;
 let pendingAssignmentList;
+let heldMaterials;
 let pendingAssignmentReply;
 const guard = [
   'import json, sys',
@@ -217,6 +218,26 @@ const server = http.createServer(async (req, res) => {
     return send(200, { text: 'Explain the synthetic parabola.' });
   }
   const body = JSON.parse(raw.toString('utf8'));
+  if (req.url === '/api/tutor/assignment-materials/desktop') {
+    if (body.assignment_selection !== syntheticAssignmentScope ||
+        body.assignment_ref?.course_id !== '98' || body.assignment_ref?.assignment_id !== '25') {
+      return send(409, { message: 'Wrong assignment' });
+    }
+    if (heldMaterials) {
+      const hold = heldMaterials;
+      hold.started = true;
+      await new Promise(resolve => {
+        hold.release = resolve;
+        res.once('close', () => { hold.aborted = !res.writableFinished; resolve(); });
+      });
+      if (res.destroyed) return;
+    }
+    return send(200, {
+      title: 'Triangle area and height',
+      content: 'Assignment directions: Draw a triangle and label its base.\n\nGeometry guide: The height is perpendicular to the base.\n\nCompare <b>two triangles</b> with the same area.',
+      skipped_count: 1,
+    });
+  }
   if (req.url === '/api/tutor/monitoring-frame') {
     if (req.headers.origin !== 'http://' + req.headers.host) return send(403, { error: 'same_origin_required' });
     monitoringFrames.push(body);
@@ -888,7 +909,40 @@ async function main() {
     };
     await choose();
     const draft = () => script(panel, 'document.querySelector("#question").value');
+    heldMaterials = {};
+    await click(panel, '#assignment-materials');
+    await until(() => heldMaterials.started, 'pending material lookup');
+    await click(panel, '#materials-close');
+    try {
+      await until(() => heldMaterials.aborted, 'closing the reader aborts pending retrieval');
+    } finally {
+      heldMaterials.release();
+      heldMaterials = null;
+    }
+    await click(panel, '#assignment-materials');
+    await until(() => shownControl(panel, 'materials-text'), 'materials preview');
+    assert.equal(await script(panel, 'document.querySelector("#materials-text").childElementCount'), 0);
+    assert.match(await readText(panel, '#materials-status'), /1 file was skipped/);
+    await script(panel, `(() => {
+      const node = document.querySelector("#materials-text").firstChild;
+      const start = node.data.indexOf("The height");
+      window.getSelection().setBaseAndExtent(node, start, node, node.data.indexOf(".", start) + 1);
+    })()`);
+    await until(async () => (await readText(panel, '#materials-hint')).includes('passage'), 'passage selected');
+    await captureForReview(panel, 'study-materials.png');
+    await click(panel, '#materials-hint');
+    await until(async () => (await draft()).includes('The height is perpendicular'), 'passage in draft');
+    assert.doesNotMatch(await draft(), /two triangles/);
+    assert.equal(received.length, 0);
+    await until(async () => !(await readText(panel, '#materials-text')), 'preview cleared');
+    await click(panel, '#remove-assignment');
+    await until(async () => !(await draft()), 'clear untouched hint prompt');
+    await choose();
     await setQuestion(panel, 'Keep this question');
+    await click(panel, '#assignment-materials');
+    await until(() => shownControl(panel, 'materials-text'), 'preview with draft');
+    assert.equal(await shownControl(panel, 'materials-hint'), false);
+    await click(panel, '#materials-close');
     await click(panel, '#assignment-practice');
     await until(async () => (await readText(panel, '#status')).includes('clear your draft'), 'draft protected');
     assert.equal(await draft(), 'Keep this question');

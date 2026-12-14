@@ -21,7 +21,7 @@ let clip = null;
 let screenshot = null;
 let fullScreenshot = null;
 let assignment = null;
-let practiceDraft = null;
+let assignmentDraft = null;
 let crop = null;
 let cropDrag = null;
 let circling = false;
@@ -98,6 +98,7 @@ function updateControls() {
   $('choose-assignment').disabled = busy || !$('assignment-options').value;
   $('cancel-assignment').disabled = busy;
   $('remove-assignment').disabled = busy;
+  $('assignment-materials').disabled = busy || Boolean(recording) || !assignment;
   $('assignment-practice').disabled = busy || Boolean(recording) || !assignment;
   $('mic').dataset.recording = String(recordingNow);
   $('mic-label').textContent = recordingNow ? 'Stop recording' : 'Record';
@@ -185,8 +186,8 @@ function addTurn(speaker, message, followUp = false) {
 }
 
 function showAssignment(value) {
-  if (practiceDraft && question.value === practiceDraft) question.value = '';
-  practiceDraft = null;
+  if (assignmentDraft && question.value === assignmentDraft) question.value = '';
+  assignmentDraft = null;
   assignment = value;
   $('assignment-selected').hidden = !value;
   $('assignment-title').textContent = value?.title || '';
@@ -1154,7 +1155,7 @@ $('assignment-practice').addEventListener('click', event => {
     feedback('Send or clear your draft before starting practice.');
   } else {
     question.value = 'Give me a similar problem without solving the assignment. Wait for my attempt, then check my reasoning and adapt the next problem.';
-    practiceDraft = question.value;
+    assignmentDraft = question.value;
     feedback('Review your practice request before sending.');
     updateControls();
   }
@@ -1370,12 +1371,12 @@ resizeGrip.addEventListener('click', event => {
 
 question.addEventListener('input', () => {
   preparedWalkthrough = false;
-  practiceDraft = null;
+  assignmentDraft = null;
   suggestedQuestion = null;
   updateControls();
 });
 document.addEventListener('keydown', event => {
-  if ($('recall').open) return;
+  if ($('recall').open || $('materials').open) return;
   if (event.isTrusted && event.key === 'Escape') {
     const action = escapeAction();
     if (action === 'recording') {
@@ -1590,3 +1591,67 @@ function setupRecall() {
   });
 }
 setupRecall();
+
+function setupMaterials() {
+  const dialog = $('materials');
+  const status = $('materials-status');
+  const title = $('materials-title');
+  const body = $('materials-text');
+  const hintBtn = $('materials-hint');
+  let generation = 0;
+  let excerpt = '';
+
+  $('assignment-materials').addEventListener('click', async event => {
+    if (!event.isTrusted || busy || !assignment || dialog.open) return;
+    const selected = assignment;
+    const current = ++generation;
+    title.textContent = selected.title;
+    status.textContent = 'Looking for directions and matching files…';
+    dialog.showModal();
+    const result = await assistant.assignmentMaterials(selected.selection).catch(() => null);
+    if (generation !== current || !dialog.open || selected !== assignment) return;
+    if (!result?.content) {
+      status.textContent = result?.error || 'Could not load materials. Close and try again.';
+      return;
+    }
+    title.textContent = result.title || selected.title;
+    body.textContent = result.content;
+    body.hidden = false;
+    body.scrollTop = 0;
+    hintBtn.hidden = Boolean(question.value.trim());
+    status.textContent = (result.skippedCount ? `${result.skippedCount} ${result.skippedCount === 1 ? 'file was' : 'files were'} skipped. ` : '') +
+      (hintBtn.hidden ? 'Your draft is unchanged.' : 'Highlight a passage for a hint. You’ll review the question before sending.');
+    body.focus({ preventScroll: true });
+  });
+
+  document.addEventListener('selectionchange', () => {
+    if (!dialog.open || body.hidden) return;
+    const range = window.getSelection();
+    excerpt = range && body.contains(range.anchorNode) && body.contains(range.focusNode)
+      ? range.toString().trim() : '';
+    hintBtn.disabled = excerpt.length > 600;
+    hintBtn.textContent = hintBtn.disabled ? 'Select up to 600 characters' :
+      excerpt ? 'Draft a hint for this passage' : 'Draft a hint request';
+  });
+  hintBtn.addEventListener('click', event => {
+    if (!event.isTrusted || !dialog.open || !assignment || hintBtn.disabled || hintBtn.hidden || question.value.trim()) return;
+    question.value = 'Give me one hint and wait for my attempt. ' + (excerpt
+      ? 'Help me understand this passage from the assignment: ' + JSON.stringify(excerpt)
+      : 'How should I start this assignment?');
+    assignmentDraft = question.value;
+    dialog.close();
+    feedback('Review your hint request before sending.');
+    updateControls();
+    question.focus();
+  });
+  $('materials-close').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => {
+    generation++;
+    assistant.closeMaterials();
+    title.textContent = body.textContent = status.textContent = excerpt = '';
+    body.hidden = hintBtn.hidden = true;
+    hintBtn.disabled = false;
+    hintBtn.textContent = 'Draft a hint request';
+  });
+}
+setupMaterials();

@@ -326,8 +326,9 @@ def test_stale_desktop_assignment_selection_stops_before_memory_and_canvas_reads
 
 
 @pytest.mark.parametrize('change,status', [('logout', 401), ('canvas', 409), ('school', 403)])
+@pytest.mark.parametrize('endpoint', ['/api/tutor', '/api/tutor/assignment-materials/desktop'])
 def test_desktop_assignment_revocation_after_material_load_stops_model_call(
-        client, monkeypatch, change, status):
+        client, monkeypatch, change, status, endpoint):
     from flask import current_app, session
     from intelliplan.learning import policy
 
@@ -356,13 +357,13 @@ def test_desktop_assignment_revocation_after_material_load_stops_model_call(
                 'materials': [], 'skipped_count': 0}
 
     monkeypatch.setattr(assignment_materials, 'load_assignment', material_then_revoke)
-    response = client.post('/api/tutor', json={
+    response = client.post(endpoint, json={
         'messages': [{'role': 'user', 'content': 'Help me practice fractions.'}],
         'assignment_ref': {'course_id': '4', 'assignment_id': '8'},
         'assignment_selection': selection,
     })
     assert response.status_code == status, response.json
-    assert 'reply' not in response.json
+    assert 'reply' not in response.json and 'content' not in response.json
     assert len(reads) == 1
     if change == 'logout':
         assert client.get('/api/tutor/assignments?desktop=1').status_code == 401
@@ -860,3 +861,30 @@ def test_monitoring_frame_rejects_oversized_and_mislabeled_images(client, monkey
     response = client.post(_MONITORING_FRAME, json={**monitoring_frame, 'image_b64': png},
                            headers=_MONITORING_ORIGIN)
     assert response.status_code == 400 and response.json['error'] == 'invalid_frame'
+
+
+def test_desktop_preview_requires_selection_and_never_starts_chat(client, monkeypatch):
+    _sign_in(client, consent=True)
+    monkeypatch.setattr(assignment_materials, 'list_assignments', lambda *args: [])
+    monkeypatch.setattr(chatbot_api, '_llm_chat', lambda **kwargs: pytest.fail('Unexpected AI request'))
+    monkeypatch.setattr(chatbot_api, '_with_student_documents', lambda context, course: context)
+    reads = []
+
+    def load(*args):
+        reads.append(args[-2:])
+        return {'title': 'Geometry', 'description': 'Find the area.',
+                'materials': [{'name': 'Guide', 'text': 'Choose a base.'}], 'skipped_count': 1}
+
+    monkeypatch.setattr(assignment_materials, 'load_assignment', load)
+    path = '/api/tutor/assignment-materials/desktop'
+    payload = {'assignment_ref': {'course_id': '4', 'assignment_id': '8'}}
+    assert client.post(path, json=[]).status_code == 400
+    assert client.post(path, json=payload).status_code == 409
+    assert not reads
+    payload['assignment_selection'] = client.get('/api/tutor/assignments?desktop=1').json['assignment_selection']
+    response = client.post(path, json=payload)
+    assert response.status_code == 200
+    assert response.headers['Cache-Control'] == 'no-store, private'
+    assert reads == [('4', '8')]
+    assert response.json['content'] == 'Assignment directions: Find the area.\n\nGuide: Choose a base.'
+    assert response.json['skipped_count'] == 1
