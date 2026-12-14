@@ -310,6 +310,7 @@ textarea:focus-visible { outline-offset: -1px; }
 #source-picker, #snapshot-preview, #voice-preview, #assignment-picker, #assignment-selected {
   display: grid; gap: 6px;
 }
+#tutor-panel:has(#assignment-picker:not([hidden])) #conversation,
 #tutor-panel:has(#assignment-selected:not([hidden])) #conversation:has(#empty-chat:not([hidden])) { display: none; }
 #composer:has(#assignment-selected:not([hidden])) textarea { min-height: 6.5rem; }
 #assignment-practice { background: var(--tint); color: var(--accent); border-color: transparent; }
@@ -469,3 +470,15 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
 }
 #materials-text:focus-visible { outline: 2px solid var(--accent); }
 #materials-hint { text-align: center; min-height: 38px; }
+
+#assignment-match {
+  display: grid;
+  gap: 3px;
+  padding: 9px 12px;
+  background: var(--tint);
+  border-color: transparent;
+  overflow-wrap: anywhere;
+}
+#assignment-match:enabled:hover { border-color: var(--accent); }
+#assignment-match span { color: var(--accent); font-size: .9rem; }
+#assignment-match strong { font-weight: 600; }

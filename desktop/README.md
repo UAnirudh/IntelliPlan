@@ -44,6 +44,8 @@ empty. **Send** submits the reviewed crop. For a reply with saved chat context,
 
 Open **Canvas** to see assignments from the current or upcoming course first.
 The picker compares course names locally and leaves the choice to you.
+When one assignment matches both the course and the study title, **Use
+assignment and read materials** selects it and opens the reader in one step.
 Choose **Read materials** to preview assignment directions and matching connected
 files. The reader fetches bounded text on request. It does not call the tutor.
 Highlight up to 600 characters to draft a hint request, or choose **Practice**

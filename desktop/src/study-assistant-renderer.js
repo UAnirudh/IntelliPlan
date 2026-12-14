@@ -22,6 +22,7 @@ let screenshot = null;
 let fullScreenshot = null;
 let assignment = null;
 let assignmentDraft = null;
+let assignmentMatch = null;
 let crop = null;
 let cropDrag = null;
 let circling = false;
@@ -95,6 +96,8 @@ function updateControls() {
   $('open-assignments').disabled = busy || choosingAssignment || Boolean(recording || crop || screenshot) ||
     !$('source-picker').hidden;
   $('assignment-options').disabled = busy;
+  $('assignment-match').disabled = busy || sessionBusy;
+  $('assignment-match').hidden = !assignmentMatch || Boolean($('assignment-options').value);
   $('choose-assignment').disabled = busy || !$('assignment-options').value;
   $('cancel-assignment').disabled = busy;
   $('remove-assignment').disabled = busy;
@@ -217,6 +220,10 @@ function fillAssignmentOptions(select, assignments, sessionView) {
   });
 
   const title = normalize(sessionView?.title);
+  const exact = title && ['next', 'running', 'paused'].includes(sessionView.kind) &&
+    !sessionView.error && !sessionView.signIn ? matches.filter(item => normalize(item.title) === title) : [];
+  assignmentMatch = exact.length === 1 ? exact[0] : null;
+  $('assignment-match-title').textContent = assignmentMatch?.title || '';
   if (title) matches.sort((a, b) => Number(normalize(b.title) === title) - Number(normalize(a.title) === title));
 
   const placeholder = new Option('Select an assignment', '');
@@ -244,7 +251,14 @@ function assignmentDetails(item) {
   return [item.course, due].filter(Boolean).join(' · ');
 }
 
+function clearAssignmentMatch() {
+  assignmentMatch = null;
+  $('assignment-match-title').textContent = '';
+  $('assignment-match').hidden = true;
+}
+
 function closeAssignmentPicker() {
+  clearAssignmentMatch();
   $('assignment-options').replaceChildren();
   $('assignment-picker').hidden = true;
   $('open-assignments').setAttribute('aria-expanded', 'false');
@@ -259,6 +273,7 @@ function studyStatus(message = '', error = false) {
 }
 
 function updateStudyControls() {
+  $('assignment-match').disabled = busy || sessionBusy;
   studySection.setAttribute('aria-busy', String(sessionBusy));
   for (const id of ['refresh-session', 'retry-session', 'start-study', 'open-active', 'pause-study',
     'finish-study', 'complete-study', 'end-study', 'cancel-finish', 'study-sign-in', 'open-study-planner',
@@ -514,6 +529,8 @@ function setAgendaOpen(open) {
 }
 
 function showSession(plan) {
+  if (assignmentMatch && ['sessionId', 'title', 'course', 'kind', 'date', 'time'].some(key =>
+    plan[key] !== sessionView?.[key])) clearAssignmentMatch();
   if (suggestedQuestion &&
       (plan.sessionId !== suggestedQuestion.sessionId || plan.title !== suggestedQuestion.title)) {
     if (question.value === suggestedQuestion.draft) {
@@ -1139,6 +1156,25 @@ $('open-assignments').addEventListener('click', async event => {
   if (!$('assignment-picker').hidden) $('assignment-options').focus();
 });
 $('assignment-options').addEventListener('change', updateControls);
+$('assignment-match').addEventListener('click', async event => {
+  if (!event.isTrusted || !assignmentMatch || busy || sessionBusy || $('assignment-match').hidden) return;
+  const selected = assignmentMatch;
+  let openReader = false;
+  await run(async () => {
+    const result = await assistant.chooseAssignment(selected.selection);
+    if (result.error) { showProblem(result); return; }
+    if (selected !== assignmentMatch) {
+      await assistant.clearAssignment();
+      closeAssignmentPicker();
+      feedback('Your session changed. Reopen Canvas to refresh the list.');
+      return;
+    }
+    showAssignment(result.assignment);
+    closeAssignmentPicker();
+    openReader = true;
+  });
+  if (openReader) void openMaterials();
+});
 $('choose-assignment').addEventListener('click', event => {
   if (!event.isTrusted || $('choose-assignment').disabled) return;
   run(async () => {
@@ -1601,8 +1637,11 @@ function setupMaterials() {
   let generation = 0;
   let excerpt = '';
 
-  $('assignment-materials').addEventListener('click', async event => {
-    if (!event.isTrusted || busy || !assignment || dialog.open) return;
+  $('assignment-materials').addEventListener('click', event => {
+    if (event.isTrusted) void openMaterials();
+  });
+  async function openMaterials() {
+    if (busy || !assignment || dialog.open) return;
     const selected = assignment;
     const current = ++generation;
     title.textContent = selected.title;
@@ -1622,7 +1661,7 @@ function setupMaterials() {
     status.textContent = (result.skippedCount ? `${result.skippedCount} ${result.skippedCount === 1 ? 'file was' : 'files were'} skipped. ` : '') +
       (hintBtn.hidden ? 'Your draft is unchanged.' : 'Highlight a passage for a hint. You’ll review the question before sending.');
     body.focus({ preventScroll: true });
-  });
+  }
 
   document.addEventListener('selectionchange', () => {
     if (!dialog.open || body.hidden) return;
@@ -1653,5 +1692,6 @@ function setupMaterials() {
     hintBtn.disabled = false;
     hintBtn.textContent = 'Draft a hint request';
   });
+  return openMaterials;
 }
-setupMaterials();
+const openMaterials = setupMaterials();

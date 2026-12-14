@@ -28,6 +28,7 @@ const syntheticAssignmentScope = 'signed-synthetic-assignment-scope';
 let assignmentExpired = false;
 let pendingAssignmentList;
 let heldMaterials;
+let ambiguousMatch = false;
 let pendingAssignmentReply;
 const guard = [
   'import json, sys',
@@ -195,6 +196,7 @@ const server = http.createServer(async (req, res) => {
       { id: '823', course_id: '413', title: 'Synthetic <b>geometry</b>', course: 'Synthetic math',
         due_date: '2026-12-12', private_field: 'ignored' },
       { id: 'malformed', course_id: '413', title: 'Malformed assignment' },
+      ...(ambiguousMatch ? [{ id: '26', course_id: '98', title: 'Synthetic geometry review', course: 'Synthetic Algebra' }] : []),
       ...(process.argv.includes('--course-practice-only') ? [
         { id: '24', course_id: '98', title: 'Another exercise', course: 'Synthetic Algebra' },
         { id: '25', course_id: '98', title: 'Synthetic geometry review', course: 'synthetic   algebra' },
@@ -907,10 +909,29 @@ async function main() {
       await click(panel, '#choose-assignment');
       await until(() => shownControl(panel, 'assignment-selected'), 'topic chosen');
     };
-    await choose();
+    ambiguousMatch = true;
+    await click(panel, '#open-assignments');
+    await until(() => shownControl(panel, 'assignment-picker'), 'ambiguous choices');
+    assert.equal(await shownControl(panel, 'assignment-match'), false);
+    await click(panel, '#cancel-assignment');
+    ambiguousMatch = false;
+    await click(panel, '#open-assignments');
+    await until(() => shownControl(panel, 'assignment-match'), 'unique match');
+    assert.equal(await readText(panel, '#assignment-match-title'), 'Synthetic geometry review');
+    active = { id: 302, state: 'paused', title: 'Different session', planned_minutes: 15 };
+    await click(panel, '#refresh-session');
+    await until(async () => (await readText(panel, '#session-title')) === 'Different session', 'new session while picking');
+    assert.equal(await shownControl(panel, 'assignment-match'), false);
+    await click(panel, '#cancel-assignment');
+    active = null;
+    await click(panel, '#refresh-session');
+    await until(async () => (await readText(panel, '#session-label')) === 'Up next', 'restore upcoming block');
+    await click(panel, '#open-assignments');
+    await until(() => shownControl(panel, 'assignment-match'), 'restored match');
+    await captureForReview(panel, 'study-match.png');
     const draft = () => script(panel, 'document.querySelector("#question").value');
     heldMaterials = {};
-    await click(panel, '#assignment-materials');
+    await click(panel, '#assignment-match');
     await until(() => heldMaterials.started, 'pending material lookup');
     await click(panel, '#materials-close');
     try {
