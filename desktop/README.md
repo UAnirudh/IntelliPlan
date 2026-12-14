@@ -61,6 +61,22 @@ notes** to keep the source sentence in your account. Revisit it under **Review
 notes** and manage or delete it in Settings. Saving requires Learning notes to
 be enabled and permitted by your school. Your attempt and score stay local.
 
+### Spaced review
+
+Finish a **Review notes** round and choose **Schedule next review** to send
+the reviewed note IDs and whether each needed another try. Typed answers
+stay in the window. Closing the round without saving leaves dates unchanged.
+Each note stores only its current interval and next review date. Retried
+notes return the next UTC day. A first successful recall starts at three days.
+Successful reviews on or after the due date advance to seven, fourteen and
+then thirty days. Early practice never lengthens the interval.
+
+When you open review, Plani starts with due notes in your current topic,
+or due notes across subjects if no topic matches. **Include all** opens
+the rest. These dates order practice inside Plani and create no calendar
+events or notifications. In **Learning notes**, you can inspect and clear
+a schedule. Editing or deleting a note also clears its schedule.
+
 ### Browser companion integration
 
 The compact Study Bar shows a cloud icon and the last saved time when the

@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld('studyAssistant', {
   closeMaterials: () => call('close-materials'),
   clearAssignment: () => call('clear-assignment'),
   reviewNotes: () => call('review-notes'),
+  scheduleReview: grades => call('schedule-review', grades),
   revealNote: selection => call('reveal-note', selection),
   closeNotes: () => call('close-notes'),
   manageNotes: () => call('manage-notes'),

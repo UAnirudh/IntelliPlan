@@ -62,6 +62,14 @@
         <h3>{{ note.title }}</h3>
         <p class="learning-note-meta">{{ note_kinds[note.kind] }} <span aria-hidden="true">·</span>
           <time datetime="{{ note.updated_at }}">{{ note.updated_at[:10] }}</time></p>
+        {% if note.review is defined %}
+          <p>Next review on {{ note.review.due }} (UTC) · {{ note.review.days }}-day interval. Editing resets this schedule.</p>
+          <form method="post" action="{{ url_for('.manage') }}">
+            <input type="hidden" name="proof" value="{{ proof }}">
+            <input type="hidden" name="note_id" value="{{ note.id }}">
+            <button class="btn-secondary" type="submit" name="action" value="reset_review">Clear review schedule</button>
+          </form>
+        {% endif %}
         <p class="learning-note-text">{{ note.text }}</p>
         {% if can_write and notes.enabled %}
           <details>

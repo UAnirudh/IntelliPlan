@@ -935,7 +935,7 @@ function makeStudyAssistant({
   localHandler('review-notes', async state => {
     if (!state.window.isFocused()) return { enabled: false, items: [] };
 
-    const deck = { choices: new Map(), proof: null };
+    const deck = { choices: new Map(), revealed: new Set(), proof: null };
     state.deck = deck;
 
     const response = await api(state, '/api/learning-notes/review');
@@ -946,6 +946,9 @@ function makeStudyAssistant({
         !proof || proof.length > 256) return { enabled: false, items: [] };
 
     deck.proof = proof;
+    if (typeof response.schedule_proof === 'string' && response.schedule_proof.length <= 256) {
+      deck.scheduleProof = response.schedule_proof;
+    }
 
     if (state.lifecycle.signal.aborted || state.deck !== deck) return { cancelled: true };
 
@@ -957,11 +960,12 @@ function makeStudyAssistant({
       sanitizedItems.push({
         selection: id,
         title: text(item.title, 240),
+        daysUntilReview: Number.isInteger(item.days_until_review) ? item.days_until_review : null,
         kind: text(item.kind, 16)
       });
     }
 
-    return { enabled: true, items: sanitizedItems };
+    return { enabled: true, items: sanitizedItems, canSchedule: Boolean(deck.scheduleProof) };
   });
 
   localHandler('reveal-note', async (state, selection) => {
@@ -981,7 +985,33 @@ function makeStudyAssistant({
     if (state.lifecycle.signal.aborted || state.deck !== deck) return { cancelled: true };
     if (typeof response.text !== 'string' || !response.text) return { error: 'This note is no longer available.' };
 
+    deck.revealed.add(selection);
     return { text: text(response.text, 3200) };
+  });
+
+  localHandler('schedule-review', async (state, input) => {
+    const deck = state.deck;
+    if (!state.window.isFocused() || !deck?.scheduleProof || !Array.isArray(input) ||
+        !input.length || input.length > deck.choices.size) return { saved: false };
+
+    const seen = new Set();
+    const grades = [];
+    for (const item of input) {
+      if (!deck.revealed.has(item?.selection) || seen.has(item.selection) ||
+          typeof item.again !== 'boolean') return { saved: false };
+      seen.add(item.selection);
+      grades.push({ id: deck.choices.get(item.selection), again: item.again });
+    }
+
+    const proof = deck.scheduleProof;
+    deck.scheduleProof = null;
+    const result = await api(state, '/api/learning-notes/review/schedule', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ proof, grades })
+    });
+    if (state.deck !== deck || state.lifecycle.signal.aborted) return { cancelled: true };
+    return { saved: result.saved === true };
   });
 
   localHandler('close-notes', state => {

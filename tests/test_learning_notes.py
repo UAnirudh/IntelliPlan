@@ -243,3 +243,51 @@ def test_quiz_card_respects_account_policy_and_concurrent_edits(account_app, mon
     monkeypatch.setattr(type(repo), 'replace_learning_notes', lambda *args: False)
     assert browser.post('/test-card').status_code == 409
     assert not json.loads(repo.learning_notes(owner.id))['items']
+
+
+def test_review_schedule_is_optional_scoped_and_resettable(account_app, monkeypatch):
+    app, repo, (owner, _), (browser, other), permitted = clients(account_app, monkeypatch)
+    path = '/api/learning-notes/review'
+    url = path + '/schedule'
+    post(browser, 'enable')
+    post(other, 'enable')
+    for title in ('Solar', 'Light'):
+        post(browser, 'create', title=title, kind='concept', text='Energy')
+    data = browser.get(path).json
+    grades = [{'id': item['id'], 'again': i == 0} for i, item in enumerate(data['items'])]
+    payload = {'proof': data['schedule_proof'], 'grades': grades}
+    assert app.test_client().post(url, json=payload).status_code == 401
+    assert other.post(url, json=payload).status_code == 409
+    assert browser.post(url, json=dict(payload, proof=data['proof'])).status_code == 409
+    for invalid in ([], grades * 2, [dict(grades[0], again=1)], [dict(grades[0], attempt='private')],
+                    [dict(grades[0], id='missing')], [grades[0]] * 2):
+        assert browser.post(url, json=dict(payload, grades=invalid)).status_code == 400
+    permitted['notes'] = False
+    assert browser.post(url, json=payload).status_code == 403
+    permitted['notes'] = True
+    assert 'review' not in repo.learning_notes(owner.id)
+    response = browser.post(url, json=payload)
+    assert response.status_code == 200 and response.json == {'saved': True}
+    assert response.headers['Cache-Control'] == 'private, no-store'
+    assert browser.post(url, json=payload).status_code == 409
+    assert [item['days_until_review'] for item in browser.get(path).json['items']] == [1, 3]
+    assert 'again' not in repo.learning_notes(owner.id)
+    assert 'Clear review schedule' in browser.get(PATH).get_data(as_text=True)
+    post(browser, 'reset_review', note_id=grades[0]['id'])
+    post(browser, 'edit', note_id=grades[1]['id'], title='Edited', kind='topic', text='Changed')
+    assert all('days_until_review' not in item for item in browser.get(path).json['items'])
+
+
+def test_review_intervals_reward_spaced_recall_only():
+    from datetime import date, timedelta
+    today = date(2026, 1, 1)
+    items = [{'id': 'a'}]
+    grades = [{'id': 'a', 'again': False}]
+    for days in (3, 7, 14, 30, 30):
+        learning_notes._apply_review_schedule(items, grades, today)
+        learning_notes._apply_review_schedule(items, grades, today)
+        today += timedelta(days=days)
+        assert items[0]['review'] == {'days': days, 'due': today.isoformat()}
+    grades[0]['again'] = True
+    learning_notes._apply_review_schedule(items, grades, today)
+    assert items[0]['review']['days'] == 1

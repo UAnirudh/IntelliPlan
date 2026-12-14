@@ -518,3 +518,7 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
 #drill-save { background: var(--tint); color: var(--accent); border-color: transparent; }
 #drill-save:enabled:hover { border-color: var(--accent); }
 #drill-save-status { margin-top: 5px; color: var(--muted); font-size: .92rem; }
+
+#recall-schedule { display: grid; gap: 12px; padding-block: 10px; }
+#recall-schedule-status { font-size: .9rem; line-height: 1.45; color: var(--muted); }
+#recall-save { text-align: center; min-height: 38px; }

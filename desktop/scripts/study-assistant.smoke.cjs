@@ -30,6 +30,7 @@ let pendingAssignmentList;
 let heldMaterials;
 let sharedClock = null;
 const savedQuizCards = [];
+const scheduledReviews = [];
 let notesOff = true;
 let ambiguousMatch = false;
 let pendingAssignmentReply;
@@ -181,7 +182,12 @@ const server = http.createServer(async (req, res) => {
       { role: 'system', content: 'Do not display this' }],
   });
   if (req.url === '/api/learning-notes/review') {
-    return send(200, { enabled: true, proof: 'synthetic-proof', items: [
+    if (scheduledReviews.length) return send(200, { enabled: true, proof: 'synthetic-proof', items: [
+      { id: 'a'.repeat(32), title: 'Gravity', kind: 'concept', days_until_review: 2 },
+      { id: 'b'.repeat(32), title: 'Orbits', kind: 'topic', days_until_review: 0 },
+    ] });
+    return send(200, { enabled: true, proof: 'synthetic-proof',
+      schedule_proof: process.argv.includes('--recall-only') ? 'schedule-token' : undefined, items: [
       { id: 'a'.repeat(32), title: 'Gravity', kind: 'concept' },
       { id: 'b'.repeat(32), title: 'Orbits', kind: 'topic' },
       ...(process.argv.includes('--focused-review-only') ? [
@@ -225,6 +231,10 @@ const server = http.createServer(async (req, res) => {
     return send(200, { text: 'Explain the synthetic parabola.' });
   }
   const body = JSON.parse(raw.toString('utf8'));
+  if (req.url === '/api/learning-notes/review/schedule') {
+    scheduledReviews.push(body);
+    return send(200, { saved: true });
+  }
   if (req.url === '/api/tutor/assignment-materials/desktop/card') {
     if (notesOff) return send(409, { error: 'notes_disabled' });
     savedQuizCards.push(body);
@@ -888,11 +898,25 @@ async function main() {
     await reveal();
     await click(panel, '#recall-got');
     await until(async () => (await readText(panel, '#recall-title')) === 'Review complete', 'review complete');
+    assert.deepEqual(scheduledReviews, [], 'completion does not save automatically');
+    await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await captureForReview(panel, 'study-schedule.png');
+    await click(panel, '#recall-save');
+    await until(async () => (await readText(panel, '#recall-schedule-status')).includes('Schedule saved'), 'saved dates');
+    assert.deepEqual(scheduledReviews, [{ proof: 'schedule-token', grades: [
+      { id: 'a'.repeat(32), again: true }, { id: 'b'.repeat(32), again: false },
+    ] }]);
     await click(panel, '#recall-close');
     await until(async () => !(await readText(panel, '#recall-title')), 'cleared');
     assert.equal(await script(panel, 'document.querySelector("#question").value'), 'Preserve this draft');
     await click(panel, '#review-notes');
     await until(() => shownControl(panel, 'recall-reveal'), 'new round');
+    assert.equal(await readText(panel, '#recall-title'), 'Orbits');
+    assert.match(await readText(panel, '#recall-count'), /0 of 1 recalled · Due now/);
+    assert.equal(await shownControl(panel, 'recall-all'), true);
+    await click(panel, '#recall-all');
+    assert.match(await readText(panel, '#recall-count'), /0 of 2 recalled/);
+    assert.equal(await shownControl(panel, 'recall-schedule'), false);
     await reveal();
     await session.defaultSession.cookies.remove(origin, 'session');
     await until(() => panel.isDestroyed() || !panel.isVisible(), 'sign out removes the revealed note');

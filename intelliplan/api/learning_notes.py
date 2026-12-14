@@ -1,5 +1,5 @@
 """Account-owned notes that are explicitly saved by the student."""
-from datetime import timezone
+from datetime import date, timedelta, timezone
 import hmac
 import json
 import re
@@ -29,6 +29,39 @@ BODY_MAX = 1600
 DOCUMENT_MAX_BYTES = 160_000
 
 
+REVIEW_INTERVALS = {1: 3, 3: 7, 7: 14, 14: 30, 30: 30}
+
+
+def _schedule_signer():
+    return URLSafeTimedSerializer(current_app.secret_key, salt='learning-notes-schedule-v1')
+
+
+def _apply_review_schedule(items, grades, today):
+    by_id = {item['id']: item for item in items}
+    if not isinstance(grades, list) or not 1 <= len(grades) <= len(items):
+        raise ValueError('Invalid review size')
+    seen = set()
+    for grade in grades:
+        if (not isinstance(grade, dict) or set(grade) != {'id', 'again'}
+                or not isinstance(grade['id'], str) or grade['id'] not in by_id
+                or grade['id'] in seen or type(grade['again']) is not bool):
+            raise ValueError('Invalid review')
+        seen.add(grade['id'])
+
+    for grade in grades:
+        item = by_id[grade['id']]
+        review = item.get('review')
+        if grade['again']:
+            days = 1
+        elif not review:
+            days = 3
+        elif date.fromisoformat(review['due']) > today:
+            continue  # Early practice cannot accelerate a card through the intervals.
+        else:
+            days = REVIEW_INTERVALS[review['days']]
+        item['review'] = {'days': days, 'due': (today + timedelta(days=days)).isoformat()}
+
+
 def _plain_field(value, limit):
     return (isinstance(value, str) and 1 <= len(value.strip()) <= limit and len(value) <= limit
             and all(ord(char) >= 32 or char in '\t\n\r' for char in value))
@@ -47,13 +80,20 @@ def _checked_notes(raw):
         raise ValueError('Invalid saved notes document')
     seen = set()
     for item in data['items']:
-        if (not isinstance(item, dict) or set(item) != {'id', 'title', 'text', 'kind', 'updated_at'}
+        if (not isinstance(item, dict) or set(item) - {'review'} != {'id', 'title', 'text', 'kind', 'updated_at'}
                 or not isinstance(item['id'], str) or not re.fullmatch(r'[0-9a-f]{32}', item['id'])
                 or item['id'] in seen or not _plain_field(item['title'], TITLE_MAX)
                 or not _plain_field(item['text'], BODY_MAX) or not isinstance(item['kind'], str)
                 or item['kind'] not in NOTE_KINDS or not isinstance(item['updated_at'], str)
                 or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00', item['updated_at'])):
             raise ValueError('Invalid saved note')
+        if 'review' in item:
+            review = item['review']
+            if (not isinstance(review, dict) or set(review) != {'days', 'due'}
+                    or type(review['days']) is not int or review['days'] not in REVIEW_INTERVALS
+                    or not isinstance(review['due'], str)
+                    or date.fromisoformat(review['due']).isoformat() != review['due']):
+                raise ValueError('Invalid review schedule')
         seen.add(item['id'])
     return data
 
@@ -109,6 +149,9 @@ def _mutate(notes, form):
         return
     note_id = form.get('note_id')
     existing = next((note for note in notes['items'] if note['id'] == note_id), None)
+    if action == 'reset_review' and existing is not None:
+        existing.pop('review', None)
+        return
     if action == 'delete' and existing is not None:
         notes['items'].remove(existing)
         return
@@ -127,6 +170,7 @@ def _mutate(notes, form):
     item = {'title': title, 'text': text, 'kind': kind,
             'updated_at': utcnow().replace(tzinfo=timezone.utc).isoformat(timespec='seconds')}
     if existing is not None and action == 'edit':
+        existing.pop('review', None)
         existing.update(item)
     else:
         notes['items'].insert(0, {'id': uuid4().hex, **item})
@@ -220,7 +264,12 @@ def review_notes():
     note_id = request.args.get('note_id')
     if note_id is None:
         items = [{key: note[key] for key in ('id', 'title', 'kind')} for note in saved['items']]
-        return reply({'enabled': True, 'proof': signer.dumps(expected), 'items': items})
+        today = utcnow().date()
+        for item, note in zip(items, saved['items']):
+            if 'review' in note:
+                item['days_until_review'] = (date.fromisoformat(note['review']['due']) - today).days
+        return reply({'enabled': True, 'proof': signer.dumps(expected), 'items': items,
+                      'schedule_proof': _schedule_signer().dumps(expected)})
 
     token = request.headers.get('X-Review-Proof', '')
     try:
@@ -233,6 +282,78 @@ def review_notes():
         if note['id'] == note_id:
             return reply({key: note[key] for key in ('title', 'kind', 'text')})
     return reply({'error': 'not_found'}, 404)
+
+
+@learning_notes_bp.post('/api/learning-notes/review/schedule')
+def save_review_schedule():
+    def reply(payload, status=200):
+        return payload, status, {'Cache-Control': 'private, no-store'}
+
+    request.max_content_length = 8192
+    if not current_user.is_authenticated:
+        return reply({}, status=401)
+
+    repository = accounts()
+    account = repository.get(current_user.id)
+    if not account or not _session_active(account):
+        return reply({}, status=401)
+
+    policy_decision = policy.decision(account, 'memories')[0]
+    if not policy_decision:
+        return reply({}, status=403)
+
+    data = request.get_json(silent=True)
+    try:
+        raw = repository.learning_notes(account.id)
+        saved = _checked_notes(raw)
+        if not saved['enabled']:
+            return reply({}, status=400)
+
+        if not isinstance(data, dict) or set(data) != {'proof', 'grades'}:
+            return reply({}, 400)
+        proof = data.get('proof')
+        grades = data.get('grades', [])
+
+        if not isinstance(proof, str) or not proof.isascii() or not 0 < len(proof) <= 256:
+            return reply({}, status=400)
+
+        try:
+            payload = _schedule_signer().loads(proof, max_age=3600)
+        except BadData:
+            return reply({}, status=409)
+
+        expected_proof = _proof(account, raw)
+        if not isinstance(payload, str) or not hmac.compare_digest(payload, expected_proof):
+            return reply({}, status=409)
+
+        try:
+            _apply_review_schedule(saved['items'], grades, utcnow().date())
+        except ValueError:
+            return reply({}, status=400)
+
+        saved['revision'] = uuid4().hex
+        value = json.dumps(saved, ensure_ascii=False, separators=(',', ':'))
+
+        if len(value.encode()) > DOCUMENT_MAX_BYTES:
+            return reply({}, status=400)
+
+        if not _session_active(account):
+            return reply({}, status=409)
+
+        changed = repository.replace_learning_notes(
+            account.id,
+            int(account.session_epoch or 0),
+            raw,
+            value
+        )
+
+        if not changed:
+            return reply({}, status=409)
+
+        return reply({'saved': True})
+
+    except Exception as e:
+        return _unavailable(e)
 
 
 def save_quiz_card(before, answer, after):

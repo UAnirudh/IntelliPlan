@@ -1549,10 +1549,16 @@ function setupRecall() {
   const attempt = $('recall-attempt');
   const focus = $('recall-focus');
   const includeAll = $('recall-all');
+  const schedule = $('recall-schedule');
+  const saveReview = $('recall-save');
+  const scheduleStatus = $('recall-schedule-status');
+  const grades = new Map();
+  let canSchedule = false;
   let round;
   let generation = 0;
 
   function message(title, body) {
+    schedule.hidden = true;
     titleEl.textContent = title;
     bodyEl.textContent = body;
     actionsEl.hidden = revealBtn.hidden = scratch.hidden = true;
@@ -1574,12 +1580,20 @@ function setupRecall() {
     if (!round.remaining) {
       const retryCount = round.retries;
       message('Review complete', retryCount
-        ? `You came back to ${retryCount} ${retryCount === 1 ? 'note' : 'notes'} and recalled them all.`
+        ? retryCount === 1 ? 'You recalled the tricky card on a later try.' : `You came back to ${retryCount} cards and recalled them all.`
         : 'You recalled every note in this round.');
-      (round.omitted ? includeAll : closeBtn).focus();
+      if (canSchedule) {
+        schedule.hidden = saveReview.hidden = saveReview.disabled = false;
+        scheduleStatus.textContent = 'Save dates and intervals to Learning notes. Cards you retry are due the next UTC day. Typed answers stay here.';
+      }
+      (round.omitted ? includeAll : canSchedule ? saveReview : closeBtn).focus();
       return;
     }
     const item = round.current();
+    if (Number.isInteger(item.daysUntilReview)) {
+      const days = item.daysUntilReview;
+      countEl.textContent += days <= 0 ? ' · Due now' : days === 1 ? ' · Due tomorrow' : ' · Due in ' + days + ' days';
+    }
     const prompts = {
       recap: 'What do you remember from this session?',
       practice: 'What would you practice next?',
@@ -1606,11 +1620,18 @@ function setupRecall() {
     } else if (!result.items.length) {
       message('Make your first card', 'Save a learning note with a question as the title and an answer in the note.');
     } else {
-      const matches = relatedNotes(result.items, sessionView);
-      round = makeReviewRound(result.items, matches);
+      canSchedule = result.canSchedule === true;
+      // Stable sort preserves topic relevance for cards with the same urgency.
+      const priority = item => item.daysUntilReview ?? 0.5;
+      const byDue = (a, b) => priority(a) - priority(b);
+      const matches = relatedNotes(result.items, sessionView).sort(byDue);
+      const ordered = result.items.sort(byDue);
+      const pool = matches.length ? matches : ordered;
+      const due = pool.filter(item => Number.isInteger(item.daysUntilReview) && item.daysUntilReview <= 0);
+      round = makeReviewRound(ordered, due.length ? due : matches);
       if (round.omitted) {
-        const context = sessionView.kind === 'next' ? 'Next up' : 'Studying';
-        $('recall-context').textContent = context + ' · ' + (sessionView.title || sessionView.course);
+        const context = due.length ? 'Due now' : sessionView.kind === 'next' ? 'Next up' : 'Studying';
+        $('recall-context').textContent = matches.length ? context + ' · ' + (sessionView.title || sessionView.course) : context;
         includeAll.textContent = 'Include all (' + result.items.length + ')';
       }
       renderNote();
@@ -1651,10 +1672,29 @@ function setupRecall() {
   for (const button of [againBtn, gotBtn]) {
     button.addEventListener('click', event => {
       if (!event.isTrusted || !dialog.open || actionsEl.hidden) return;
+      const { selection } = round.current();
+      grades.set(selection, button === againBtn || grades.get(selection) === true);
       round.grade(button === againBtn);
       renderNote();
     });
   }
+
+  saveReview.addEventListener('click', async event => {
+    if (!event.isTrusted || !dialog.open || !canSchedule || !round || round.remaining || schedule.hidden) return;
+    const currentGen = generation;
+    canSchedule = false;
+    saveReview.disabled = includeAll.disabled = true;
+    scheduleStatus.textContent = 'Saving review dates…';
+    const entries = Array.from(grades, ([selection, again]) => ({ selection, again }));
+    const result = await assistant.scheduleReview(entries).catch(() => null);
+    if (!dialog.open || currentGen !== generation) return;
+    saveReview.hidden = true;
+    focus.hidden = true;
+    scheduleStatus.textContent = result?.saved
+      ? 'Schedule saved. Due cards appear first within your topic. Manage dates in Learning notes.'
+      : 'Could not confirm the schedule. Reopen review to check your dates.';
+    closeBtn.focus({ preventScroll: true });
+  });
 
   closeBtn.addEventListener('click', () => dialog.close());
   $('manage-notes').addEventListener('click', event => {
@@ -1666,6 +1706,9 @@ function setupRecall() {
     generation++;
     round = null;
     focus.hidden = true;
+    canSchedule = includeAll.disabled = false;
+    grades.clear();
+    scheduleStatus.textContent = '';
     $('recall-context').textContent = '';
     message('', '');
     countEl.textContent = '';
