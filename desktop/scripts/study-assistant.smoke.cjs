@@ -1941,6 +1941,51 @@ async function main() {
     assert.equal(await script(indicator, 'document.getElementById("ask-screen").disabled'), true);
     await writeDraft(indicator, 'How can I start solving this synthetic problem?');
     await enableSharing(indicator);
+    await script(indicator, `window.realTimer = window.setTimeout;
+      window.setTimeout = (callback, delay, ...args) => {
+        if (delay === 120000) { window.expireSelection = callback; return; }
+        return window.realTimer(callback, delay, ...args);
+      }; true;`);
+    await click(indicator, '#select-problem');
+    await script(indicator, 'window.setTimeout = window.realTimer; preview.focus()');
+    indicator.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Right' });
+    indicator.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Right' });
+    await until(() => script(indicator, 'bounds.left === 17'), 'keyboard crop movement');
+    await click(indicator, '#confirm-selection');
+    await script(indicator, 'window.expireSelection()');
+    assert.equal(await script(indicator, 'preview.width === 0 && frozen.width === 0 && $("ask-screen").disabled'), true);
+    await click(indicator, '#select-problem');
+    assert.equal(await script(indicator, '$("ask-screen").disabled'), true);
+    const draw = async steps => {
+      const box = await until(() => script(indicator, `(async () => {
+        const area = document.querySelector('#selection-preview');
+        area.scrollIntoView({ block: 'center' });
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const rect = area.getBoundingClientRect();
+        return document.elementFromPoint(rect.x + .75 * rect.width, rect.y + .5 * rect.height) === area
+          ? rect.toJSON() : null;
+      })()`), 'circle selection hit target');
+      for (let i = 0; i <= steps; i++) {
+        const angle = i * Math.PI / 10;
+        const point = { x: Math.round(box.x + box.width * (.28 + .25 * Math.cos(angle))),
+          y: Math.round(box.y + box.height * (.35 + .1 * Math.sin(angle))) };
+        indicator.webContents.sendInputEvent({ type: 'mouseMove', ...point });
+        if (!i || i === steps) indicator.webContents.sendInputEvent({
+          type: i ? 'mouseUp' : 'mouseDown', button: 'left', clickCount: 1, ...point });
+        await pause(24);
+      }
+    };
+    await draw(10);
+    assert.equal(await script(indicator, '$("confirm-selection").disabled'), true);
+    await draw(20);
+    await captureForReview(indicator, 'study-monitor-circle.png');
+    const fullSize = await script(indicator, '[frozen.width, frozen.height]');
+    await click(indicator, '#confirm-selection');
+    const selectedSize = await script(indicator, '[preview.width, preview.height]');
+    const expectedImage = await script(indicator, 'preview.toDataURL("image/jpeg", .82).split(",")[1]');
+    assert.ok(selectedSize[0] < fullSize[0] * .55 && selectedSize[1] < fullSize[1] * .5);
+    assert.equal(await script(indicator, 'frozen.width'), 0);
+    assert.equal(await readDraft(indicator), 'How can I start solving this synthetic problem?');
     await script(indicator, 'document.getElementById("screen-question").requestSubmit()');
     await script(indicator, 'document.getElementById("ask-screen").click()');
     assert.equal(monitoringFrames.length, 0, 'opting in and scripted send controls send nothing');
@@ -1958,6 +2003,10 @@ async function main() {
     assert.equal(monitoringFrames[0].question, 'How can I start solving this synthetic problem?');
     assert.equal(monitoringFrames[0].image_mime, 'image/jpeg');
     const frameSize = nativeImage.createFromBuffer(Buffer.from(monitoringFrames[0].image_b64, 'base64')).getSize();
+    assert.deepEqual([frameSize.width, frameSize.height], selectedSize);
+    assert.ok(monitoringFrames[0].image_b64 === expectedImage, 'only reviewed pixels submitted');
+    await click(indicator, '#clear-selection');
+    assert.equal(await script(indicator, 'preview.width'), 0);
     assert.ok(frameSize.width > 0 && frameSize.height > 0 && Math.max(frameSize.width, frameSize.height) <= 960);
     await selectGuide(indicator, 'simpler');
     await click(indicator, '#insert-screen-guide');
@@ -1980,8 +2029,10 @@ async function main() {
     await script(indicator, 'document.getElementById("ask-screen").focus()');
     indicator.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
     indicator.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
-    await until(() => shownControl(indicator, 'screen-reply'), 'editable follow-up response');
+    await until(() => monitoringFrames.length === 2 && shownControl(indicator, 'screen-reply'), 'editable follow-up response');
     assert.equal(monitoringFrames[1].question, editedFollowUp + '\n\n' + context);
+    const liveSize = nativeImage.createFromBuffer(Buffer.from(monitoringFrames[1].image_b64, 'base64')).getSize();
+    assert.deepEqual([liveSize.width, liveSize.height], fullSize);
     assert.deepEqual(Object.keys(monitoringFrames[1]).sort(), ['image_b64', 'image_mime', 'question', 'share_frame']);
     const heldReply = {};
     heldMonitoringReply = heldReply;

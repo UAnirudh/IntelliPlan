@@ -24,6 +24,108 @@ let asking = false;
 let lastTutorTurn;
 let insertedTutorPrompt;
 
+const preview = $('selection-preview');
+const frozen = document.createElement('canvas');
+let selectionMode = 'live';
+let selectionTimer;
+let bounds;
+let stroke;
+
+function clearSelection(mode = 'live') {
+  clearTimeout(selectionTimer);
+  frozen.width = frozen.height = preview.width = preview.height = 0;
+  bounds = stroke = null;
+  selectionMode = mode;
+  $('selection').hidden = mode === 'live';
+  preview.hidden = $('confirm-selection').hidden = mode !== 'editing';
+  $('selection-help').textContent = mode === 'expired' ? 'Snapshot expired. Circle again or choose the live window.' : '';
+}
+
+function redraw() {
+  paintSelection(preview, frozen, bounds, stroke?.points || []);
+  const rect = cropPixels(bounds, frozen.width, frozen.height);
+  $('confirm-selection').disabled = !rect;
+  $('selection-help').textContent = bounds && !rect ? 'Choose a smaller area at least 16 pixels wide and high.' :
+    'Circle one problem. The rectangle shows what will be shared. Arrows move it, Shift + arrows resize it.';
+}
+
+$('select-problem').addEventListener('click', event => {
+  if (!event.isTrusted || !stream || pending || asking || compact || cloudCapability !== 'available') return;
+  clearSelection('editing');
+  clearTip();
+  try {
+    drawCurrentFrame(frozen);
+    preview.width = frozen.width;
+    preview.height = frozen.height;
+    bounds = { left: 15, top: 25, right: 85, bottom: 75 };
+    redraw();
+    preview.focus();
+    selectionTimer = setTimeout(() => { clearSelection('expired'); controls(); }, 120000);
+  } catch {
+    clearSelection('expired');
+  }
+  controls();
+});
+
+function cursor(event) {
+  const rect = preview.getBoundingClientRect();
+  const clamp = n => Math.max(0, Math.min(100, n * 100));
+  return { x: clamp((event.clientX - rect.left) / rect.width), y: clamp((event.clientY - rect.top) / rect.height) };
+}
+
+preview.addEventListener('pointerdown', event => {
+  if (!event.isTrusted || event.button !== 0 || stroke || selectionMode !== 'editing') return;
+  preview.setPointerCapture(event.pointerId);
+  stroke = { id: event.pointerId, points: [cursor(event)] };
+  bounds = null;
+  redraw();
+});
+preview.addEventListener('pointermove', event => {
+  if (event.pointerId !== stroke?.id || stroke.points.length >= 1024) return;
+  stroke.points.push(cursor(event));
+  redraw();
+});
+preview.addEventListener('pointerup', event => {
+  if (event.pointerId !== stroke?.id) return;
+  stroke.points.push(cursor(event));
+  bounds = circleBounds(stroke.points);
+  stroke = null;
+  redraw();
+  if (!bounds) $('selection-help').textContent = 'Draw a closed loop around the problem to try again.';
+});
+preview.addEventListener('lostpointercapture', () => {
+  if (stroke) { stroke = null; redraw(); }
+});
+preview.addEventListener('keydown', event => {
+  if (selectionMode !== 'editing' || stroke || !event.key.startsWith('Arrow')) return;
+  event.preventDefault();
+  bounds = moveCrop(bounds || { left: 15, top: 25, right: 85, bottom: 75 }, event.key, event.shiftKey);
+  redraw();
+});
+
+$('confirm-selection').addEventListener('click', event => {
+  const rect = cropPixels(bounds, frozen.width, frozen.height);
+  if (!event.isTrusted || !rect || selectionMode !== 'editing' || asking) return;
+  preview.width = rect.width;
+  preview.height = rect.height;
+  preview.getContext('2d').drawImage(frozen, rect.x, rect.y, rect.width, rect.height, 0, 0, rect.width, rect.height);
+  frozen.width = frozen.height = 0;
+  selectionMode = 'selected';
+  $('confirm-selection').hidden = true;
+  $('selection-help').textContent = 'Only this frozen area will accompany your question. Expires two minutes after capture.';
+  if (!$('screen-draft').value.trim() && !$('screen-context').value.trim()) {
+    $('screen-draft').value = 'Guide me through this problem one step at a time. Ask what I have tried, then wait for my answer.';
+  }
+  controls();
+  $('screen-draft').focus();
+});
+$('clear-selection').addEventListener('click', event => {
+  if (!event.isTrusted || asking) return;
+  clearSelection();
+  controls();
+  $('select-problem').focus();
+});
+
 const retries = makeRetryDetector();
 const tips = $('retry-enabled');
 const offer = $('retry-offer');
@@ -78,7 +180,7 @@ function clearTip() {
 }
 
 function checkForTip(context, now) {
-  if (!tips.checked || !stream || pending || document.hidden || asking || checkingCloudConsent ||
+  if (selectionMode !== 'live' || !tips.checked || !stream || pending || document.hidden || asking || checkingCloudConsent ||
       $('screen-draft').value.trim() || $('screen-context').value.trim() || !$('screen-reply').hidden) {
     clearTip();
     return;
@@ -130,7 +232,13 @@ function controls() {
   $('start').textContent = paused ? 'Resume monitoring' : 'Start monitoring';
   $('pause').hidden = !pending && !capturing;
   $('stop').textContent = compact ? 'Stop' : capturing || pending || paused ? 'Stop monitoring' : 'Close';
-  $('ask-screen').disabled = !capturing || pending || !cloudAllowed || asking || !draft.trim() || tooLong;
+  const selected = selectionMode === 'selected';
+  $('select-problem').disabled = $('clear-selection').disabled = asking;
+  const sendLabel = selected ? 'Send question and selected area' :
+    selectionMode === 'live' ? 'Send question and live frame' : 'Choose an area before sending';
+  if ($('ask-screen').textContent !== sendLabel) $('ask-screen').textContent = sendLabel;
+  $('ask-screen').disabled = !capturing || pending || !cloudAllowed || asking || !draft.trim() || tooLong ||
+    (!selected && selectionMode !== 'live');
   $('screen-length-error').hidden = !tooLong;
   $('screen-guide').disabled = !capturing || pending || asking;
   $('insert-screen-guide').disabled = $('screen-guide').disabled || !$('screen-guide').value;
@@ -161,6 +269,7 @@ function clearTutorContext() {
 }
 
 function release() {
+  clearSelection();
   layoutRequest++;
   $('compact').disabled = false;
   if (compact) showLayout(false);
@@ -242,7 +351,10 @@ async function setCloudConsent(event) {
   cloudAllowed = asking = false;
   checkingCloudConsent = allowed;
   $('cloud-message').textContent = !allowed && wasAsking ? 'Sharing canceled. Groq may already have received the frame.' : '';
-  if (!allowed) clearTutorContext();
+  if (!allowed) {
+    clearTutorContext();
+    if (selectionMode !== 'live') clearSelection('expired');
+  }
   clearCloudReply();
   controls();
   try {
@@ -261,16 +373,22 @@ async function setCloudConsent(event) {
   }
 }
 
-function captureCloudFrame() {
+function drawCurrentFrame(upload) {
   const track = stream?.getVideoTracks()[0];
   if (track?.readyState !== 'live' || track.muted || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
       performance.now() - frameSampledAt > 3_500) throw new Error('Current screen frame unavailable');
-  const upload = document.createElement('canvas');
   const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
   upload.width = Math.max(1, Math.round(video.videoWidth * scale));
   upload.height = Math.max(1, Math.round(video.videoHeight * scale));
+  upload.getContext('2d').drawImage(video, 0, 0, upload.width, upload.height);
+}
+
+function captureCloudFrame() {
+  if (selectionMode === 'selected') return preview.toDataURL('image/jpeg', .82).slice('data:image/jpeg;base64,'.length);
+  if (selectionMode !== 'live') throw new Error('Choose an area first.');
+  const upload = document.createElement('canvas');
   try {
-    upload.getContext('2d').drawImage(video, 0, 0, upload.width, upload.height);
+    drawCurrentFrame(upload);
     return upload.toDataURL('image/jpeg', .82).slice('data:image/jpeg;base64,'.length);
   } finally {
     upload.width = upload.height = 0;

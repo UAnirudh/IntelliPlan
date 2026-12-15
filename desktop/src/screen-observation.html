@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="screen-observation.css">
   <script src="screen-tutor-prompts.js" defer></script>
   <script src="screen-retry.js" defer></script>
+  <script src="screen-selection.js" defer></script>
   <script src="screen-observation-renderer.js" defer></script>
 </head>
 <body>
@@ -50,7 +51,16 @@
     <p id="cloud-unavailable" class="muted" role="status" hidden></p>
     <section id="screen-tutor" aria-labelledby="screen-tutor-title" hidden>
       <h2 id="screen-tutor-title">Ask about your screen</h2>
-      <p id="cloud-disclosure">Each question you send includes one current frame from the selected source. IntelliPlan uses Groq to process the question and frame. Groq’s retention period is unverified here. Turn off sharing or pause to cancel, though a frame already received may still be processed.</p>
+      <button id="select-problem" type="button">Circle a problem</button>
+      <section id="selection" hidden>
+        <p id="selection-help" role="status"></p>
+        <canvas id="selection-preview" tabindex="0" aria-label="Frozen problem selection" aria-describedby="selection-help"></canvas>
+        <div class="actions">
+          <button id="confirm-selection" type="button">Use this area</button>
+          <button id="clear-selection" type="button">Use live window</button>
+        </div>
+      </section>
+      <p id="cloud-disclosure">Sending includes the selected snapshot or, in live mode, one current window frame. IntelliPlan uses Groq to process the question and image. Groq’s retention period is unverified here. Turn off sharing or pause to cancel, though an image already received may still be processed.</p>
       <label class="consent"><input id="cloud-consent" type="checkbox" aria-describedby="cloud-disclosure cloud-status"> Allow cloud sharing for this monitoring session</label>
       <p class="muted">Pause, Stop or a source change resets this permission.</p>
       <form id="screen-question">

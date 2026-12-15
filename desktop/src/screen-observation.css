@@ -73,3 +73,11 @@ select { max-width: 100%; min-width: 0; }
 #retry-dismiss { background: transparent; }
 body:has(#retry-settings:not([hidden])) :is(#scope, #scope + p, label[for="source"], #source, #source + .actions) { display: none; }
 #message { overflow-wrap: anywhere; }
+#selection { display: grid; gap: 9px; min-width: 0; }
+#selection-preview { display: block; width: 100%; touch-action: none; border-radius: 6px; }
+#selection-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#selection:has(#confirm-selection:not([hidden])) canvas { cursor: crosshair; }
+#selection-help { color: var(--muted); }
+#confirm-selection:enabled { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+#select-problem { color: var(--accent); background: var(--tint); font-weight: 600; }
+#screen-tutor, #screen-question { min-width: 0; grid-template-columns: minmax(0, 1fr); }

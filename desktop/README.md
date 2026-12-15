@@ -107,6 +107,21 @@ recalled everything on the first try, **Draft a new challenge** covers the
 whole round. These actions appear when the composer is empty. Your guesses
 and scores stay out of the draft. Review it before choosing **Send**.
 
+### Circle a problem during Windows monitoring
+
+When screen tutoring is available for a selected window, **Circle a problem**
+freezes one snapshot locally. Draw a loop or use the arrow keys to move the
+rectangle. Shift and an arrow resize it. **Use this area** discards the full
+snapshot and shows the exact crop. An empty question gets a step-by-step
+prompt that you can edit. Existing drafts stay intact.
+
+With sharing enabled, **Send question and selected area** includes the same
+frozen crop in follow-ups until you change modes. **Use live window** returns
+to sending a fresh window frame. The snapshot expires after two minutes.
+After expiry, choose a new area or return to live mode before sending again.
+Monitoring continues locally while selecting. Pause stops it and clears the
+snapshot and sharing permission.
+
 ### Compact screen monitoring on Windows
 
 While monitoring is active, choose **Compact** to keep a movable strip

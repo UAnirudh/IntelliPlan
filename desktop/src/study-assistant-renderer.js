@@ -772,50 +772,6 @@ function updateCrop() {
   showImageSize(width, height, true);
 }
 
-function circleBounds(points) {
-  if (!Array.isArray(points) || points.length < 6) return null;
-
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  let sumArea = 0;
-
-  for (let i = 0; i < points.length; i++) {
-    const p1 = points[i];
-    const p2 = points[(i + 1) % points.length];
-
-    if (!Number.isFinite(p1?.x) || !Number.isFinite(p1?.y) ||
-        p1.x < 0 || p1.x > 100 || p1.y < 0 || p1.y > 100 || !p2) return null;
-
-    minX = Math.min(minX, p1.x);
-    minY = Math.min(minY, p1.y);
-    maxX = Math.max(maxX, p1.x);
-    maxY = Math.max(maxY, p1.y);
-
-    sumArea += (p1.x * p2.y) - (p2.x * p1.y);
-  }
-
-  const area = Math.abs(sumArea) / 2;
-  const width = maxX - minX;
-  const height = maxY - minY;
-  const bboxArea = width * height;
-
-  if (width < 4 || height < 4) return null;
-  if (bboxArea === 0 || area < (bboxArea * 0.3)) return null;
-
-  const maxDim = Math.max(width, height);
-  const first = points[0];
-  const last = points[points.length - 1];
-  const gap = Math.hypot(first.x - last.x, first.y - last.y);
-
-  if (gap > (maxDim * 0.45)) return null;
-
-  return {
-    left: minX,
-    top: minY,
-    right: maxX,
-    bottom: maxY
-  };
-}
-
 function setCropMode(enabled, circle = false) {
   circling = enabled && circle;
   document.body.classList.toggle('cropping', enabled);
