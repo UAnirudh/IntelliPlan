@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { makeStudyOffers, setStudyOfferMode } = require('../src/study-offers');
+const { prioritizeOffer, makeStudyOffers, setStudyOfferMode } = require('../src/study-offers');
 
 const scope = 'a'.repeat(64);
 const revision = 'b'.repeat(64);
@@ -115,4 +115,17 @@ test('stale revisions, account changes and canceled requests cannot open a revie
   await reading;
   assert.equal(restarted.showingInBar(), false);
   assert.deepEqual(state.reviews, []);
+});
+
+test('an offer beyond the short agenda is included without altering the schedule', () => {
+  const study = { kind: 'study', id: candidate.block, label: '9 AM', reviewable: true };
+  const other = { kind: 'class', id: candidate.block };
+  const data = { date: candidate.date, plan_revision: revision, items: [other, other, study] };
+  assert.deepEqual(prioritizeOffer(data, candidate, 2), [other, study, other]);
+  assert.deepEqual(data.items, [other, other, study]);
+  for (const changes of [{ date: '2026-12-12' }, { plan_revision: scope }, { items: [] },
+    { items: [study, study] }, { items: [{ ...study, done: true }] },
+    { items: [{ ...study, reviewable: false }] }, { items: [{ ...study, label: ' ' }] }]) {
+    assert.equal(prioritizeOffer({ ...data, ...changes }, candidate, 2), null);
+  }
 });

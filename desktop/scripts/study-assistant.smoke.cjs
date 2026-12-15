@@ -225,6 +225,9 @@ const server = http.createServer(async (req, res) => {
       { id: '823', course_id: '413', title: 'Synthetic <b>geometry</b>', course: 'Synthetic math',
         due_date: '2026-12-12', private_field: 'ignored' },
       { id: 'malformed', course_id: '413', title: 'Malformed assignment' },
+      ...(process.argv.includes('--study-offers-only') ? [
+        { id: '25', course_id: '98', title: selectedStudy.title, course: selectedStudy.course },
+      ] : []),
       ...(ambiguousMatch ? [{ id: '26', course_id: '98', title: 'Synthetic geometry review', course: 'Synthetic Algebra' }] : []),
       ...(process.argv.includes('--course-practice-only') ? [
         { id: '24', course_id: '98', title: 'Another exercise', course: 'Synthetic Algebra' },
@@ -820,9 +823,13 @@ async function main() {
     readProactive: () => proactiveSetting,
     writeProactive: value => { proactiveSetting = value; return true; },
   });
-  if (process.argv.includes('--study-offers-only')) {
+  if (process.argv.includes('--study-offers-only') || process.argv.includes('--stale-offer-only')) {
     active = null;
-    studyOfferCandidate = { block: 'synthetic-offer', date: '2026-12-11', revision: agendaRevision,
+    supportsReviewedMove = supportsReviewedReschedule = true;
+    agendaState = 'ready';
+    selectedStudy.date = '2026-12-07';
+    agendaItems.push(...agendaItems.splice(2, 1));
+    studyOfferCandidate = { block: selectedStudy.block_id, date: selectedStudy.date, revision: agendaRevision,
       seconds_until: 180, seconds_remaining: 270 };
     proactiveSetting = { scope: studyOfferScope, mode: 'gentle' };
     assistant.setBar(true);
@@ -834,19 +841,56 @@ async function main() {
     assert.deepEqual(opened, []);
     await script(bar, 'document.getElementById("review-study-offer").click()');
     assert.deepEqual(opened, [], 'scripted click does not open the app');
+    if (process.argv.includes('--stale-offer-only')) {
+      currentAgendaRevision = '2'.repeat(64);
+      await click(bar, '#review-study-offer');
+      await until(() => readText(bar, '#agenda-status').then(status => status.includes('changed')).catch(() => false),
+        'changed schedule rejected');
+      assert.equal(await shownControl(bar, 'study-review'), false);
+      assert.deepEqual(studyWrites, []);
+      assert.deepEqual(assignmentReads, []);
+      assert.deepEqual(opened, []);
+      await click(bar, '#show-agenda');
+      await until(async () => (await readText(bar, '#session-label')) === 'Up next', 'return to regular plan');
+      assistant.suspend();
+      tray.destroy();
+      console.log('PASS changed reminder cannot select or start a replacement block');
+      return;
+    }
     await click(bar, '#review-study-offer');
-    await until(() => opened.length === 1, 'user review action');
-    assert.deepEqual(opened[0], { block: studyOfferCandidate.block, date: studyOfferCandidate.date,
-      revision: studyOfferCandidate.revision });
-    assert.equal(assistant.hasManagedSession(), false, 'the proactive offer does not start a session');
+    await until(() => script(bar, 'document.getElementById("study-review")?.hidden === false').catch(() => false),
+      'the bar becomes a review panel');
+    await script(bar, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await captureForReview(bar, 'study-offer-review.png');
+    assert.equal(await readText(bar, '#study-review-title'), selectedStudy.title);
+    assert.equal(opened.length, 0);
     assert.equal(active, null);
-    assert.equal(await shownControl(bar, 'review-study-offer'), false);
-    await assistant.checkScheduled();
-    assert.equal(await shownControl(bar, 'review-study-offer'), false);
+    assert.equal(studyWrites.length, 0);
+
+    await click(bar, '#begin-study-move');
+    await until(() => shownControl(bar, 'study-move'), 'reschedule available');
+    await click(bar, '#cancel-study-move');
+
+    assert.deepEqual(assignmentReads, []);
+    assert.equal(await script(bar, 'document.querySelector("#offer-canvas").checked'), false);
+    await click(bar, '#offer-canvas');
+    await click(bar, '#start-reviewed-study');
+    await until(() => assistant.hasManagedSession(), 'managed clock');
+    assert.equal(studyWrites[0].body.reviewed_block.block_id, selectedStudy.block_id);
+    assert.equal(studyWrites[0].body.reviewed_block.date, selectedStudy.date);
+    assert.equal(studyWrites[0].body.reviewed_block.revision, agendaRevision);
+
+    await until(() => shownControl(bar, 'tutor-panel'), 'tutor ready');
+    await until(() => shownControl(bar, 'assignment-match'), 'Canvas match offered');
+    assert.equal(await readText(bar, '#assignment-match-title'), selectedStudy.title);
+    assert.deepEqual(assignmentReads, ['GET']);
+    assert.equal(await readText(bar, '#session-title'), selectedStudy.title);
+    assert.equal(studyWrites.length, 1);
+    assert.deepEqual(opened, []);
     assistant.suspend();
     assert.equal(bar.isDestroyed(), true);
     tray.destroy();
-    console.log('PASS Study Bar shows a generic upcoming offer and only deliberate review opens the saved block');
+    console.log('PASS Study Bar reviews a next-day block beyond the agenda limit, then starts it directly on confirmation');
     return;
   }
   if (process.argv.includes('--assignment-tutor-only')) {

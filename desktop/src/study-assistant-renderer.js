@@ -125,7 +125,8 @@ function updateControls() {
   $('attachment').hidden = ['source-picker', 'snapshot-preview', 'voice-preview'].every(id => $(id).hidden);
   const needsRoom = Boolean(captureMessage || assignment) || choosingAssignment || !$('attachment').hidden ||
     $('empty-chat').hidden || !$('finish-confirmation').hidden || !agenda.hidden;
-  const nextLayout = crop ? 'crop' : needsRoom ? 'expanded' : sessionView?.managed ? 'session' : 'compact';
+  const shortReview = sessionView?.kind === 'reminder' && !agenda.hidden && $('study-move').hidden;
+  const nextLayout = crop ? 'crop' : shortReview ? 'reminder' : needsRoom ? 'expanded' : sessionView?.managed ? 'session' : 'compact';
   if (layout !== nextLayout) {
     layout = nextLayout;
     assistant.layout(layout);
@@ -284,6 +285,7 @@ function studyStatus(message = '', error = false) {
 }
 
 function updateStudyControls() {
+  $('offer-canvas').disabled = sessionBusy;
   $('assignment-match').disabled = busy || sessionBusy;
   studySection.setAttribute('aria-busy', String(sessionBusy));
   for (const id of ['refresh-session', 'retry-session', 'start-study', 'open-active', 'pause-study',
@@ -359,6 +361,9 @@ async function reviewAgenda(item, trigger) {
   $('study-review-title').textContent = title;
   $('study-review-info').textContent = [course, minutes + ' min', time].filter(Boolean).join(' · ');
   $('start-reviewed-study').hidden = !canStart;
+  $('offer-materials').hidden = !item.fromOffer || !canStart;
+  $('offer-canvas').checked = false;
+  $('study-review-heading').textContent = item.fromOffer ? 'Starting soon' : 'Review study session';
   $('begin-study-move').hidden = !moveZone;
   $('study-move-zone').textContent = moveZone ? 'Planner time zone ' + moveZone : '';
   $('study-move-date-field').hidden = $('study-move-duration-field').hidden = !extendedMove;
@@ -406,6 +411,7 @@ function cancelMove() {
   if (!reviewSelection) return;
   assistant.cancelMove(reviewSelection.token);
   resetMove();
+  updateControls();
   $('begin-study-move').focus();
 }
 
@@ -458,6 +464,7 @@ function showAgenda(result) {
   agendaDay = result.date;
   const date = new Date(result.date + 'T00:00:00Z');
   if (!Number.isNaN(date.getTime())) $('agenda-date').textContent = agendaDate.format(date);
+  let offered;
   const rows = result.items.map(item => {
     const row = document.createElement('li');
     const title = document.createElement('strong');
@@ -474,6 +481,7 @@ function showAgenda(result) {
       review.addEventListener('click', event => {
         if (event.isTrusted) reviewAgenda(item, review);
       });
+      if (item.fromOffer) offered = { item, trigger: review };
       row.append(review);
     }
     if (typeof item.calendarInterval === 'string') {
@@ -500,6 +508,7 @@ function showAgenda(result) {
   $('agenda-planner').hidden = !result.more;
   agendaStatus(result.incomplete ? 'Some connected calendars could not refresh.' :
     rows.length ? '' : agendaDay === agendaToday ? 'Nothing scheduled for today.' : 'Nothing scheduled for this day.');
+  return offered;
 }
 
 async function loadAgenda({ focusHeading = false, day = requestedDay } = {}) {
@@ -515,7 +524,12 @@ async function loadAgenda({ focusHeading = false, day = requestedDay } = {}) {
   agendaStatus(day ? 'Loading schedule…' : 'Loading today’s schedule…');
   try {
     const result = await assistant.agenda(day);
-    if (generation === agendaGeneration) showAgenda(result);
+    if (generation !== agendaGeneration) return;
+    const offered = showAgenda(result);
+    if (offered) {
+      requestedDay = result.date === result.today ? '' : result.date;
+      await reviewAgenda(offered.item, offered.trigger);
+    }
   } catch {
     if (generation === agendaGeneration) showAgenda({ error: 'Could not load the schedule.' });
   } finally {
@@ -541,6 +555,7 @@ function setAgendaOpen(open) {
     $('agenda-date').textContent = 'Today’s schedule';
     resetAgenda();
     $('show-agenda').focus();
+    if (sessionView?.kind === 'reminder') void refreshPlan();
   }
   updateControls();
 }
@@ -633,7 +648,8 @@ async function refreshPlan() {
   updateStudyControls();
   try {
     showSession(await assistant.plan());
-    void refreshDueCount();
+    if (sessionView?.kind === 'reminder') setAgendaOpen(true);
+    else void refreshDueCount();
   } catch {
     showSession({ error: 'Could not check your plan.' });
   } finally {
@@ -1225,7 +1241,11 @@ function sendQuestion(event) {
 }
 
 $('open-assignments').addEventListener('click', async event => {
-  if (!event.isTrusted || $('open-assignments').disabled || assignment) return;
+  if (event.isTrusted) await openAssignments();
+});
+
+async function openAssignments() {
+  if ($('open-assignments').disabled || assignment || !agenda.hidden) return;
   await run(async () => {
     feedback('Loading Canvas assignments…');
     const result = await assistant.listAssignments();
@@ -1242,7 +1262,7 @@ $('open-assignments').addEventListener('click', async event => {
     feedback(matches ? 'Assignments from ' + sessionView.course + ' appear first.' : '');
   });
   if (!$('assignment-picker').hidden) $('assignment-options').focus();
-});
+}
 $('assignment-options').addEventListener('change', updateControls);
 $('assignment-match').addEventListener('click', async event => {
   if (!event.isTrusted || !assignmentMatch || busy || sessionBusy || $('assignment-match').hidden) return;
@@ -1350,8 +1370,18 @@ $('open-planner').addEventListener('click', () => assistant.openPlanner());
 $('open-study-planner').addEventListener('click', () => assistant.openPlanner());
 $('start-reviewed-study').addEventListener('click', async event => {
   if (!event.isTrusted || !reviewSelection) return;
-  const result = await studyAction(() => assistant.startReviewedStudy(reviewSelection.token));
-  if (result?.view) $('open-active').focus();
+  const fromReminder = sessionView?.kind === 'reminder';
+  const findAssignments = !$('offer-materials').hidden && $('offer-canvas').checked;
+  const result = await studyAction(async () => {
+    const started = await assistant.startReviewedStudy(reviewSelection.token);
+    return fromReminder && started?.view?.managed ? { ...started, refreshAgenda: false } : started;
+  });
+  if (fromReminder && result?.view?.managed) {
+    setAgendaOpen(false);
+    question.focus();
+    void refreshDueCount();
+    if (findAssignments) await openAssignments();
+  } else if (result?.view) $('open-active').focus();
 });
 $('open-reviewed-study').addEventListener('click', event => {
   if (event.isTrusted && reviewSelection) studyAction(() => assistant.openActive(reviewSelection.token));
@@ -1362,6 +1392,7 @@ $('begin-study-move').addEventListener('click', event => {
   $('study-review-actions').hidden = true;
   $('study-move').hidden = false;
   updateStudyControls();
+  updateControls();
   $('study-move-time').focus();
 });
 for (const id of ['study-move-time', 'study-move-date', 'study-move-duration']) {

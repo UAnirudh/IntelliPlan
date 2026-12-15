@@ -30,6 +30,22 @@ function validOffer(offer) {
     Number.isInteger(offer.seconds_remaining) && offer.seconds_remaining > 0 && offer.seconds_remaining <= 990;
 }
 
+// Keep the exact block reachable even when classes fill the short agenda.
+function prioritizeOffer(data, target, limit) {
+  if (!target || target.date !== data.date || target.revision !== data.plan_revision) return null;
+  const matches = data.items.filter(item => item?.kind === 'study' && item.id === target.block);
+  if (matches.length !== 1) return null;
+  const [item] = matches;
+  if (item.reviewable !== true || item.done || typeof item.label !== 'string' || !item.label.trim()) return null;
+  const result = [...data.items];
+  const index = result.indexOf(item);
+  if (index >= limit) {
+    result.splice(index, 1);
+    result.splice(limit - 1, 0, item);
+  }
+  return result;
+}
+
 function makeStudyOffers({
   read, write, fetchOffer, showInBar, barVisible, canNotify, notify, openReview, now = Date.now,
 }) {
@@ -67,7 +83,7 @@ function makeStudyOffers({
       if (!request.signal.aborted && now() < selected.expires && live.scope === selected.scope &&
           setting?.scope === selected.scope && MODES.get(setting.mode) &&
           validOffer(live.offer) && sameBlock(live.offer, selected.offer)) {
-        openReview({ block: selected.offer.block, date: selected.offer.date, revision: selected.offer.revision });
+        openReview({ block: selected.offer.block, date: selected.offer.date, revision: selected.offer.revision }, selected.bar);
       }
     } catch {
       // A failed recheck leaves the offer consumed and launches nothing.
@@ -124,4 +140,4 @@ function makeStudyOffers({
   };
 }
 
-module.exports = { OFFER_ROUTE, OFFER_SETTING, SCOPE_HEADER, MODES, setStudyOfferMode, makeStudyOffers };
+module.exports = { prioritizeOffer, OFFER_ROUTE, OFFER_SETTING, SCOPE_HEADER, MODES, setStudyOfferMode, makeStudyOffers };

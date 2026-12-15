@@ -6,7 +6,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { studyClock, studyCounters, studyTransition } = require('./study-clock');
 const { makeScreenObservation } = require('./screen-observation');
-const { makeStudyOffers, OFFER_ROUTE, SCOPE_HEADER } = require('./study-offers');
+const { prioritizeOffer, makeStudyOffers, OFFER_ROUTE, SCOPE_HEADER } = require('./study-offers');
 
 const PANEL_TITLE = 'IntelliPlan Study Assistant';
 const PAGE_PATH = path.join(__dirname, 'study-assistant.html');
@@ -19,7 +19,7 @@ const HEARTBEAT_MS = 20_000;
 const MIN_PANEL_WIDTH = 350;
 const MIN_PANEL_HEIGHT = 420;
 const DEFAULT_PANEL_WIDTH = 390;
-const PANEL_HEIGHTS = { compact: 510, session: 550, expanded: 620 };
+const PANEL_HEIGHTS = { compact: 510, reminder: 420, session: 550, expanded: 620 };
 const TEXT_SIZES = new Set(['default', 'large', 'extra-large']);
 const AUDIO_LIMIT = 2 * 1024 * 1024;
 const IMAGE_LIMIT = 2 * 1024 * 1024;
@@ -90,8 +90,10 @@ function makeStudyAssistant({
     showInBar: visible => {
       if (barVisible()) panel.window.webContents.send('study-assistant:study-offer', visible);
     },
-    openReview: target => {
-      if (!managed && !studyRequestPending) openActive(false, target);
+    openReview: (target, fromBar) => {
+      if (managed || studyRequestPending) return;
+      if (!fromBar) return openActive(false, target);
+      if (barVisible()) show('panel', panel.displayId, undefined, target);
     },
   });
 
@@ -178,17 +180,17 @@ function makeStudyAssistant({
     show('panel', panel?.displayId);
   }
 
-  function show(mode, displayId = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id, tool) {
+  function show(mode, displayId = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id, tool, offerTarget = null) {
     if (mode === 'panel' && proactive.showingInBar()) proactive.dismiss();
     const state = panel || create(bounds(mode, displayId));
     cancelSharedClock();
     state.lifecycle?.abort();
     const lifecycle = new AbortController();
-    Object.assign(state, { mode, displayId, lifecycle, layout: 'compact', beforeCrop: null, audioUntil: 0, answerPending: false,
+    Object.assign(state, { mode, displayId, lifecycle, offerTarget, layout: 'compact', beforeCrop: null, audioUntil: 0, answerPending: false,
       voicePending: false, conversationId: null, stepToken: null, startOffer: null, agendaRequest: null, agendaToday: null,
       agendaReviews: new Map(), calendarIntervals: new Map(), reviewedOffer: null, sources: [],
       selectedSource: null, screenUntil: 0, assignmentLoading: false,
-      sharedSessionShown: false, deck: null, materialText: null, materialRequest: null,
+      offerPanel: Boolean(offerTarget), sharedSessionShown: false, deck: null, materialText: null, materialRequest: null,
       assignmentChoices: null, assignment: null });
     const { window } = state;
     window.hide();
@@ -239,7 +241,7 @@ function makeStudyAssistant({
     const cookies = session.defaultSession.cookies;
     const onCookieChange = (_event, cookie, cause, removed) => {
       if (state.mode !== 'panel' || !AUTH_COOKIES.has(cookie?.name)) return;
-      if (!(state.sharedSessionShown || state.deck || state.assignmentLoading ||
+      if (!(state.offerPanel || state.sharedSessionShown || state.deck || state.assignmentLoading ||
           state.assignmentChoices || state.assignment)) return;
       // Chromium pairs the overwrite removal with an insertion. An insertion
       // reporting the same value is a session refresh, with no account change.
@@ -592,6 +594,7 @@ function makeStudyAssistant({
   });
 
   localHandler('plan', async (state) => {
+    if (state.offerTarget) return { kind: 'reminder', title: 'Upcoming study session' };
     const { signal } = state.lifecycle;
     const clockBeforeRead = managed;
     state.startOffer = null;
@@ -614,7 +617,7 @@ function makeStudyAssistant({
       canStart: Boolean(state.startOffer) };
   });
 
-  async function readAgenda(state, reviews, calendarIntervals, day) {
+  async function readAgenda(state, reviews, calendarIntervals, day, target) {
     const { signal } = state.lifecycle;
     const data = await api(state, '/api/scheduler/calendar' + (day ? '?date=' + day : ''));
     if (signal.aborted || reviews !== state.agendaReviews) return { error: 'Schedule closed.' };
@@ -634,7 +637,9 @@ function makeStudyAssistant({
     const canChangeDateDuration = Boolean(moveZone) && data.supports_reviewed_reschedule === true;
     const zone = openCalendar && calendarZone(data.calendar_timezone_label);
     const items = [];
-    for (const item of data.items) {
+    const rows = target ? prioritizeOffer(data, target, AGENDA_LIMIT) : data.items;
+    if (!rows) return changedStudyBlock();
+    for (const item of rows) {
       const fallback = agendaTitles.get(item?.kind);
       const when = text(item?.label, 48).trim();
       if (!fallback || !when) continue;
@@ -645,6 +650,7 @@ function makeStudyAssistant({
           typeof item.id === 'string' && item.id.trim() === item.id && item.id.length > 0 &&
           item.id.length <= 64 && typeof data.plan_revision === 'string' && /^[a-f0-9]{64}$/.test(data.plan_revision)) {
         row.review = randomUUID();
+        if (target && item.id === target.block) row.fromOffer = true;
         const startMinute = item.start_minute;
         const startTime = Number.isInteger(startMinute) && startMinute >= 0 && startMinute < 1440
           ? [Math.floor(startMinute / 60), startMinute % 60].map(part => String(part).padStart(2, '0')).join(':')
@@ -682,7 +688,9 @@ function makeStudyAssistant({
       state.agendaReviews = new Map();
       state.calendarIntervals = new Map();
       state.agendaRequestedDay = day;
-      state.agendaRequest = readAgenda(state, state.agendaReviews, state.calendarIntervals, day);
+      const target = state.offerTarget;
+      state.offerTarget = null;
+      state.agendaRequest = readAgenda(state, state.agendaReviews, state.calendarIntervals, target?.date || day, target);
     }
     const pending = state.agendaRequest;
     try {
@@ -693,6 +701,7 @@ function makeStudyAssistant({
   });
 
   localHandler('close-agenda', (state) => {
+    state.offerTarget = null;
     state.agendaToday = null;
     state.reviewedOffer = null;
     state.agendaReviews = new Map();
@@ -1296,7 +1305,7 @@ function makeStudyAssistant({
   });
 
   localHandler('layout', (state, layout) => {
-    if (!['compact', 'session', 'expanded', 'crop'].includes(layout) || state.layout === layout) return;
+    if (!['compact', 'session', 'expanded', 'crop', 'reminder'].includes(layout) || state.layout === layout) return;
     state.layout = layout;
     if (layout === 'crop') {
       state.beforeCrop = state.window.getBounds();

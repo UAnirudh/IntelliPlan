@@ -30,6 +30,13 @@ Choose **Review session** and **Reschedule** to change a study block’s date,
 time or length. Review the proposed change and any conflicts before saving.
 For a busy slot, **Find event to edit** opens the connected calendar editor.
 
+With study offers enabled, click **Study soon** on the compact bar to
+review the exact upcoming block in Plani. Start or reschedule it there.
+Select **Find Canvas assignments when I start** to open the assignment
+picker after the session starts. Plani suggests a unique course and title
+match. You choose whether to open its materials. Background notification
+clicks continue to open the full Active Study view.
+
 The compact bar shows elapsed time for sessions managed by this desktop.
 It receives only the clock state and elapsed seconds. Its microphone shortcut
 focuses **Record** and its screen shortcut opens the source picker. Neither
@@ -113,6 +120,8 @@ in the [proposed pairing contract](../docs/plani-desktop-extension-contract-v1.m
 Run the focused Electron checks from this directory with synthetic data:
 
 ```bash
+npm run test:assistant -- --study-offers-only
+npm run test:assistant -- --stale-offer-only
 npm run test:assistant -- --quick-tools-only
 npm run test:assistant -- --bar-clock-only
 npm run test:assistant -- --shared-clock-only

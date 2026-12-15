@@ -596,3 +596,16 @@ body:has(#comparison:not([hidden])) .session:has(#session-timer[hidden]):has(#st
 body:not(.cropping) #tutor-panel:has(#comparison:not([hidden])) #snapshot { max-height: min(21vh, 150px); }
 #comparison:has(:checked) { background: var(--tint); }
 #comparison:has(:checked) > span { color: var(--accent); }
+
+.session[data-state="reminder"]:has(#study-status[hidden]) { display: none; }
+.session[data-state="reminder"] .session-summary { display: none; }
+#offer-materials { display: flex; align-items: center; gap: 7px; padding-block: 7px; font-size: .94rem; }
+#offer-canvas { margin: 0; accent-color: var(--accent); }
+#study-review:has(#study-move:not([hidden])) #offer-materials { display: none; }
+.session[data-state="reminder"] ~ .agenda #study-review-heading { color: var(--accent); outline: none; }
+.session[data-state="reminder"] ~ .agenda #study-review-title { font-size: 1.22rem; letter-spacing: -.02em; }
+.session[data-state="reminder"] ~ .agenda #study-review-actions { display: grid; grid-template-columns: 1fr 1fr; }
+.session[data-state="reminder"] ~ .agenda #study-review-actions button { text-align: center; }
+.session[data-state="reminder"] ~ .agenda #begin-study-move { grid-area: 1 / 2; }
+.session[data-state="reminder"] ~ .agenda #open-reviewed-study { border-color: transparent; background: transparent; color: var(--muted); }
+.session[data-state="reminder"] ~ .agenda:has(#study-review:not([hidden])) #agenda-planner { display: none; }
