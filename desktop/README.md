@@ -46,6 +46,13 @@ With an empty question, choose **Hint**, **Walkthrough** or **Check my work**.
 size. An existing question is preserved. **Send** submits the reviewed crop. For a reply with saved chat context,
 **Hint**, **Check my work** and **Practice** prepare follow-up drafts.
 
+After a screenshot reply, attach your next step and optionally check
+**Compare with Plani’s last reply**. This includes the previous explanation
+with the new question and image. The earlier screenshot is never reattached.
+Comparison starts unchecked for each capture, expires after an hour, and
+requires the same session and unchanged conversation. Text follow-ups
+continue to use saved conversation history.
+
 Open **Canvas** to see assignments from the current or upcoming course first.
 The picker compares course names locally and leaves the choice to you.
 When one assignment matches both the course and the study title, **Use

@@ -32,6 +32,8 @@ const guidance = {
   guide: 'Guide me through the selected problem one step at a time. Ask what I notice, give one hint, then wait for my attempt. Check my reasoning before moving on. Finish with a similar practice problem.',
 };
 let preparedPrompt = '';
+let previousExplanation = '';
+const comparePrompt = 'Check my next step against your previous explanation. Give one hint and wait for my correction.';
 const cropHelp = $('crop-help').textContent;
 let layout = 'compact';
 let sessionView;
@@ -116,6 +118,7 @@ function updateControls() {
   $('cancel-source').disabled = busy;
   $('discard-voice').disabled = busy;
   $('remove-snapshot').disabled = busy;
+  $('compare-step').disabled = busy;
   $('circle-problem').disabled = $('begin-crop').disabled = busy || Boolean(recording) || !snapshot.complete || !snapshot.naturalWidth;
   $('restore-snapshot').disabled = busy || !snapshot.complete;
   sourceSelect.disabled = busy;
@@ -195,6 +198,8 @@ function addTurn(speaker, message, followUp = false) {
 }
 
 function showAssignment(value) {
+  previousExplanation = '';
+  resetComparison();
   if (assignmentDraft && question.value === assignmentDraft) question.value = '';
   assignmentDraft = null;
   assignment = value;
@@ -660,9 +665,32 @@ async function studyAction(action) {
   return result;
 }
 
+function resetComparison() {
+  if (preparedPrompt === comparePrompt) clearWalkthrough();
+  $('compare-step').checked = false;
+  $('comparison').hidden = true;
+  $('compare-excerpt').title = $('compare-excerpt').textContent = '';
+}
+
+$('compare-step').addEventListener('change', event => {
+  if (!event.isTrusted || !screenshot || !previousExplanation) return;
+  if (event.target.checked && !question.value.trim()) {
+    question.value = preparedPrompt = comparePrompt;
+  } else if (!event.target.checked && preparedPrompt === comparePrompt) {
+    clearWalkthrough();
+  }
+  updateControls();
+});
+
 function showScreenshot(dataUrl) {
   screenshot = dataUrl.slice(jpegPrefix.length);
   snapshot.src = dataUrl;
+  if (previousExplanation) {
+    $('comparison').hidden = false;
+    $('compare-excerpt').textContent = previousExplanation.length > 100
+      ? previousExplanation.slice(0, 100) + '…' : previousExplanation;
+    $('compare-excerpt').title = previousExplanation;
+  }
   $('snapshot-preview').hidden = false;
   $('restore-snapshot').hidden = dataUrl === fullScreenshot;
   $('snapshot-dimensions').textContent = '';
@@ -674,6 +702,7 @@ function clearWalkthrough() {
   preparedPrompt = '';
 }
 function removeScreenshot() {
+  resetComparison();
   clearWalkthrough();
   screenshot = null;
   fullScreenshot = null;
@@ -1132,6 +1161,7 @@ $('capture').addEventListener('click', event => {
       canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
       canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
       clearWalkthrough();
+      resetComparison();
       fullScreenshot = canvas.toDataURL('image/jpeg', .82);
       showScreenshot(fullScreenshot);
       $('source-picker').hidden = true;
@@ -1171,7 +1201,8 @@ function sendQuestion(event) {
       }
     }
     feedback('Waiting for Plani…');
-    const result = await assistant.ask(draft, screenshot || undefined, assignment?.selection);
+    const compare = Boolean(screenshot && previousExplanation && $('compare-step').checked);
+    const result = await assistant.ask(draft, screenshot || undefined, assignment?.selection, compare);
     if (result.cancelled) return;
     if (result.assignmentChanged) {
       showAssignment(null);
@@ -1182,7 +1213,8 @@ function sendQuestion(event) {
       showProblem(result);
       return;
     }
-    addTurn('You', draft + (screenshot ? ' [screenshot attached]' : ''));
+    previousExplanation = result.canCompare ? result.reply : '';
+    addTurn('You', draft + (compare ? ' [screenshot compared with last reply]' : screenshot ? ' [screenshot attached]' : ''));
     addTurn('Plani', result.reply, result.canFollowUp);
     if (question.value.trim() === draft) question.value = '';
     suggestedQuestion = null;

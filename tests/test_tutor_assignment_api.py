@@ -719,6 +719,69 @@ def test_tab_snapshot_routes_only_the_approved_frame_and_uses_guided_instruction
     row = client.get(f"/api/tutor/conversations/{result.json['conversation_id']}")
     assert row.status_code == 200 and frame not in row.get_data(as_text=True)
 
+
+def test_step_comparison(client, monkeypatch):
+    _sign_in(client, consent=True)
+
+    monkeypatch.setattr(chatbot_api, 'ai_available', lambda: True)
+    monkeypatch.setattr(chatbot_api.ai_firewall, 'guard', lambda *a, **kw: SimpleNamespace(max_output_tokens=1200))
+    monkeypatch.setattr(chatbot_api, '_moderation_response', lambda *a, **kw: None)
+
+    recorded_kwargs = []
+
+    def stub_ai_vision(**kwargs):
+        recorded_kwargs.append(kwargs)
+        return 'Equation 3x + 4 = 19. What should you undo first?'
+
+    monkeypatch.setattr(chatbot_api, 'ai_vision', stub_ai_vision)
+
+    first_response = client.post('/api/tutor/vision', json={
+        'source': 'tab_snapshot',
+        'image_b64': 'Zmlyc3Q=',
+        'question': 'First private question'
+    })
+
+    assert first_response.status_code == 200
+    first_data = first_response.json
+    conversation_id = first_data['conversation_id']
+    step_token = first_data['step_token']
+
+    request = {
+        'source': 'tab_snapshot',
+        'image_b64': 'c2Vjb25k',
+        'question': 'Check my step',
+        'conversation_id': conversation_id,
+        'compare_step': step_token
+    }
+    assert 'continue by text' in recorded_kwargs[0]['system_prompt']
+    assert client.post('/api/tutor/vision', json=dict(request, source='photo')).status_code == 400
+    assert client.post('/api/tutor/vision', json=dict(request, conversation_id=conversation_id + 1)).status_code == 409
+    assert client.post('/api/tutor/vision', json=dict(request, compare_step='bad')).status_code == 409
+    second_response = client.post('/api/tutor/vision', json=request)
+
+    assert second_response.status_code == 200
+    assert second_response.json['step_token'] != step_token
+
+    assert len(recorded_kwargs) == 2
+    kw = recorded_kwargs[1]  # Second call
+
+    assert 'Equation 3x + 4 = 19. What should you undo first?' in kw['user_text']
+    assert 'First private question' not in kw['user_text']
+
+    assert kw['image_b64'] == 'c2Vjb25k'
+
+    assert client.post('/api/tutor/vision', json=request).status_code == 409
+    assert len(recorded_kwargs) == 2
+    row = client.get(f'/api/tutor/conversations/{conversation_id}')
+    assert row.status_code == 200
+    for value in ('Zmlyc3Q=', 'c2Vjb25k', step_token):
+        assert value not in row.get_data(as_text=True)
+
+    del request['compare_step']
+    assert client.post('/api/tutor/vision', json=request).status_code == 200
+    assert recorded_kwargs[-1]['user_text'] == 'Check my step'
+
+
 _MONITORING_FRAME = '/api/tutor/monitoring-frame'
 _MONITORING_ORIGIN = {'Origin': App.app.config['PREFERRED_URL_SCHEME'] + '://localhost'}
 

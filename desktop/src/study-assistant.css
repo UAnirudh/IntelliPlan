@@ -587,3 +587,12 @@ body.cropping footer { justify-content: space-between; }
 @media (forced-colors: active) {
   #selection-goal label:has(:checked) { text-decoration: underline; }
 }
+#comparison { display: flex; gap: 8px; padding: 8px; border-radius: 10px; background: var(--surface); cursor: pointer; }
+#compare-step { flex: none; accent-color: var(--accent); align-self: flex-start; margin: 3px 0; }
+#compare-excerpt { display: block; margin-top: 3px; font-size: .88rem; overflow-wrap: anywhere; }
+body.cropping #comparison { display: none; }
+body:has(#comparison:not([hidden])) .session:has(#session-timer[hidden]):has(#study-controls[hidden]),
+#tutor-panel:has(#comparison:not([hidden])) #conversation { display: none; }
+body:not(.cropping) #tutor-panel:has(#comparison:not([hidden])) #snapshot { max-height: min(21vh, 150px); }
+#comparison:has(:checked) { background: var(--tint); }
+#comparison:has(:checked) > span { color: var(--accent); }

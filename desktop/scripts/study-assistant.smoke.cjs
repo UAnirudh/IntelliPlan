@@ -368,7 +368,8 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.url === '/api/tutor/vision') {
     received.push({ route: 'vision', body });
-    return send(200, { reply: 'Start with rise over run.', conversation_id: 14 });
+    return send(200, { reply: 'Start with rise over run.', conversation_id: 14,
+      step_token: 'synthetic-step-' + received.length });
   }
   if (req.url === '/api/tutor') {
     received.push({ route: 'tutor', body });
@@ -1256,6 +1257,63 @@ async function main() {
     assistant.suspend();
     tray.destroy();
     console.log('PASS compact timer ticks, freezes, and clears without exposing the session title');
+    return;
+  }
+  if (process.argv.includes('--compare-only')) {
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'panel');
+    await until(async () => (await readText(panel, '#session-label')) === 'Up next', 'plan');
+    const showWork = async equation => {
+      await script(panel, `(() => {
+        const c = document.createElement('canvas');
+        c.width = 360; c.height = 100;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = 'white'; ctx.fillRect(0, 0, 360, 100);
+        ctx.fillStyle = 'black'; ctx.font = '22px sans-serif';
+        ctx.fillText(${JSON.stringify(equation)}, 20, 54);
+        showScreenshot(fullScreenshot = c.toDataURL('image/jpeg'));
+      })()`);
+      await until(() => shownControl(panel, 'snapshot-preview'), 'new screenshot');
+    };
+    const draft = () => script(panel, 'document.querySelector("#question").value');
+    await showWork('Find the slope from (2,3) to (5,9)');
+    assert.equal(await shownControl(panel, 'comparison'), false);
+    await setQuestion(panel, 'How do I start?');
+    await click(panel, '#send');
+    await until(async () => !await shownControl(panel, 'snapshot-preview'), 'first step answered');
+    assert.equal(received[0].body.compare_step, undefined);
+    await showWork('(9 − 3) / (5 − 2) = 2');
+    assert.equal(await shownControl(panel, 'comparison'), true);
+    assert.equal(await readText(panel, '#compare-excerpt'), 'Start with rise over run.');
+    assert.equal(await script(panel, 'document.querySelector("#compare-step").checked'), false);
+    await click(panel, '#compare-step');
+    await until(async () => (await draft()).includes('next step'), 'editable comparison');
+    await setQuestion(panel, 'Did I use the right points?');
+    await click(panel, '#compare-step');
+    assert.equal(await draft(), 'Did I use the right points?');
+    await click(panel, '#compare-step');
+    await until(() => script(panel, 'document.querySelector("#compare-step").checked'), 'opted in');
+    await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await captureForReview(panel, 'study-compare.png');
+    assert.equal(received.length, 1);
+    await click(panel, '#send');
+    await until(async () => !await shownControl(panel, 'snapshot-preview'), 'compared');
+    assert.equal(received[1].body.conversation_id, 14);
+    assert.equal(received[1].body.compare_step, 'synthetic-step-1');
+    assert.notEqual(received[1].body.image_b64, received[0].body.image_b64);
+    assert.equal(received[1].body.question, 'Did I use the right points?');
+    await showWork('New exercise');
+    assert.equal(await script(panel, 'document.querySelector("#compare-step").checked'), false);
+    await click(panel, '#remove-snapshot');
+    await setQuestion(panel, 'Can I try again?');
+    await click(panel, '#send');
+    await until(async () => received.length === 3 && !(await draft()), 'normal text reply');
+    assert.equal(received[2].body.compare_step, undefined);
+    await showWork('Different exercise');
+    assert.equal(await shownControl(panel, 'comparison'), false);
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS explicit follow-up compares only the new screenshot, preserves edits and resets after sending');
     return;
   }
   if (process.argv.includes('--circle-only')) {

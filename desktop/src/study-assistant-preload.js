@@ -43,7 +43,7 @@ contextBridge.exposeInMainWorld('studyAssistant', {
     ipcRenderer.on('study-assistant:session-changed', listener);
     return () => ipcRenderer.removeListener('study-assistant:session-changed', listener);
   },
-  ask: (question, image, assignment) => call('ask', { question, image, assignment }),
+  ask: (question, image, assignment, compareStep) => call('ask', { question, image, assignment, compareStep }),
   listAssignments: () => call('list-assignments'),
   chooseAssignment: selection => call('choose-assignment', selection),
   assignmentMaterials: selection => call('assignment-materials', selection),

@@ -185,7 +185,7 @@ function makeStudyAssistant({
     state.lifecycle?.abort();
     const lifecycle = new AbortController();
     Object.assign(state, { mode, displayId, lifecycle, layout: 'compact', beforeCrop: null, audioUntil: 0, answerPending: false,
-      voicePending: false, conversationId: null, startOffer: null, agendaRequest: null, agendaToday: null,
+      voicePending: false, conversationId: null, stepToken: null, startOffer: null, agendaRequest: null, agendaToday: null,
       agendaReviews: new Map(), calendarIntervals: new Map(), reviewedOffer: null, sources: [],
       selectedSource: null, screenUntil: 0, assignmentLoading: false,
       sharedSessionShown: false, deck: null, materialText: null, materialRequest: null,
@@ -1082,6 +1082,7 @@ function makeStudyAssistant({
     state.assignment = assignment;
     state.assignmentChoices = null;
     state.conversationId = null;
+    state.stepToken = null;
     return { assignment: assignment.view };
   });
 
@@ -1161,7 +1162,10 @@ function makeStudyAssistant({
     if (state.answerPending) return { error: 'Wait for Plani to finish replying, then remove the assignment.' };
     state.materialRequest?.abort();
     state.materialText = null;
-    if (state.assignment) state.conversationId = null;
+    if (state.assignment) {
+      state.conversationId = null;
+      state.stepToken = null;
+    }
     state.assignment = state.assignmentChoices = null;
     return { cleared: true };
   });
@@ -1205,6 +1209,12 @@ function makeStudyAssistant({
       ? { question, image_b64: image, image_mime: 'image/jpeg', source: 'tab_snapshot' }
       : { messages: [{ role: 'user', content: question }] };
     data.conversation_id = state.conversationId;
+    if (payload.compareStep === true) {
+      if (!image || !state.stepToken || !state.conversationId || !state.window.isFocused()) {
+        return { error: 'Choose a screenshot and a recent explanation before comparing.' };
+      }
+      data.compare_step = state.stepToken;
+    }
     if (assignment) {
       data.assignment_ref = assignment.ref;
       data.assignment_selection = assignment.scope;
@@ -1225,8 +1235,11 @@ function makeStudyAssistant({
       if (result.error) return result;
       const reply = text(result.reply, 20_000);
       if (!reply) return { error: 'Plani returned an empty reply. Try again.' };
-      if (Number.isSafeInteger(result.conversation_id)) state.conversationId = result.conversation_id;
-      return { reply, canFollowUp: Boolean(state.conversationId) };
+      const saved = Number.isSafeInteger(result.conversation_id) && result.conversation_id > 0;
+      if (saved) state.conversationId = result.conversation_id;
+      state.stepToken = image && saved && typeof result.step_token === 'string' &&
+        /^[A-Za-z0-9._-]{1,256}$/.test(result.step_token) ? result.step_token : null;
+      return { reply, canFollowUp: saved, canCompare: Boolean(state.stepToken) };
     } finally {
       if (!signal.aborted) state.answerPending = false;
     }
