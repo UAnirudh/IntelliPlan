@@ -13,14 +13,19 @@
 </head>
 <body>
   <header class="statusbar">
-    <strong id="status" role="status">Monitoring off</strong>
+    <div class="identity">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M9 21h6M12 18v3M7 11h2l2-4 2 8 2-4h2"/></svg>
+      <strong id="status" role="status">Monitoring off</strong>
+      <span id="compact-status" role="status" hidden></span>
+    </div>
     <div class="actions">
+      <button id="compact" type="button" aria-controls="monitor-body" aria-expanded="true" hidden>Compact</button>
       <button id="pause" type="button" hidden>Pause</button>
       <button id="stop" type="button">Close</button>
     </div>
     <span id="cloud-status" role="status">Cloud sharing is off.</span>
   </header>
-  <main>
+  <main id="monitor-body">
     <section id="retry-offer" aria-labelledby="retry-title" hidden>
       <h2 id="retry-title" role="status">Want to check that step?</h2>
       <p>Compare your last two approaches. Which assumption changed? Try a simple example to check it.</p>

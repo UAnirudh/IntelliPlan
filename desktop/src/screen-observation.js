@@ -1,6 +1,7 @@
 'use strict';
 
-const { BrowserWindow, desktopCapturer, ipcMain, session } = require('electron');
+const { BrowserWindow, desktopCapturer, ipcMain, screen, session } = require('electron');
+const { setCompact } = require('./screen-layout');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -43,11 +44,16 @@ function makeScreenObservation({ origin, checkPermission }) {
     if (current && !current.window.isDestroyed()) current.window.destroy();
   }
 
+  function layout(state, compact) {
+    return setCompact(state, compact, screen.getDisplayMatching(state.window.getBounds()).workArea);
+  }
+
   function endCapture(state) {
     state.activeSource?.cloud?.controller.abort();
     state.activeSource?.controller.abort();
     state.activeSource = null;
     state.grant = null;
+    if (state.expandedSize && !state.window.isDestroyed()) layout(state, false);
   }
 
   async function cloudRequest(state, capture, signal, body) {
@@ -127,6 +133,10 @@ function makeScreenObservation({ origin, checkPermission }) {
   function open() {
     if (process.platform !== 'win32') return { error: 'Screen monitoring is available on Windows.' };
     if (current && !current.window.isDestroyed()) {
+      if (current.expandedSize) {
+        layout(current, false);
+        current.window.webContents.send('screen-observation:expand');
+      }
       current.window.focus();
       return {};
     }
@@ -134,7 +144,7 @@ function makeScreenObservation({ origin, checkPermission }) {
     const target = new URL(origin());
     const host = target.hostname;
     const window = new BrowserWindow({
-      title: TITLE, width: 385, height: 380, minWidth: 300, minHeight: 260,
+      title: TITLE, width: 410, height: 470, minWidth: 320, minHeight: 300, frame: false,
       show: false, resizable: true, minimizable: false,
       maximizable: false, fullscreenable: false, alwaysOnTop: true,
       webPreferences: {
@@ -218,6 +228,7 @@ function makeScreenObservation({ origin, checkPermission }) {
     state.grant = { source, expires: Date.now() + 5_000 };
     return { allowed: true };
   });
+  handler('compact', layout);
   handler('pause', endCapture);
   handler('refresh-permission', async state => ({ allowed: (await refreshPermission(state)).allowed === true }));
   handler('stop', stop);

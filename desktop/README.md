@@ -107,6 +107,16 @@ recalled everything on the first try, **Draft a new challenge** covers the
 whole round. These actions appear when the composer is empty. Your guesses
 and scores stay out of the draft. Review it before choosing **Send**.
 
+### Compact screen monitoring on Windows
+
+While monitoring is active, choose **Compact** to keep a movable strip
+above your work. Drag its status area to reposition it. **Open** restores
+the panel where you moved it. **View tip** appears when a local study tip
+is ready. The strip shows whether processing is local, sharing is enabled
+or a frame request is in progress. Switching layouts does not grant consent
+or submit your draft. **Pause** releases the source and restores the panel.
+**Stop** closes monitoring.
+
 ### Local screen tips on Windows
 
 Open screen monitoring, choose one window or display, then start monitoring.

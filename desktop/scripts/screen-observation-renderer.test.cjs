@@ -34,6 +34,7 @@ async function fixture(overrides) {
     async cloudStatus() { return { available: true }; },
     async pause() {},
     async stop() {},
+    onExpand() {},
     onEnded() {},
     ...overrides,
   };

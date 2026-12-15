@@ -5,11 +5,13 @@ const invoke = (name, value) => ipcRenderer.invoke('screen-observation:' + name,
 contextBridge.exposeInMainWorld('screenObservation', {
   sources: () => invoke('sources'),
   choose: token => invoke('choose', token),
+  compact: value => invoke('compact', value),
   pause: () => invoke('pause'),
   refreshPermission: () => invoke('refresh-permission'),
   stop: () => invoke('stop'),
   cloudStatus: () => invoke('cloud-status'),
   cloudConsent: allowed => invoke('cloud-consent', allowed),
   askScreen: (question, image) => invoke('ask-screen', { question, image }),
+  onExpand: callback => ipcRenderer.on('screen-observation:expand', () => callback()),
   onEnded: callback => ipcRenderer.on('screen-observation:ended', (_event, message) => callback(message)),
 });

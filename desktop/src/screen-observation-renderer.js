@@ -30,11 +30,51 @@ const offer = $('retry-offer');
 let nextTipAt = 0;
 let tipCount = 0;
 let tipExpiry;
+let compact = false;
+let layoutRequest = 0;
+
+function updateStrip() {
+  const label = !compact ? 'Compact' : offer.hidden ? 'Open' : 'View tip';
+  if ($('compact').textContent !== label) $('compact').textContent = label;
+  const status = asking ? 'Groq request…' :
+    checkingCloudConsent ? 'Checking sharing…' : cloudAllowed ? 'Sharing enabled' : 'On device';
+  if ($('compact-status').textContent !== status) $('compact-status').textContent = status;
+}
+
+function showLayout(value) {
+  compact = value;
+  document.body.classList.toggle('strip', value);
+  $('monitor-body').hidden = value;
+  $('compact-status').hidden = !value;
+  $('compact').setAttribute('aria-expanded', String(!value));
+  if (stream && !pending) title(value ? 'Screen capture' : 'Screen monitoring active');
+  $('stop').textContent = value ? 'Stop' : 'Stop monitoring';
+  updateStrip();
+  if (!value && !offer.hidden) offer.scrollIntoView({ block: 'start' });
+}
+
+bridge.onExpand(() => {
+  layoutRequest++;
+  $('compact').disabled = false;
+  showLayout(false);
+});
+$('compact').addEventListener('click', async event => {
+  if (!event.isTrusted || !stream || pending || $('compact').disabled) return;
+  const request = ++layoutRequest;
+  $('compact').disabled = true;
+  const result = await bridge.compact(!compact).catch(() => null);
+  if (request !== layoutRequest) return;
+  $('compact').disabled = false;
+  if (typeof result?.compact === 'boolean') showLayout(result.compact);
+  else pause('Could not resize monitoring. Resume to try again.');
+  if (document.hasFocus() && stream) $('compact').focus({ preventScroll: true });
+});
 
 function clearTip() {
   clearTimeout(tipExpiry);
   retries.reset();
   offer.hidden = true;
+  updateStrip();
 }
 
 function checkForTip(context, now) {
@@ -51,6 +91,7 @@ function checkForTip(context, now) {
   nextTipAt = now + 10 * 60_000;
   $('retry-hint').hidden = cloudCapability !== 'available';
   offer.hidden = false;
+  updateStrip();
   tipExpiry = setTimeout(() => {
     if (!offer.contains(document.activeElement)) clearTip();
   }, 45_000);
@@ -78,7 +119,8 @@ function title(message) {
 
 function controls() {
   const capturing = Boolean(stream);
-  $('retry-settings').hidden = pending || !capturing;
+  $('compact').hidden = $('retry-settings').hidden = pending || !capturing;
+  updateStrip();
   if (asking || $('screen-draft').value.trim() || $('screen-context').value.trim()) clearTip();
   const draft = $('screen-draft').value;
   const tooLong = composeScreenTutorQuestion(draft, $('screen-context').value).length > screenTutorQuestionLimit;
@@ -87,7 +129,7 @@ function controls() {
   $('start').disabled = loading || pending || capturing || !$('source').value;
   $('start').textContent = paused ? 'Resume monitoring' : 'Start monitoring';
   $('pause').hidden = !pending && !capturing;
-  $('stop').textContent = capturing || pending || paused ? 'Stop monitoring' : 'Close';
+  $('stop').textContent = compact ? 'Stop' : capturing || pending || paused ? 'Stop monitoring' : 'Close';
   $('ask-screen').disabled = !capturing || pending || !cloudAllowed || asking || !draft.trim() || tooLong;
   $('screen-length-error').hidden = !tooLong;
   $('screen-guide').disabled = !capturing || pending || asking;
@@ -119,6 +161,9 @@ function clearTutorContext() {
 }
 
 function release() {
+  layoutRequest++;
+  $('compact').disabled = false;
+  if (compact) showLayout(false);
   tips.checked = false;
   clearTip();
   captureGeneration++;

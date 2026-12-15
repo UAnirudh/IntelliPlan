@@ -1793,7 +1793,8 @@ async function main() {
     const syntheticAuth = { url: origin, name: 'session', value: 'synthetic', httpOnly: true };
     await session.defaultSession.cookies.set(syntheticAuth);
     async function openFixture() {
-      const fixture = new BrowserWindow({ title: syntheticSource, width: 600, height: 420 });
+      const fixture = new BrowserWindow({ title: syntheticSource, width: 600, height: 420,
+        webPreferences: { backgroundThrottling: false } });
       await fixture.loadURL(origin + '/synthetic-source');
       return fixture;
     }
@@ -1843,31 +1844,49 @@ async function main() {
     const tipsOn = () => script(indicator, 'document.querySelector("#retry-enabled").checked');
     assert.equal(await tipsOn(), false);
     await click(indicator, '#retry-enabled');
+    const originalSize = indicator.getSize();
+    const compactMonitor = async () => {
+      await click(indicator, '#compact');
+      await until(() => script(indicator, 'document.body.classList.contains("strip")'), 'compact indicator');
+      assert.ok(indicator.getSize()[1] <= 78, 'indicator fits its compact height');
+      assert.equal(await script(indicator, '["compact","pause","stop"].every(id => { const r = document.getElementById(id).getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })'), true);
+    };
+    await compactMonitor();
+    assert.equal(await readText(indicator, '#compact-status'), 'On device');
     fixture.focus();
     await script(fixture, `const patch = document.createElement('div');
-      patch.style.cssText = 'position:fixed;left:26%;top:62%;height:12%;background:black';
+      patch.style.cssText = 'position:fixed;left:26%;top:62%;height:12%;background:#e00040';
       document.body.appendChild(patch);`);
     for (const width of [0, 14, 0, 21, 0]) {
       await script(fixture, 'patch.style.width = "' + width + '%"');
+      // Keep each synthetic edit visible across a full two-second sampling interval.
+      await pause(2400);
       const sampled = await script(indicator, 'frameSampledAt');
       await until(() => script(indicator, 'frameSampledAt > ' + sampled + ' && ' +
         '(() => { const data = frame.getContext("2d").getImageData(0,0,frame.width,frame.height).data;' +
-        'let black = 0; for (let i=0; i<data.length; i+=4) if(data[i+2]<12) black++;' +
-        'return (black > frame.width * frame.height * .006) === ' + Boolean(width) + '; })()'), 'sample synthetic change');
+        'let red = 0; for (let i=0; i<data.length; i+=4) if(data[i]>160 && data[i+1]<60 && data[i+2]<120) red++;' +
+        'return (red > frame.width * frame.height * .006) === ' + Boolean(width) + '; })()'), 'sample synthetic change ' + width);
     }
     assert.equal(await shownControl(indicator, 'retry-offer'), true);
     assert.equal(await shownControl(indicator, 'retry-hint'), false);
     assert.equal(indicator.isFocused(), false, 'local tip did not steal focus');
     assert.equal(monitoringFrames.length, 0);
+    assert.equal(await readText(indicator, '#compact'), 'View tip');
+    await captureForReview(indicator, 'study-monitor-strip.png');
+    await click(indicator, '#compact');
+    await until(() => script(indicator, '!document.body.classList.contains("strip")'), 'expanded indicator');
+    assert.deepEqual(indicator.getSize(), originalSize);
     await captureForReview(indicator, 'study-local-tip.png');
     await click(indicator, '#retry-dismiss');
     assert.equal(await tipsOn(), false);
     assert.equal(await shownControl(indicator, 'retry-offer'), false);
     await click(indicator, '#retry-enabled');
     assert.equal(await readText(indicator, '#status'), 'Screen monitoring active');
+    await compactMonitor();
     await script(indicator, 'window.observedTrack = stream.getVideoTracks()[0]');
     await click(indicator, '#pause');
     assert.equal(await readText(indicator, '#status'), 'Monitoring paused');
+    await until(() => indicator.getSize()[1] === originalSize[1], 'pause restores indicator');
     assert.equal(await readText(indicator, '#cloud-status'), 'Cloud sharing is off.');
     assert.equal(await script(indicator, 'observedTrack.readyState === "ended" && frame.width === 0 && frame.height === 0'), true);
     monitoringFrameAvailable = true;
@@ -1974,6 +1993,10 @@ async function main() {
     await click(indicator, '#ask-screen');
     await until(() => heldReply.release, 'synthetic Groq response pending');
     assert.match(await readText(indicator, '#cloud-status'), /Request in progress/);
+    await compactMonitor();
+    assert.match(await readText(indicator, '#compact-status'), /Groq/);
+    await click(indicator, '#compact');
+    await until(() => script(indicator, '!document.body.classList.contains("strip")'), 'restore pending question');
     await click(indicator, '#cloud-consent');
     await until(() => heldReply.aborted, 'revocation cancels the in-flight frame request');
     assert.equal(await readDraft(indicator), 'Help me reason through my next step using the same notation.');
@@ -1981,9 +2004,12 @@ async function main() {
     assert.equal(await shownControl(indicator, 'screen-reply'), false, 'a canceled response is discarded');
     assert.equal(await readText(indicator, '#cloud-status'), 'Cloud sharing is off.');
     assert.equal(monitoringFrames.length, 3);
+    await compactMonitor();
+    fixture.focus();
     fixture.destroy();
     await until(async () => (await readText(indicator, '#status')) === 'Monitoring paused', 'source loss');
     assert.equal(await script(indicator, 'Boolean(stream)'), false);
+    await until(() => indicator.getSize()[1] === originalSize[1], 'source loss restores full panel');
     const newFixture = await openFixture();
     await click(indicator, '#refresh');
     await selectFixture(indicator);
@@ -2009,8 +2035,17 @@ async function main() {
     await selectFixture(secondIndicator);
     await click(secondIndicator, '#start');
     await expectActive(secondIndicator);
+    await click(secondIndicator, '#compact');
+    await until(() => secondIndicator.getSize()[1] <= 78, 'compact stop test');
+    await click(secondIndicator, '#stop');
+    await until(() => secondIndicator.isDestroyed(), 'compact stop closes capture');
+    assistant.dismiss();
+    const thirdIndicator = await openIndicator(newFixture);
+    await selectFixture(thirdIndicator);
+    await click(thirdIndicator, '#start');
+    await expectActive(thirdIndicator);
     assistant.suspend();
-    assert.equal(secondIndicator.isDestroyed(), true, 'suspend destroys the capture renderer immediately');
+    assert.equal(thirdIndicator.isDestroyed(), true, 'suspend destroys the capture renderer immediately');
     newFixture.destroy();
     assert.equal(received.length, 0, 'observation never sends frames or audio to tutor routes');
     console.log('PASS Windows monitoring consent, local frames, explicit Groq sharing, revocation and logout cancellation');
