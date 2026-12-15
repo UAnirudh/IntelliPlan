@@ -72,6 +72,12 @@ Open **Canvas** to see assignments from the current or upcoming course first.
 The picker compares course names locally and leaves the choice to you.
 When one assignment matches both the course and the study title, **Read
 Canvas materials** selects it and opens the reader in one step.
+For a title such as “Lab report (part 2 of 3)”, Plani checks the full
+title first, then looks for “Lab report” in the same course. If several
+assignments share a title, Plani suggests one only when every deadline
+is available and exactly one date matches the study task. It leaves
+adjacent dates for you to choose because of possible time zone differences.
+The suggestion shows the part number or deadline used to find it.
 Choose **Read materials** to preview assignment directions and matching connected
 files. The reader fetches bounded text on request. It does not call the tutor.
 Highlight up to 600 characters to draft a hint request, or choose **Practice**

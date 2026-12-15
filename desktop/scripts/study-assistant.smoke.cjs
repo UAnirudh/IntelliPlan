@@ -24,6 +24,7 @@ const reminderReads = [];
 const agendaReads = [];
 const moveRequests = [];
 const assignmentReads = [];
+const splitSession = process.argv.includes('--scheduled-materials-split-only');
 const syntheticAssignmentScope = 'signed-synthetic-assignment-scope';
 let assignmentExpired = false;
 let pendingAssignmentList;
@@ -146,7 +147,8 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.url === '/api/active/scheduled-start' && req.method === 'POST') {
     if (studyOfferCandidate || process.argv.includes('--shared-clock-only') || process.argv.includes('--shared-panel-only')) return send(200, { started: false });
-    active = { id: 823, state: 'running', title: 'Synthetic automatic session', planned_minutes: 25,
+    active = { id: 823, state: 'running', title: 'Synthetic automatic session' + (splitSession ? ' (part 2 of 3)' : ''),
+      planned_minutes: 25, due_date: splitSession ? '2026-12-18' : null,
       course: 'Synthetic Algebra' };
     return send(201, { started: true, session: active });
   }
@@ -237,7 +239,9 @@ const server = http.createServer(async (req, res) => {
         { id: '25', course_id: '98', title: selectedStudy.title, course: selectedStudy.course },
       ] : []),
       ...(process.argv.some(flag => flag.startsWith('--scheduled-materials')) ? [
-        { id: '25', course_id: '98', title: 'Synthetic automatic session', course: 'Synthetic Algebra' },
+        ...(splitSession ? [{ id: '26', course_id: '98', title: 'Synthetic automatic session',
+          course: 'Synthetic Algebra', due_date: '2026-12-11' }] : []),
+        { id: '25', course_id: '98', title: 'Synthetic automatic session', course: 'Synthetic Algebra', due_date: '2026-12-18' },
       ] : []),
       ...(ambiguousMatch ? [{ id: '26', course_id: '98', title: 'Synthetic geometry review', course: 'Synthetic Algebra' }] : []),
       ...(process.argv.includes('--course-practice-only') ? [
@@ -289,7 +293,7 @@ const server = http.createServer(async (req, res) => {
     return send(200, {
       title: 'Triangle area and height',
       supports_course_labels: true,
-      content: (process.argv.includes('--scheduled-materials-quiz-only') ?
+      content: (splitSession || process.argv.includes('--scheduled-materials-quiz-only') ?
         'A triangle is a polygon with three sides. ' : '') + 'Assignment directions: Draw a triangle and label its base.\n\nGeometry guide: The height is perpendicular to the base.\n\nCompare <b>two triangles</b> with the same area.',
       skipped_count: 1,
     });
@@ -1603,7 +1607,7 @@ async function main() {
     console.log('PASS Canvas lookup skipped for disabled or mismatched settings');
     return;
   }
-  const directQuiz = process.argv.includes('--scheduled-materials-quiz-only');
+  const directQuiz = splitSession || process.argv.includes('--scheduled-materials-quiz-only');
   const labelled = process.argv.includes('--scheduled-materials-label-only');
   if (process.argv.includes('--scheduled-materials-only') || directQuiz || labelled) {
     proactiveSetting = { scope: studyOfferScope, mode: 'off', prepareCanvas: true };
@@ -1612,7 +1616,11 @@ async function main() {
     await scheduledClick();
     const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
     await until(() => shownControl(panel, 'assignment-match'), 'automatic Canvas match');
-    assert.equal(await readText(panel, '#assignment-match-title'), active.title);
+    assert.equal(await readText(panel, '#assignment-match-title'), 'Synthetic automatic session');
+    if (splitSession) {
+      assert.match(await readText(panel, '#assignment-match-action'), /Part 2 of 3 · Due /);
+      await captureForReview(panel, 'study-split-match.png');
+    }
     assert.deepEqual(assignmentReads, ['GET']);
     assert.equal(await script(panel, 'document.querySelector("#assignment-options").checkVisibility()'), false);
     await captureForReview(panel, 'study-scheduled.png');

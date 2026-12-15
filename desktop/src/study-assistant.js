@@ -359,6 +359,7 @@ function makeStudyAssistant({
       (row.state === 'running' || row.state === 'paused') ? row.id : null;
     return { kind: saved.state === 'paused' ? 'paused' : 'running',
       sessionId, title: text(row.title, 512), course: text(row.course, 256), minutes: row.planned_minutes,
+      dueDate: text(row.due_date, 11),
       seconds: clock ? studyCounters(clock).active_seconds : saved.activeSeconds, managed: Boolean(clock) };
   }
 
@@ -635,6 +636,7 @@ function makeStudyAssistant({
     if (!next.next?.title) return { kind: next.all_done ? 'done' : 'empty' };
     if (current.supports_atomic_start === true) state.startOffer = startData(next.next);
     return { kind: 'next', title: text(next.next.title, 512),
+      dueDate: text(next.next.due_date, 11),
       course: text(next.next.course, 256), minutes: next.next.planned_minutes,
       time: text(next.next.time_slot, 80), date: text(next.next.date, 10),
       canStart: Boolean(state.startOffer) };

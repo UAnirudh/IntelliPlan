@@ -229,27 +229,13 @@ function showAssignment(value) {
 function fillAssignmentOptions(select, assignments, sessionView) {
   const currentSelection = sessionView?.kind === 'next' ? 'Matches your next block' : 'Matches your session';
 
-  const normalize = (str) => str?.normalize('NFKC').trim().toUpperCase().replace(/\s+/g, ' ');
-  const sessionCourse = normalize(sessionView?.course);
-
-  const matches = [];
-  const others = [];
-
-  assignments.forEach(item => {
-    const itemCourse = normalize(item.course);
-    if (itemCourse && itemCourse === sessionCourse) {
-      matches.push(item);
-    } else {
-      others.push(item);
-    }
-  });
-
-  const title = normalize(sessionView?.title);
-  const exact = title && ['next', 'running', 'paused'].includes(sessionView.kind) &&
-    !sessionView.error && !sessionView.signIn ? matches.filter(item => normalize(item.title) === title) : [];
-  assignmentMatch = exact.length === 1 ? exact[0] : null;
-  $('assignment-match-title').textContent = assignmentMatch?.title || '';
-  if (title) matches.sort((a, b) => Number(normalize(b.title) === title) - Number(normalize(a.title) === title));
+  const { matches, others, match, part, byDate } = groupCanvasAssignments(assignments, sessionView);
+  assignmentMatch = match;
+  $('assignment-match-title').textContent = match?.title || '';
+  const due = byDate ? 'Due ' + new Date(match.dueDate).toLocaleDateString(undefined, {
+    month: 'short', day: 'numeric', timeZone: 'UTC',
+  }) : '';
+  $('assignment-match-action').textContent = ['Read Canvas materials', part, due].filter(Boolean).join(' · ');
 
   const placeholder = new Option('Select an assignment', '');
   select.replaceChildren(placeholder);
@@ -596,7 +582,7 @@ async function refreshDueCount() {
 }
 
 function showSession(plan) {
-  if (assignmentMatch && ['sessionId', 'title', 'course', 'kind', 'date', 'time'].some(key =>
+  if (assignmentMatch && ['sessionId', 'title', 'course', 'kind', 'date', 'time', 'dueDate'].some(key =>
     plan[key] !== sessionView?.[key])) clearAssignmentMatch();
   if (suggestedQuestion &&
       (plan.sessionId !== suggestedQuestion.sessionId || plan.title !== suggestedQuestion.title)) {
