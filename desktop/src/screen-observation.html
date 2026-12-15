@@ -91,10 +91,18 @@
           <button id="remove-screen-context" type="button">Remove previous context</button>
         </div>
         <p id="screen-length-error" role="status" hidden>Shorten the question or previous context to 4,000 characters total.</p>
+        <p id="attempt-conflict" role="status" hidden>Clear your unsent step below before starting a different question.</p>
         <button id="ask-screen" type="button" aria-describedby="cloud-disclosure" disabled>Send question and frame</button>
       </form>
       <p id="cloud-message" role="status"></p>
-      <p id="screen-reply" role="status" hidden></p>
+      <section id="screen-turn" aria-labelledby="turn-label" hidden>
+        <h3 id="turn-label">Plani</h3>
+        <p id="screen-reply" role="status" hidden></p>
+        <label for="screen-attempt">Your next step</label>
+        <textarea id="screen-attempt" rows="3" maxlength="3000" placeholder="What did you try, and why?" aria-describedby="attempt-help"></textarea>
+        <p id="attempt-help" class="muted" role="status"></p>
+        <button id="review-attempt" type="button" disabled>Draft a reasoning check</button>
+      </section>
     </section>
   </main>
 </body>

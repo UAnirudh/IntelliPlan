@@ -136,7 +136,7 @@ let compact = false;
 let layoutRequest = 0;
 
 function updateStrip() {
-  const label = !compact ? 'Compact' : offer.hidden ? 'Open' : 'View tip';
+  const label = !compact ? 'Compact' : !$('screen-turn').hidden ? 'Reply' : offer.hidden ? 'Open' : 'View tip';
   if ($('compact').textContent !== label) $('compact').textContent = label;
   const status = asking ? 'Groq request…' :
     checkingCloudConsent ? 'Checking sharing…' : cloudAllowed ? 'Sharing enabled' : 'On device';
@@ -153,6 +153,7 @@ function showLayout(value) {
   $('stop').textContent = value ? 'Stop' : 'Stop monitoring';
   updateStrip();
   if (!value && !offer.hidden) offer.scrollIntoView({ block: 'start' });
+  if (!value && !$('screen-turn').hidden) $('screen-turn').scrollIntoView({ block: 'start' });
 }
 
 bridge.onExpand(() => {
@@ -221,6 +222,14 @@ function title(message) {
 
 function controls() {
   const capturing = Boolean(stream);
+  const attempt = $('screen-attempt').value;
+  const hasAttempt = Boolean(attempt.trim());
+  const occupied = Boolean($('screen-draft').value.trim() || $('screen-context').value.trim());
+  const check = hasAttempt && buildReasoningCheck(attempt, lastTutorTurn);
+  $('review-attempt').disabled = !check || occupied || asking || !cloudAllowed;
+  $('attempt-help').textContent = occupied ? 'Clear the question and context above to draft a check.' :
+    hasAttempt && !check ? 'Shorten your attempt to leave room for the earlier explanation.' :
+    'Review your step and the earlier explanation before sending.';
   $('compact').hidden = $('retry-settings').hidden = pending || !capturing;
   updateStrip();
   if (asking || $('screen-draft').value.trim() || $('screen-context').value.trim()) clearTip();
@@ -237,9 +246,10 @@ function controls() {
   const sendLabel = selected ? 'Send question and selected area' :
     selectionMode === 'live' ? 'Send question and live frame' : 'Choose an area before sending';
   if ($('ask-screen').textContent !== sendLabel) $('ask-screen').textContent = sendLabel;
-  $('ask-screen').disabled = !capturing || pending || !cloudAllowed || asking || !draft.trim() || tooLong ||
+  $('ask-screen').disabled = !capturing || pending || !cloudAllowed || asking || !draft.trim() || tooLong || hasAttempt ||
     (!selected && selectionMode !== 'live');
   $('screen-length-error').hidden = !tooLong;
+  $('attempt-conflict').hidden = !occupied || !hasAttempt;
   $('screen-guide').disabled = !capturing || pending || asking;
   $('insert-screen-guide').disabled = $('screen-guide').disabled || !$('screen-guide').value;
   const cloudStatus = asking ? 'Request in progress. It may send one frame to Groq.' :
@@ -252,6 +262,8 @@ function controls() {
 }
 
 function clearCloudReply() {
+  $('screen-turn').hidden = true;
+  $('screen-attempt').value = '';
   $('screen-reply').textContent = '';
   $('screen-reply').hidden = true;
 }
@@ -412,6 +424,21 @@ function insertTutorGuide(event) {
   draft.focus();
 }
 
+$('screen-attempt').addEventListener('input', controls);
+$('review-attempt').addEventListener('click', event => {
+  if (!event.isTrusted || !stream || !cloudAllowed || asking || document.hidden || compact ||
+      $('screen-turn').hidden || $('screen-draft').value.trim() || $('screen-context').value.trim()) return;
+  const check = buildReasoningCheck($('screen-attempt').value, lastTutorTurn);
+  if (!check) return;
+  insertedTutorPrompt = check;
+  $('screen-draft').value = check.text;
+  setTutorContext(check.context);
+  $('screen-attempt').value = '';
+  $('cloud-message').textContent = 'Review your reasoning and the included context before sending.';
+  controls();
+  $('screen-draft').focus();
+});
+
 async function askAboutScreen(event) {
   event.preventDefault();
   if (!event.isTrusted || $('ask-screen').disabled || checkingCloudConsent || document.hidden) return;
@@ -424,7 +451,7 @@ async function askAboutScreen(event) {
   const generation = cloudGeneration;
   asking = true;
   $('cloud-message').textContent = '';
-  clearCloudReply();
+  $('screen-turn').hidden = $('screen-reply').hidden = true;
   controls();
   try {
     const result = await bridge.askScreen(question, captureCloudFrame());
@@ -434,12 +461,15 @@ async function askAboutScreen(event) {
       return;
     }
     $('screen-reply').textContent = result.reply;
-    $('screen-reply').hidden = false;
-    lastTutorTurn = { question: topic.slice(0, 1500), reply: result.reply.slice(0, 1800) };
+    lastTutorTurn = { question: topic.slice(0, 1500).replace(/[\uD800-\uDBFF]$/, ''), reply: result.reply };
     if (draft.value === submittedDraft && $('screen-context').value === submittedContext) {
       draft.value = '';
       insertedTutorPrompt = undefined;
       setTutorContext('');
+      if (!compact && document.hasFocus()) {
+        $('screen-turn').hidden = false;
+        $('screen-turn').scrollIntoView({ block: 'start' });
+      }
     }
   } catch {
     if (generation === cloudGeneration) $('cloud-message').textContent =
@@ -447,6 +477,7 @@ async function askAboutScreen(event) {
   } finally {
     if (generation === cloudGeneration) {
       asking = false;
+      $('screen-turn').hidden = $('screen-reply').hidden = !$('screen-reply').textContent;
       controls();
     }
   }

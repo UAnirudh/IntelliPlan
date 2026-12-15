@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const { runInNewContext } = require('node:vm');
-const { composeScreenTutorQuestion } = require('../src/screen-tutor-prompts');
+const { composeScreenTutorQuestion, buildReasoningCheck } = require('../src/screen-tutor-prompts');
 
 const source = fs.readFileSync(path.join(__dirname, '../src/screen-observation-renderer.js'), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -22,7 +22,7 @@ async function fixture(overrides) {
         dispatch(name) {
           return handlers.get(name)?.({ target: this, isTrusted: true, preventDefault() {} });
         },
-        add() {}, replaceChildren() {}, focus() {},
+        add() {}, replaceChildren() {}, focus() {}, scrollIntoView() {},
       });
     }
     return elements.get(id);
@@ -62,6 +62,7 @@ async function fixture(overrides) {
     makeRetryDetector: require('../src/screen-retry').makeRetryDetector,
     clearTimeout, setTimeout,
     composeScreenTutorQuestion,
+    buildReasoningCheck,
     screenTutorQuestionLimit: 4000,
     HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
     performance: { now: () => 100 },

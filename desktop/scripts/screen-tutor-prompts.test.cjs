@@ -2,7 +2,52 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { buildScreenTutorPrompt, composeScreenTutorQuestion } = require('../src/screen-tutor-prompts');
+const { buildScreenTutorPrompt, composeScreenTutorQuestion, buildReasoningCheck } = require('../src/screen-tutor-prompts');
+
+test('buildReasoningCheck returns null for empty attempt', () => {
+  const result = buildReasoningCheck('', { question: 'Why?', reply: 'Try again.' }, 4000);
+  assert.strictEqual(result, null);
+});
+
+test('buildReasoningCheck returns null for attempt too large', () => {
+  const largeAttempt = 'x'.repeat(3990);
+  const result = buildReasoningCheck(largeAttempt, { question: 'Why?', reply: 'Try again.' }, 4000);
+  assert.strictEqual(result, null);
+});
+
+test('buildReasoningCheck processes small valid inputs correctly', () => {
+  const attempt = 'small attempt';
+  const previous = { question: 'what is this?', reply: 'this is a test' };
+  const result = buildReasoningCheck(attempt, previous, 4000);
+
+  assert.ok(result);
+  assert.ok(result.text.endsWith(attempt));
+  assert.strictEqual(result.original, attempt);
+  assert.strictEqual(result.topic, previous.question);
+  assert.ok(result.context.includes(previous.question));
+  assert.ok(result.context.includes(previous.reply));
+  assert.ok(composeScreenTutorQuestion(result.text, result.context).length <= 4000);
+  assert.ok(result.context.isWellFormed());
+  assert.ok(result.context.includes('\n\n'));
+});
+
+test('buildReasoningCheck handles emoji-rich large previous reply', () => {
+  const attempt = 'test';
+  const previous = {
+    question: 'question',
+    reply: '😀'.repeat(2500)
+  };
+  const result = buildReasoningCheck(attempt, previous, 4000);
+
+  assert.ok(result);
+  assert.ok(result.text.endsWith(attempt));
+  assert.strictEqual(result.original, attempt);
+  assert.strictEqual(result.topic, previous.question);
+  assert.ok(result.context.includes(previous.question));
+  assert.ok(composeScreenTutorQuestion(result.text, result.context).length <= 4000);
+  assert.ok(result.context.isWellFormed());
+  assert.ok(result.context.includes('\n\n'));
+});
 
 test('screen tutor guides express a question, hint, strategy, explanation, example and practice', () => {
   const prompts = new Map([

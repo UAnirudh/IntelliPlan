@@ -32,4 +32,17 @@ function buildScreenTutorPrompt(guide, draft, previous, inserted) {
   return { text, context, original, topic: typed ? original.trim() : pastQuestion };
 }
 
-if (typeof module === 'object') module.exports = { buildScreenTutorPrompt, composeScreenTutorQuestion };
+function buildReasoningCheck(attempt, previous) {
+  if (![attempt, previous?.question, previous?.reply].every(value => typeof value === 'string' && value.trim())) return null;
+  const topic = previous.question;
+  const text = 'Check my reasoning one step at a time. Point out the first issue or confirm what works. ' +
+    'Ask one question to help me continue, then wait for me to try.\n\nMy attempt:\n' + attempt;
+  const header = 'Original question:\n' + topic + '\n\nPrevious explanation:\n';
+  const room = screenTutorQuestionLimit - text.length - 2 - header.length;
+  if (room < Math.min(80, previous.reply.length)) return null;
+  const excerpt = previous.reply.length > room
+    ? previous.reply.slice(0, room - 1).replace(/[\uD800-\uDBFF]$/, '') + '…' : previous.reply;
+  return { text, context: header + excerpt, original: attempt, topic };
+}
+
+if (typeof module === 'object') module.exports = { buildScreenTutorPrompt, composeScreenTutorQuestion, buildReasoningCheck };

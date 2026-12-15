@@ -122,6 +122,16 @@ After expiry, choose a new area or return to live mode before sending again.
 Monitoring continues locally while selecting. Pause stops it and clears the
 snapshot and sharing permission.
 
+### Check a step with the screen tutor
+
+After a reply, type your approach in **Your next step**. **Draft a reasoning
+check** prepares a question asking for feedback on the first issue and one
+follow-up question. The editable context includes up to 1,500 characters of
+the original question and an excerpt of the previous explanation. The two
+fields together fit within 4,000 characters. Review them before sending.
+The send button identifies whether the frozen area or a live frame goes with
+your message. **Reply** on the compact strip reopens the explanation.
+
 ### Compact screen monitoring on Windows
 
 While monitoring is active, choose **Compact** to keep a movable strip
