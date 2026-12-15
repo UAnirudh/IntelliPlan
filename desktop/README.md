@@ -122,6 +122,16 @@ After expiry, choose a new area or return to live mode before sending again.
 Monitoring continues locally while selecting. Pause stops it and clears the
 snapshot and sharing permission.
 
+### Listen to a tutor reply
+
+Select **Read aloud** beside Ask Plani or above a screen tutor reply.
+Plani reads the latest explanation with an installed voice that Electron
+identifies as local. The button appears for replies up to 6,000 characters
+when a local voice is available. Playback starts only on request and uses
+no additional tutor call. **Stop reading**, switching away from the window,
+or starting another question ends playback. Recording and playback are
+separate controls. Reading a reply never grants microphone access.
+
 ### Check a step with the screen tutor
 
 After a reply, type your approach in **Your next step**. **Draft a reasoning

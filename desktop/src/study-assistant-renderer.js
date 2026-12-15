@@ -24,6 +24,8 @@ let assignment = null;
 let assignmentDraft = null;
 let assignmentMatch = null;
 let crop = null;
+let spokenReply = '';
+const reader = attachLocalReader($('read-reply'), () => spokenReply, () => !busy && !recording && !crop);
 let cropDrag = null;
 let circling = false;
 const guidance = {
@@ -75,6 +77,7 @@ function updateEscapeHint() {
 }
 
 function updateControls() {
+  reader.update();
   const recordingNow = recording?.phase === 'recording';
   const captureMessage = recordingNow ? 'Microphone recording' :
     recording?.phase === 'opening' ? 'Opening microphone…' :
@@ -138,6 +141,7 @@ function updateControls() {
 
 async function run(action) {
   if (busy) return;
+  reader.stop();
   busy = true;
   updateControls();
   try {
@@ -186,6 +190,9 @@ function addPracticeActions(entry) {
 }
 
 function addTurn(speaker, message, followUp = false) {
+  reader.stop();
+  spokenReply = speaker === 'Plani' ? message : '';
+  reader.update();
   conversation.querySelector('.practice-actions')?.remove();
   const entry = document.createElement('article');
   entry.className = 'turn';
@@ -202,6 +209,9 @@ function addTurn(speaker, message, followUp = false) {
 }
 
 function showAssignment(value) {
+  reader.stop();
+  spokenReply = '';
+  reader.update();
   previousExplanation = '';
   resetComparison();
   if (assignmentDraft && question.value === assignmentDraft) question.value = '';
@@ -546,6 +556,7 @@ async function loadAgenda({ focusHeading = false, day = requestedDay } = {}) {
 }
 
 function setAgendaOpen(open) {
+  if (open) reader.stop();
   agenda.hidden = !open;
   $('tutor-panel').hidden = open;
   $('show-agenda').setAttribute('aria-expanded', String(open));

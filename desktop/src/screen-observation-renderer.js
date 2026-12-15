@@ -133,6 +133,8 @@ let nextTipAt = 0;
 let tipCount = 0;
 let tipExpiry;
 let compact = false;
+const reader = attachLocalReader($('read-reply'), () => $('screen-reply').textContent,
+  () => !compact && !asking && cloudAllowed && !$('screen-turn').hidden);
 let layoutRequest = 0;
 
 function updateStrip() {
@@ -144,7 +146,9 @@ function updateStrip() {
 }
 
 function showLayout(value) {
+  reader.stop();
   compact = value;
+  reader.update();
   document.body.classList.toggle('strip', value);
   $('monitor-body').hidden = value;
   $('compact-status').hidden = !value;
@@ -221,6 +225,7 @@ function title(message) {
 }
 
 function controls() {
+  reader.update();
   const capturing = Boolean(stream);
   const attempt = $('screen-attempt').value;
   const hasAttempt = Boolean(attempt.trim());
@@ -262,6 +267,7 @@ function controls() {
 }
 
 function clearCloudReply() {
+  reader.stop();
   $('screen-turn').hidden = true;
   $('screen-attempt').value = '';
   $('screen-reply').textContent = '';
@@ -450,6 +456,7 @@ async function askAboutScreen(event) {
   const topic = insertedTutorPrompt?.text === submittedDraft ? insertedTutorPrompt.topic || submittedDraft : submittedDraft;
   const generation = cloudGeneration;
   asking = true;
+  reader.stop();
   $('cloud-message').textContent = '';
   $('screen-turn').hidden = $('screen-reply').hidden = true;
   controls();

@@ -442,6 +442,28 @@ function shownControl(window, id) {
   return script(window, '!document.getElementById(' + JSON.stringify(id) + ').hidden');
 }
 
+async function checkLocalReader(panel, expected) {
+  if (!process.argv.includes('--test-local-speech')) return;
+  await until(() => shownControl(panel, 'read-reply'), 'installed local voice');
+  await script(panel, `(() => {
+    const speak = speechSynthesis.speak.bind(speechSynthesis);
+    window.played = [];
+    speechSynthesis.speak = utterance => {
+      window.played.push({ local: utterance.voice?.localService, text: utterance.text });
+      utterance.volume = 0;
+      speak(utterance);
+    };
+    document.querySelector('#read-reply').click();
+  })()`);
+  assert.deepEqual(await script(panel, 'window.played'), []);
+  await click(panel, '#read-reply');
+  await until(() => script(panel, 'document.querySelector("#read-reply").dataset.playback === "speaking"'), 'local speech started');
+  assert.deepEqual(await script(panel, 'window.played'), [{ local: true, text: expected }]);
+  await click(panel, '#read-reply');
+  await until(() => script(panel, 'document.querySelector("#read-reply").dataset.playback === "idle"'), 'local speech stopped');
+  console.log('PASS installed local speech start and stop on synthetic reply at zero volume');
+}
+
 async function captureForReview(window, filename) {
   if (!screenshots) return;
   mkdirSync(screenshots, { recursive: true });
@@ -2005,6 +2027,7 @@ async function main() {
     const frameSize = nativeImage.createFromBuffer(Buffer.from(monitoringFrames[0].image_b64, 'base64')).getSize();
     assert.deepEqual([frameSize.width, frameSize.height], selectedSize);
     assert.ok(monitoringFrames[0].image_b64 === expectedImage, 'only reviewed pixels submitted');
+    await checkLocalReader(indicator, await readText(indicator, '#screen-reply'));
     await click(indicator, '#screen-attempt');
     await indicator.webContents.insertText('I divided the change in y by the change in x.');
     await writeDraft(indicator, 'Keep my question');
@@ -2481,6 +2504,7 @@ async function main() {
   assert.equal(received[0].body.messages[0].content, firstQuestion);
   assert.equal(await script(panel, 'document.querySelector("#conversation b") === null'), true);
   await captureForReview(panel, 'study-assistant-conversation.png');
+  await checkLocalReader(panel, await readText(panel, '.turn[data-role="assistant"] p'));
   console.log('PASS cookie-authenticated text POST and real CSRF guard');
 
   await script(panel, `(() => {

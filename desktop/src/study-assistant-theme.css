@@ -55,6 +55,13 @@ button {
 }
 
 button:enabled { cursor: pointer; }
+.reply-heading { display: flex; align-items: center; justify-content: space-between; }
+button.read-reply {
+  color: var(--accent); background: var(--tint); border: 1px solid transparent;
+  font-size: .9rem; font-weight: 600; border-radius: 999px; padding: 4px 11px;
+}
+button.read-reply:enabled:hover { border-color: var(--accent); }
+button.read-reply[data-playback="speaking"] { background: var(--accent); color: var(--on-accent); }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 @media (prefers-reduced-motion: reduce) {

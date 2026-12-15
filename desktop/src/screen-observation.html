@@ -10,6 +10,7 @@
   <script src="screen-tutor-prompts.js" defer></script>
   <script src="screen-retry.js" defer></script>
   <script src="screen-selection.js" defer></script>
+  <script src="local-reader.js" defer></script>
   <script src="screen-observation-renderer.js" defer></script>
 </head>
 <body>
@@ -96,7 +97,10 @@
       </form>
       <p id="cloud-message" role="status"></p>
       <section id="screen-turn" aria-labelledby="turn-label" hidden>
-        <h3 id="turn-label">Plani</h3>
+        <div class="reply-heading">
+          <h3 id="turn-label">Plani</h3>
+          <button class="read-reply" id="read-reply" type="button" hidden title="Read this reply on this device">Read aloud</button>
+        </div>
         <p id="screen-reply" role="status" hidden></p>
         <label for="screen-attempt">Your next step</label>
         <textarea id="screen-attempt" rows="3" maxlength="3000" placeholder="What did you try, and why?" aria-describedby="attempt-help"></textarea>
