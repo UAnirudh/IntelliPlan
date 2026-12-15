@@ -132,7 +132,7 @@ function makePlaniSetup({ BrowserWindow, ipcMain, origin, fetch, readSetting, wr
     if (!['ask', 'auto'].includes(mode)) return { error: 'Choose a scheduled study start option.' };
     return scheduledPreference(state, mode);
   });
-  async function proactivePreference(state, mode) {
+  async function proactivePreference(state, mode, prepareCanvas) {
     const target = new URL(origin()).origin;
     const error = { error: 'Could not verify the study offer setting.' };
     const previous = state.proactiveScope;
@@ -152,21 +152,32 @@ function makePlaniSetup({ BrowserWindow, ipcMain, origin, fetch, readSetting, wr
       }
       const read = () => readSetting(OFFER_SETTING)?.[target];
       state.proactiveScope = { target, scope: data.scope };
-      if (mode !== undefined) {
+      if (mode !== undefined || prepareCanvas !== undefined) {
         if (previous?.target !== target || previous.scope !== data.scope) {
           return { error: 'Your account changed. Check the study offer setting again.' };
         }
         const write = record => writeSetting(OFFER_SETTING, { ...readSetting(OFFER_SETTING), [target]: record });
-        if (!setStudyOfferMode(read, write, data.scope, mode)) return { error: 'Could not save the study offer setting.' };
-        onProactiveChange();
+        if (prepareCanvas !== undefined) {
+          if (prepareCanvas && data.manual_start) return { error: 'Enable automatic starts first.' };
+          const setting = read();
+          const current = setting?.scope === data.scope ? setting : { scope: data.scope, mode: 'off' };
+          if (!write({ ...current, prepareCanvas })) return { error: 'Could not save Canvas matching.' };
+        } else {
+          if (!setStudyOfferMode(read, write, data.scope, mode)) return { error: 'Could not save the study offer setting.' };
+          onProactiveChange();
+        }
       }
       const setting = read();
       return { mode: setting?.scope === data.scope && MODES.has(setting.mode) ? setting.mode : 'off',
-        manualStart: data.manual_start };
+        manualStart: data.manual_start, prepareCanvas: setting?.scope === data.scope && setting.prepareCanvas === true };
     } catch {
       return error;
     }
   }
+  handle('prepare-canvas', (state, enabled) => {
+    if (typeof enabled !== 'boolean') return { error: 'Choose whether to match Canvas assignments.' };
+    return proactivePreference(state, undefined, enabled);
+  });
   handle('proactive-preference', state => proactivePreference(state));
   handle('set-proactive-preference', (state, mode) => {
     if (!MODES.has(mode)) return { error: 'Choose Off, Gentle, or Active.' };

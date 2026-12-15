@@ -11,6 +11,7 @@ const finish = byId('finish');
 const scheduledMode = byId('scheduled-mode');
 const scheduledStatus = byId('scheduled-status');
 const saveScheduledMode = byId('save-scheduled-mode');
+const prepareCanvas = byId('prepare-canvas');
 const proactiveMode = byId('proactive-mode');
 const proactiveStatus = byId('proactive-status');
 const saveProactiveMode = byId('save-proactive-mode');
@@ -99,6 +100,10 @@ async function refreshScheduledMode(accountState, request) {
 
 function showProactiveMode(setting, message) {
   proactiveSetting = setting;
+  prepareCanvas.checked = setting?.prepareCanvas === true;
+  prepareCanvas.disabled = !setting || (setting.manualStart && !prepareCanvas.checked);
+  byId('prepare-status').textContent = !setting ? '' : setting.manualStart
+    ? 'Requires automatic starts.' : prepareCanvas.checked ? 'Matching is on.' : 'Matching is off.';
   proactiveMode.value = setting?.mode || 'off';
   proactiveMode.disabled = !setting;
   saveProactiveMode.disabled = true;
@@ -147,6 +152,36 @@ saveScheduledMode.addEventListener('click', async event => {
   if (error) {
     showFeedback(error);
     void refreshStatus();
+  }
+});
+
+prepareCanvas.addEventListener('change', async event => {
+  if (!event.isTrusted || savingScheduledMode || savingProactiveMode || !proactiveSetting) {
+    prepareCanvas.checked = proactiveSetting?.prepareCanvas === true;
+    return;
+  }
+  savingProactiveMode = true;
+  const pendingMode = proactiveMode.value;
+  const enabled = prepareCanvas.checked;
+  prepareCanvas.disabled = proactiveMode.disabled = saveProactiveMode.disabled = true;
+  byId('prepare-status').textContent = 'Saving…';
+  try {
+    const result = await setup.prepareCanvas(enabled);
+    if (result?.error) {
+      showProactiveMode(undefined);
+      showFeedback(result.error);
+    } else {
+      showProactiveMode(result);
+      proactiveMode.value = pendingMode;
+      saveProactiveMode.disabled = pendingMode === result.mode;
+      showFeedback();
+    }
+  } catch {
+    showProactiveMode(undefined);
+    showFeedback('Could not save Canvas matching.');
+  } finally {
+    savingProactiveMode = false;
+    if (!proactiveSetting) void refreshStatus();
   }
 });
 

@@ -146,11 +146,12 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.url === '/api/active/scheduled-start' && req.method === 'POST') {
     if (studyOfferCandidate || process.argv.includes('--shared-clock-only') || process.argv.includes('--shared-panel-only')) return send(200, { started: false });
-    active = { id: 823, state: 'running', title: 'Synthetic automatic session', planned_minutes: 25 };
+    active = { id: 823, state: 'running', title: 'Synthetic automatic session', planned_minutes: 25,
+      course: 'Synthetic Algebra' };
     return send(201, { started: true, session: active });
   }
   if (req.url === '/api/active/scheduled-offer' && req.method === 'GET') {
-    return send(200, { available: true, scope: studyOfferScope, manual_start: true,
+    return send(200, { available: true, scope: studyOfferScope, manual_start: !process.argv.some(arg => arg.startsWith('--scheduled-materials')),
       offer: req.headers['x-intelliplan-study-offer-scope'] === studyOfferScope ? studyOfferCandidate : null });
   }
   if (req.url === '/api/active/focus-permission') return send(200, { allowed: monitoringAllowed });
@@ -227,6 +228,9 @@ const server = http.createServer(async (req, res) => {
       { id: 'malformed', course_id: '413', title: 'Malformed assignment' },
       ...(process.argv.includes('--study-offers-only') ? [
         { id: '25', course_id: '98', title: selectedStudy.title, course: selectedStudy.course },
+      ] : []),
+      ...(process.argv.includes('--scheduled-materials-only') ? [
+        { id: '25', course_id: '98', title: 'Synthetic automatic session', course: 'Synthetic Algebra' },
       ] : []),
       ...(ambiguousMatch ? [{ id: '26', course_id: '98', title: 'Synthetic geometry review', course: 'Synthetic Algebra' }] : []),
       ...(process.argv.includes('--course-practice-only') ? [
@@ -805,6 +809,7 @@ async function main() {
   tray.setToolTip('Synthetic IntelliPlan test');
   const opened = [];
   let selectedTextSize;
+  let scheduledClick;
   let proactiveSetting;
   const assistant = makeStudyAssistant({
     origin: () => origin,
@@ -820,6 +825,7 @@ async function main() {
       selectedTextSize = value;
       return true;
     },
+    onScheduledStart: open => { scheduledClick = open; },
     readProactive: () => proactiveSetting,
     writeProactive: value => { proactiveSetting = value; return true; },
   });
@@ -1537,6 +1543,47 @@ async function main() {
     assistant.suspend();
     tray.destroy();
     console.log('PASS shared session refresh on return, draft preserved, no timer takeover');
+    return;
+  }
+  const wrongAccount = process.argv.includes('--scheduled-materials-mismatch-only');
+  if (wrongAccount || process.argv.includes('--scheduled-materials-off-only')) {
+    proactiveSetting = { mode: 'off', scope: wrongAccount ? 'b'.repeat(64) : studyOfferScope, prepareCanvas: wrongAccount };
+    await assistant.checkScheduled();
+    await scheduledClick();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+    await until(() => shownControl(panel, 'pause-study'), 'started');
+    await until(() => script(panel, '!document.querySelector("#open-assignments").disabled'), 'idle');
+    assert.deepEqual(assignmentReads, []);
+    assert.equal(await shownControl(panel, 'assignment-picker'), false);
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS Canvas lookup skipped for disabled or mismatched settings');
+    return;
+  }
+  if (process.argv.includes('--scheduled-materials-only')) {
+    proactiveSetting = { scope: studyOfferScope, mode: 'off', prepareCanvas: true };
+    await assistant.checkScheduled();
+    assert.equal(assignmentReads.length, 0);
+    await scheduledClick();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+    await until(() => shownControl(panel, 'assignment-match'), 'automatic Canvas match');
+    assert.equal(await readText(panel, '#assignment-match-title'), active.title);
+    assert.deepEqual(assignmentReads, ['GET']);
+    assert.equal(await script(panel, 'document.querySelector("#assignment-options").checkVisibility()'), false);
+    await captureForReview(panel, 'study-scheduled.png');
+    await click(panel, '#browse-assignments');
+    assert.equal(await script(panel, 'document.querySelector("#assignment-options").checkVisibility()'), true);
+    await click(panel, '#cancel-assignment');
+    await setQuestion(panel, 'Keep draft');
+    await scheduledClick();
+    assert.equal(await script(panel, 'document.querySelector("#question").value'), 'Keep draft');
+    assert.deepEqual(assignmentReads, ['GET']);
+    assert.deepEqual(opened, []);
+    assistant.suspend();
+    await scheduledClick();
+    assert.ok(panel.isDestroyed(), 'expired notification does not reopen a session');
+    tray.destroy();
+    console.log('PASS scheduled notification opens the exact session with one opted-in Canvas lookup and preserves drafts');
     return;
   }
   if (process.argv.includes('--scheduled-refresh-only')) {

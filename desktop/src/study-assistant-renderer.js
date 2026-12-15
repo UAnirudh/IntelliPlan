@@ -103,6 +103,7 @@ function updateControls() {
   $('open-assignments').hidden = Boolean(assignment);
   $('open-assignments').disabled = busy || choosingAssignment || Boolean(recording || crop || screenshot) ||
     !$('source-picker').hidden;
+  $('browse-assignments').disabled = busy;
   $('assignment-options').disabled = busy;
   $('assignment-match').disabled = busy || sessionBusy;
   $('assignment-match').hidden = !assignmentMatch || Boolean($('assignment-options').value);
@@ -125,7 +126,8 @@ function updateControls() {
   $('attachment').hidden = ['source-picker', 'snapshot-preview', 'voice-preview'].every(id => $(id).hidden);
   const needsRoom = Boolean(captureMessage || assignment) || choosingAssignment || !$('attachment').hidden ||
     $('empty-chat').hidden || !$('finish-confirmation').hidden || !agenda.hidden;
-  const shortReview = sessionView?.kind === 'reminder' && !agenda.hidden && $('study-move').hidden;
+  const shortReview = agenda.hidden ? $('assignment-picker').classList.contains('suggested')
+    : sessionView?.kind === 'reminder' && $('study-move').hidden;
   const nextLayout = crop ? 'crop' : shortReview ? 'reminder' : needsRoom ? 'expanded' : sessionView?.managed ? 'session' : 'compact';
   if (layout !== nextLayout) {
     layout = nextLayout;
@@ -264,6 +266,7 @@ function assignmentDetails(item) {
 }
 
 function clearAssignmentMatch() {
+  $('assignment-picker').classList.remove('suggested');
   assignmentMatch = null;
   $('assignment-match-title').textContent = '';
   $('assignment-match').hidden = true;
@@ -656,7 +659,15 @@ async function refreshPlan() {
     sessionBusy = false;
     updateStudyControls();
     if (sessionRefreshPending) void refreshPlan();
+    else prepareScheduledMaterials();
   }
+}
+
+function prepareScheduledMaterials() {
+  if (!sessionView?.prepareCanvas || !canRefreshSession() || !document.hasFocus() ||
+      question.value.trim() || assignment || $('empty-chat').hidden) return;
+  sessionView = { ...sessionView, prepareCanvas: false };
+  void openAssignments(sessionView.sessionId);
 }
 
 async function studyAction(action) {
@@ -1244,12 +1255,16 @@ $('open-assignments').addEventListener('click', async event => {
   if (event.isTrusted) await openAssignments();
 });
 
-async function openAssignments() {
+async function openAssignments(scheduledId) {
   if ($('open-assignments').disabled || assignment || !agenda.hidden) return;
   await run(async () => {
     feedback('Loading Canvas assignments…');
-    const result = await assistant.listAssignments();
-    if (result.cancelled || !agenda.hidden) return;
+    const result = await assistant.listAssignments(scheduledId);
+    if (result.cancelled || !agenda.hidden || (scheduledId && (sessionView?.sessionId !== scheduledId ||
+        sessionView.kind !== 'running' || !document.hasFocus() || question.value.trim()))) {
+      feedback();
+      return;
+    }
     if (result.error) { showProblem(result); return; }
     if (!result.assignments?.length) {
       feedback('No Canvas assignments are available.');
@@ -1257,12 +1272,23 @@ async function openAssignments() {
     }
     const options = $('assignment-options');
     const matches = fillAssignmentOptions(options, result.assignments, sessionView);
+    if (scheduledId && !assignmentMatch) {
+      closeAssignmentPicker();
+      return;
+    }
+    $('assignment-picker').classList.toggle('suggested', Boolean(scheduledId));
     $('assignment-picker').hidden = false;
     $('open-assignments').setAttribute('aria-expanded', 'true');
-    feedback(matches ? 'Assignments from ' + sessionView.course + ' appear first.' : '');
+    feedback(!scheduledId && matches ? 'Assignments from ' + sessionView.course + ' appear first.' : '');
   });
-  if (!$('assignment-picker').hidden) $('assignment-options').focus();
+  if (!$('assignment-picker').hidden) {
+    $(scheduledId && assignmentMatch ? 'assignment-match' : 'assignment-options').focus();
+  }
 }
+$('browse-assignments').addEventListener('click', () => {
+  clearAssignmentMatch();
+  $('assignment-options').focus();
+});
 $('assignment-options').addEventListener('change', updateControls);
 $('assignment-match').addEventListener('click', async event => {
   if (!event.isTrusted || !assignmentMatch || busy || sessionBusy || $('assignment-match').hidden) return;
@@ -1608,6 +1634,7 @@ window.addEventListener('blur', event => {
   if (event.isTrusted) lastTrustedBlurTime = performance.now();
 });
 window.addEventListener('focus', event => {
+  if (event.isTrusted) prepareScheduledMaterials();
   if (!event.isTrusted || lastTrustedBlurTime === null) return;
   const timeAway = performance.now() - lastTrustedBlurTime;
   lastTrustedBlurTime = null;

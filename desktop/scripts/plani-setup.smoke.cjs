@@ -48,6 +48,9 @@ const server = http.createServer((request, response) => {
         sendPreference();
       });
     }
+  } else if (request.url === '/api/active/scheduled-offer') {
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ available: true, scope: 'a'.repeat(64), manual_start: scheduledMode !== 'auto' }));
   } else if (request.url.startsWith('/api/')) {
     response.writeHead(200, { 'Content-Type': 'application/json' });
     response.end('{}');
@@ -91,14 +94,25 @@ server.listen(0, '127.0.0.1', async () => {
     await run('const select = document.querySelector("#scheduled-mode"); select.value = "auto"; ' +
       'select.dispatchEvent(new Event("change"));');
     assert.equal(scheduledMode, 'ask', 'changing the selection is not consent until Save');
-    const save = await run('(() => { const button = document.querySelector("#save-scheduled-mode");' +
-      'button.scrollIntoView({ block: "nearest" }); const rect = button.getBoundingClientRect();' +
-      'return { x: Math.floor(rect.left + rect.width / 2), y: Math.floor(rect.top + rect.height / 2) }; })()');
-    setup.webContents.sendInputEvent({ type: 'mouseDown', ...save, button: 'left', clickCount: 1 });
-    setup.webContents.sendInputEvent({ type: 'mouseUp', ...save, button: 'left', clickCount: 1 });
+    async function clickControl(selector) {
+      const point = await run('(() => { const button = document.querySelector(' + JSON.stringify(selector) + ');' +
+        'button.scrollIntoView({ block: "center" }); const rect = button.getBoundingClientRect();' +
+        'return { x: Math.floor(rect.left + rect.width / 2), y: Math.floor(rect.top + rect.height / 2) }; })()');
+      for (const type of ['mouseDown', 'mouseUp']) {
+        setup.webContents.sendInputEvent({ type, ...point, button: 'left', clickCount: 1 });
+      }
+    }
+    await clickControl('#save-scheduled-mode');
     await until(() => scheduledMode === 'auto', 'explicit automatic-start opt-in');
     await until(() => run('document.querySelector("#scheduled-status").textContent.includes("Automatic start is enabled")'),
       'verified automatic-start status');
+    await until(() => run('!document.querySelector("#prepare-canvas").disabled'), 'Canvas matching available');
+    assert.equal(await run('document.querySelector("#prepare-canvas").checked'), false);
+    for (const value of ['on', 'off']) {
+      await clickControl('#prepare-canvas');
+      await until(() => run('document.querySelector("#prepare-status").textContent')
+        .then(text => text === 'Matching is ' + value + '.'), 'Canvas matching ' + value);
+    }
     if (['win32', 'darwin'].includes(process.platform)) {
       assert.equal(await run('document.querySelector("#startup").disabled'), false);
       await run('document.querySelector("#startup").click()');

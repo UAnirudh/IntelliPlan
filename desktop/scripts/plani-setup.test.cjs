@@ -118,8 +118,8 @@ test('study offers default to Off and an account change cannot inherit or save a
   setup.show();
   const data = { available: true, manual_start: true, scope: 'a'.repeat(64) };
   setResponse(() => Response.json(data));
-  assert.deepEqual(await invoke('proactive-preference'), { mode: 'off', manualStart: true });
-  assert.deepEqual(await invoke('set-proactive-preference', 'gentle'), { mode: 'gentle', manualStart: true });
+  assert.deepEqual(await invoke('proactive-preference'), { mode: 'off', manualStart: true, prepareCanvas: false });
+  assert.deepEqual(await invoke('set-proactive-preference', 'gentle'), { mode: 'gentle', manualStart: true, prepareCanvas: false });
   assert.ok(calls.every(call => !call.options.method && !call.options.body));
   setResponse(() => Response.json({ ...data, scope: 'b'.repeat(64) }));
   assert.match((await invoke('set-proactive-preference', 'active')).error, /account changed/);
@@ -181,4 +181,22 @@ test('setup IPC rejects foreign frames and paths, and enables startup only on an
   assert.deepEqual(visited, ['/login', '/settings/learning-notes']);
   assert.equal(invoke('startup', true).startup.active, true);
   assert.equal(invoke('startup', false).startup.active, false);
+});
+
+test('preparing Canvas requires verified automatic starts and is scoped to the account', async () => {
+  const { setup, invoke, setResponse } = fixture();
+  setup.show();
+  const data = { available: true, manual_start: true, scope: 'a'.repeat(64) };
+  setResponse(() => Response.json(data));
+  await invoke('proactive-preference');
+  assert.ok((await invoke('prepare-canvas', true)).error);
+  data.manual_start = false;
+  assert.equal((await invoke('prepare-canvas', true)).prepareCanvas, true);
+  assert.equal((await invoke('set-proactive-preference', 'gentle')).prepareCanvas, true);
+  data.scope = 'b'.repeat(64);
+  assert.match((await invoke('prepare-canvas', true)).error, /account changed/);
+  assert.equal((await invoke('proactive-preference')).prepareCanvas, false);
+  data.scope = 'a'.repeat(64);
+  assert.equal((await invoke('proactive-preference')).prepareCanvas, true);
+  assert.equal((await invoke('prepare-canvas', false)).prepareCanvas, false);
 });

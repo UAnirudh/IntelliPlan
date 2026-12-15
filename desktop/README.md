@@ -34,8 +34,16 @@ With study offers enabled, click **Study soon** on the compact bar to
 review the exact upcoming block in Plani. Start or reschedule it there.
 Select **Find Canvas assignments when I start** to open the assignment
 picker after the session starts. Plani suggests a unique course and title
-match. You choose whether to open its materials. Background notification
-clicks continue to open the full Active Study view.
+match. You choose whether to open its materials. Upcoming study offers in system
+notifications open the full Active Study view.
+
+When Plani starts a session automatically, click its notification to
+open the timer in the overlay. In setup, enable **Find Canvas assignments
+after automatic starts** to look for one matching title and course when
+you open Plani during that session. This setting defaults to off and applies
+to the current account on this computer. Plani leaves your draft alone.
+Choose **Read Canvas materials** to open the match, **Choose another** to
+browse, or **Cancel** to keep studying without attaching anything.
 
 The compact bar shows elapsed time for sessions managed by this desktop.
 It receives only the clock state and elapsed seconds. Its microphone shortcut
@@ -62,8 +70,8 @@ continue to use saved conversation history.
 
 Open **Canvas** to see assignments from the current or upcoming course first.
 The picker compares course names locally and leaves the choice to you.
-When one assignment matches both the course and the study title, **Use
-assignment and read materials** selects it and opens the reader in one step.
+When one assignment matches both the course and the study title, **Read
+Canvas materials** selects it and opens the reader in one step.
 Choose **Read materials** to preview assignment directions and matching connected
 files. The reader fetches bounded text on request. It does not call the tutor.
 Highlight up to 600 characters to draft a hint request, or choose **Practice**

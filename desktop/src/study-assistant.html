@@ -164,12 +164,14 @@
       <textarea id="question" rows="2" maxlength="4000" placeholder="Ask Plani anything…"></textarea>
       <div id="assignment-picker" hidden>
         <button type="button" id="assignment-match" hidden>
-          <span>Use assignment and read materials</span>
+          <span>Read Canvas materials</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
           <strong id="assignment-match-title"></strong>
         </button>
         <label for="assignment-options">Canvas assignments</label>
         <select id="assignment-options"></select>
         <div class="capture-actions">
+          <button type="button" id="browse-assignments" class="quiet">Choose another</button>
           <button type="button" id="choose-assignment">Use assignment</button>
           <button type="button" class="quiet" id="cancel-assignment">Cancel</button>
         </div>

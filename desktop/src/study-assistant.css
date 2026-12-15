@@ -516,8 +516,16 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
 #drill-back { margin-right: auto; }
 #drill .primary { text-align: center; min-width: 84px; min-height: 36px; }
 
+#assignment-picker:not(.suggested) #browse-assignments,
+#assignment-picker.suggested :is(label, select, #choose-assignment),
+#composer:has(#assignment-picker.suggested) > :is(textarea, .composer-actions) { display: none; }
+#assignment-picker.suggested { background: transparent; border: 0; }
+#assignment-picker.suggested .capture-actions { justify-content: space-between; }
+#assignment-match svg { grid-column: 2; grid-row: 1 / 3; align-self: center; color: var(--accent); }
 #assignment-match {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  text-align: left;
   gap: 3px;
   padding: 9px 12px;
   background: var(--tint);

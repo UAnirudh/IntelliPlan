@@ -17,6 +17,8 @@ function fixture() {
   const timers = new Set();
   let next;
   let notified = 0;
+  let dismissed = 0;
+  let click;
   let current = running;
   const electron = {
     ipcMain: { handle() {} },
@@ -36,9 +38,14 @@ function fixture() {
   const assistant = module.exports.makeStudyAssistant({
     origin: () => 'https://fixture.example',
     userAgent: () => 'Synthetic',
-    onScheduledStart: () => notified++,
+    onScheduledStart(open) {
+      click = open;
+      notified++;
+      return () => { dismissed++; };
+    },
   });
   return { assistant, calls, timers, notified: () => notified,
+    dismissed: () => dismissed, clickNotice: () => click(),
     setResult: callback => { next = callback; }, setCurrent: value => { current = value; } };
 }
 
@@ -84,4 +91,17 @@ test('a canceled or offline request never starts a local timer, and reconnect ca
   await assistant.checkScheduled();
   assert.equal(notified(), 1);
   assert.equal(timers.size, 1);
+});
+
+test('scheduled notices recheck session identity and are dismissed once on lock', async () => {
+  const { assistant, calls, setCurrent, setResult, dismissed, clickNotice } = fixture();
+  setResult(() => Response.json({ started: true, session: running }));
+  await assistant.checkScheduled();
+  setCurrent({ ...running, id: 103 });
+  await clickNotice();
+  assert.equal(calls.length, 3);
+  assistant.suspend();
+  assert.equal(dismissed(), 1);
+  await clickNotice();
+  assert.equal(calls.length, 3);
 });

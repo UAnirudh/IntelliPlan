@@ -612,14 +612,18 @@ async function pollNext() {
   }
 }
 
-function notifyScheduledStudyStart() {
+function notifyScheduledStudyStart(openSession) {
   if (!Notification.isSupported()) return;
   const notification = new Notification({
     title: 'Plani started a scheduled study session',
-    body: 'Open Active Study to pause or end the session.',
+    body: 'Open Plani for study materials and timer controls.',
   });
-  notification.on('click', openActive);
+  notification.once('click', openSession);
   notification.show();
+  return () => {
+    notification.removeListener('click', openSession);
+    notification.close();
+  };
 }
 
 function notifyStudyOffer(review) {

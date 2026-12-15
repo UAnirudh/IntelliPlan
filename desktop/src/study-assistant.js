@@ -78,6 +78,8 @@ function makeStudyAssistant({
   let accountGeneration = 0;
   let scheduledRequest;
   let scheduledSessionId;
+  let preparedSessionId;
+  let dismissScheduled;
   const barVisible = () => panel?.mode === 'bar' && !panel.window.isDestroyed() && panel.window.isVisible();
   const proactive = makeStudyOffers({
     read: readProactive, write: writeProactive, barVisible,
@@ -399,7 +401,9 @@ function makeStudyAssistant({
     clearInterval(clockTimer);
     managed = null;
     publishBarClock();
-    scheduledSessionId = undefined;
+    scheduledSessionId = preparedSessionId = undefined;
+    dismissScheduled?.();
+    dismissScheduled = undefined;
   }
 
   function notifySessionChanged(reason = 'change') {
@@ -471,7 +475,20 @@ function makeStudyAssistant({
       proactive.cancel();
       scheduledSessionId = row.id;
       notifySessionChanged();
-      onScheduledStart();
+      const generation = accountGeneration;
+      const id = row.id;
+      dismissScheduled = onScheduledStart(async () => {
+        const valid = () => generation === accountGeneration && target === origin() &&
+          scheduledSessionId === id && managed?.id === id;
+        if (!valid()) return;
+        const latest = await api(state, ACTIVE_API + '/current');
+        if (!valid() || !sameClock(latest.session)) return;
+        if (panel?.mode === 'panel') {
+          if (!panel.window.isDestroyed()) panel.window.focus();
+          return;
+        }
+        show('panel', panel?.displayId);
+      });
     } finally {
       scheduledRequest = undefined;
     }
@@ -604,6 +621,10 @@ function makeStudyAssistant({
     if (current.session?.title) {
       const view = activeView(current.session);
       if (!view.managed) state.sharedSessionShown = true;
+      if (view.managed && view.kind === 'running' && view.sessionId === scheduledSessionId &&
+          preparedSessionId !== scheduledSessionId && readProactive()?.prepareCanvas === true) {
+        view.prepareCanvas = true;
+      }
       return view;
     }
 
@@ -1046,7 +1067,16 @@ function makeStudyAssistant({
 
   localHandler('manage-notes', () => openNotes());
 
-  localHandler('list-assignments', async (state) => {
+  function scheduledMatchAllowed(state, id, scope, target, generation) {
+    const setting = readProactive();
+    return Number.isSafeInteger(id) && id > 0 && managed?.id === id && managed.state === 'running' &&
+      scheduledSessionId === id && !state.lifecycle.signal.aborted && !state.window.isDestroyed() &&
+      state.window.isFocused() && generation === accountGeneration && target === origin() &&
+      typeof scope === 'string' && /^[a-f0-9]{64}$/.test(scope) && setting?.scope === scope &&
+      setting.prepareCanvas === true && !state.assignment;
+  }
+
+  localHandler('list-assignments', async (state, scheduledId) => {
     if (state.answerPending || !state.window.isFocused()) {
       return { error: 'Open Ask Plani when it is ready to choose an assignment.' };
     }
@@ -1055,8 +1085,27 @@ function makeStudyAssistant({
     state.assignmentChoices = null;
     const { signal } = state.lifecycle;
     try {
+      const automatic = scheduledId !== undefined;
+      const target = origin();
+      const generation = accountGeneration;
+      const scope = automatic ? readProactive()?.scope : null;
+      const allowed = () => scheduledMatchAllowed(state, scheduledId, scope, target, generation);
+      if (automatic) {
+        if (preparedSessionId === scheduledId || !allowed()) return { cancelled: true };
+        const check = await api(state, OFFER_ROUTE);
+        if (!allowed() || check.scope !== scope || check.available !== true || check.manual_start !== false) {
+          return { cancelled: true };
+        }
+        const current = await api(state, ACTIVE_API + '/current');
+        if (!allowed() || !sameClock(current.session)) return { cancelled: true };
+        preparedSessionId = scheduledId;
+      }
       const result = await api(state, ASSIGNMENTS_API, {}, 25_000);
-      if (signal.aborted) return { cancelled: true };
+      if (signal.aborted || (automatic && !allowed())) return { cancelled: true };
+      if (automatic) {
+        const latest = await api(state, ACTIVE_API + '/current');
+        if (!allowed() || !sameClock(latest.session)) return { cancelled: true };
+      }
       if (result.error) return result;
       if (!Array.isArray(result.assignments) ||
           typeof result.assignment_selection !== 'string' || !result.assignment_selection ||
