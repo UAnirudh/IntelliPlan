@@ -39,3 +39,19 @@ select { max-width: 100%; min-width: 0; }
 .prompt-guide select { flex: 1 1 auto; }
 #screen-question button { justify-self: start; }
 #screen-reply { overflow-wrap: anywhere; white-space: pre-wrap; }
+
+.statusbar { z-index: 1; }
+#retry-settings, #retry-offer { display: grid; gap: 6px; }
+#retry-settings input { accent-color: var(--accent); }
+#retry-offer {
+  padding: 12px;
+  background: var(--tint);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+#retry-title { font-size: 1.06rem; color: var(--accent); margin: 0; }
+#retry-offer button { border-radius: 10px; font-weight: 600; }
+#retry-hint { color: var(--on-accent); background: var(--accent); }
+#retry-dismiss { background: transparent; }
+body:has(#retry-settings:not([hidden])) :is(#scope, #scope + p, label[for="source"], #source, #source + .actions) { display: none; }
+#message { overflow-wrap: anywhere; }

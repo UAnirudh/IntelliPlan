@@ -24,12 +24,62 @@ let asking = false;
 let lastTutorTurn;
 let insertedTutorPrompt;
 
+const retries = makeRetryDetector();
+const tips = $('retry-enabled');
+const offer = $('retry-offer');
+let nextTipAt = 0;
+let tipCount = 0;
+let tipExpiry;
+
+function clearTip() {
+  clearTimeout(tipExpiry);
+  retries.reset();
+  offer.hidden = true;
+}
+
+function checkForTip(context, now) {
+  if (!tips.checked || !stream || pending || document.hidden || asking || checkingCloudConsent ||
+      $('screen-draft').value.trim() || $('screen-context').value.trim() || !$('screen-reply').hidden) {
+    clearTip();
+    return;
+  }
+  if (!offer.hidden || now < nextTipAt || tipCount >= 2) return;
+  const { width, height } = frame;
+  const pixels = context.getImageData(0, 0, width, height).data;
+  if (!retries.sample(pixels, width, height, now)) return;
+  tipCount++;
+  nextTipAt = now + 10 * 60_000;
+  $('retry-hint').hidden = cloudCapability !== 'available';
+  offer.hidden = false;
+  tipExpiry = setTimeout(() => {
+    if (!offer.contains(document.activeElement)) clearTip();
+  }, 45_000);
+}
+
+tips.addEventListener('change', () => clearTip());
+$('retry-dismiss').addEventListener('click', event => {
+  if (!event.isTrusted || offer.hidden) return;
+  tips.checked = false;
+  clearTip();
+  tips.focus();
+});
+$('retry-hint').addEventListener('click', event => {
+  if (!event.isTrusted || offer.hidden || !stream || !tips.checked || asking || document.hidden ||
+      cloudCapability !== 'available' || $('screen-draft').value.trim() || $('screen-context').value.trim()) return;
+  clearTip();
+  $('screen-guide').value = 'hint';
+  controls();
+  insertTutorGuide(event);
+});
+
 function title(message) {
   $('status').textContent = message;
 }
 
 function controls() {
   const capturing = Boolean(stream);
+  $('retry-settings').hidden = pending || !capturing;
+  if (asking || $('screen-draft').value.trim() || $('screen-context').value.trim()) clearTip();
   const draft = $('screen-draft').value;
   const tooLong = composeScreenTutorQuestion(draft, $('screen-context').value).length > screenTutorQuestionLimit;
   $('source').disabled = loading || pending || capturing;
@@ -69,6 +119,8 @@ function clearTutorContext() {
 }
 
 function release() {
+  tips.checked = false;
+  clearTip();
   captureGeneration++;
   cloudGeneration++;
   cloudCapability = 'idle';
@@ -104,7 +156,10 @@ function pause(message = '') {
 function sample() {
   const width = video.videoWidth;
   const height = video.videoHeight;
-  if (!width || !height || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+  if (!width || !height || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+    clearTip();
+    return;
+  }
   const scale = Math.min(1, longestSide / Math.max(width, height));
   const sampleWidth = Math.max(1, Math.round(width * scale));
   const sampleHeight = Math.max(1, Math.round(height * scale));
@@ -112,8 +167,10 @@ function sample() {
     frame.width = sampleWidth;
     frame.height = sampleHeight;
   }
-  frame.getContext('2d').drawImage(video, 0, 0, sampleWidth, sampleHeight);
+  const context = frame.getContext('2d', { willReadFrequently: true });
+  context.drawImage(video, 0, 0, sampleWidth, sampleHeight);
   frameSampledAt = performance.now();
+  checkForTip(context, frameSampledAt);
 }
 
 async function showCloudCapability(generation) {

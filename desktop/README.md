@@ -107,6 +107,21 @@ recalled everything on the first try, **Draft a new challenge** covers the
 whole round. These actions appear when the composer is empty. Your guesses
 and scores stay out of the draft. Review it before choosing **Send**.
 
+### Local screen tips on Windows
+
+Open screen monitoring, choose one window or display, then start monitoring.
+**Offer local study tips until paused** is optional and starts off. Every two
+seconds, Plani compares a small grayscale image against a reference kept in
+memory for up to a minute. Two changes of different sizes that revert near
+the same spot can prompt a self-check. Animations can trigger it too.
+This does not identify mistakes or read the subject of the screen.
+
+Tips do not upload images or take focus. They are limited to two per
+monitoring window, at least ten minutes apart. **Turn tips off** stops tips
+without stopping capture. Pause clears the reference and turns tips off.
+When screen tutoring is available, **Draft a hint request** prepares editable
+text. Sending a frame still requires separate sharing consent and a send action.
+
 ### Spaced review
 
 Finish a **Review notes** round and choose **Schedule next review** to send

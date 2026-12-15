@@ -1840,6 +1840,30 @@ async function main() {
     await until(() => !indicator.isFocused(), 'captured window is focused');
     assistant.dismiss();
     assert.equal(indicator.isVisible(), true, 'indicator remains open independently of the panel');
+    const tipsOn = () => script(indicator, 'document.querySelector("#retry-enabled").checked');
+    assert.equal(await tipsOn(), false);
+    await click(indicator, '#retry-enabled');
+    fixture.focus();
+    await script(fixture, `const patch = document.createElement('div');
+      patch.style.cssText = 'position:fixed;left:26%;top:62%;height:12%;background:black';
+      document.body.appendChild(patch);`);
+    for (const width of [0, 14, 0, 21, 0]) {
+      await script(fixture, 'patch.style.width = "' + width + '%"');
+      const sampled = await script(indicator, 'frameSampledAt');
+      await until(() => script(indicator, 'frameSampledAt > ' + sampled + ' && ' +
+        '(() => { const data = frame.getContext("2d").getImageData(0,0,frame.width,frame.height).data;' +
+        'let black = 0; for (let i=0; i<data.length; i+=4) if(data[i+2]<12) black++;' +
+        'return (black > frame.width * frame.height * .006) === ' + Boolean(width) + '; })()'), 'sample synthetic change');
+    }
+    assert.equal(await shownControl(indicator, 'retry-offer'), true);
+    assert.equal(await shownControl(indicator, 'retry-hint'), false);
+    assert.equal(indicator.isFocused(), false, 'local tip did not steal focus');
+    assert.equal(monitoringFrames.length, 0);
+    await captureForReview(indicator, 'study-local-tip.png');
+    await click(indicator, '#retry-dismiss');
+    assert.equal(await tipsOn(), false);
+    assert.equal(await shownControl(indicator, 'retry-offer'), false);
+    await click(indicator, '#retry-enabled');
     assert.equal(await readText(indicator, '#status'), 'Screen monitoring active');
     await script(indicator, 'window.observedTrack = stream.getVideoTracks()[0]');
     await click(indicator, '#pause');
@@ -1850,6 +1874,7 @@ async function main() {
     await click(indicator, '#start');
     await until(async () => (await readText(indicator, '#status')) === 'Screen monitoring active', 'explicit resume');
     await until(() => shownControl(indicator, 'screen-tutor'), 'eligible screen tutor controls');
+    assert.equal(await tipsOn(), false, 'pause clears the tip permission');
     const writeDraft = (monitor, value) => script(monitor, '(() => {const draft = document.getElementById("screen-draft");' +
       'draft.value = ' + JSON.stringify(value) + '; draft.dispatchEvent(new Event("input")); })()');
     const readDraft = monitor => script(monitor, 'document.getElementById("screen-draft").value');
@@ -1860,6 +1885,32 @@ async function main() {
       await click(monitor, '#cloud-consent');
       await until(async () => /sharing is on/i.test(await readText(monitor, '#cloud-status')), 'explicit cloud consent');
     };
+    const simulateReversals = delay => script(indicator, `(() => {
+      const context = frame.getContext('2d');
+      const start = performance.now() + ${delay};
+      [0, .12, 0, .19, 0].forEach((size, index) => {
+        context.fillStyle = 'white';
+        context.fillRect(0, 0, frame.width, frame.height);
+        context.fillStyle = 'black';
+        context.fillRect(12, 16, frame.width * size, frame.height * .1);
+        checkForTip(context, start + index * 2000);
+      });
+    })()`);
+    await click(indicator, '#retry-enabled');
+    await simulateReversals(0);
+    assert.equal(await shownControl(indicator, 'retry-offer'), false, 'cooldown across pause');
+    await writeDraft(indicator, 'keep this draft');
+    await simulateReversals(610000);
+    assert.equal(await shownControl(indicator, 'retry-offer'), false, 'draft blocks tips');
+    await writeDraft(indicator, '');
+    await simulateReversals(620000);
+    assert.equal(await shownControl(indicator, 'retry-hint'), true);
+    await click(indicator, '#retry-hint');
+    assert.match(await readDraft(indicator), /one small hint/);
+    assert.equal(monitoringFrames.length, 0, 'accepting the tip only drafts');
+    await writeDraft(indicator, '');
+    await simulateReversals(1300000);
+    assert.equal(await shownControl(indicator, 'retry-offer'), false, 'two tips per monitoring window');
     await writeDraft(indicator, 'How can I start solving this synthetic problem?');
     await selectGuide(indicator, 'hint');
     await script(indicator, 'document.getElementById("insert-screen-guide").click()');

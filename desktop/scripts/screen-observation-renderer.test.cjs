@@ -58,6 +58,8 @@ async function fixture(overrides) {
       },
     },
     Option: class {},
+    makeRetryDetector: require('../src/screen-retry').makeRetryDetector,
+    clearTimeout, setTimeout,
     composeScreenTutorQuestion,
     screenTutorQuestionLimit: 4000,
     HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
