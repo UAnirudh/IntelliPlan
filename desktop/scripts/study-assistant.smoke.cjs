@@ -2090,6 +2090,20 @@ async function main() {
     const liveSize = nativeImage.createFromBuffer(Buffer.from(monitoringFrames[2].image_b64, 'base64')).getSize();
     assert.deepEqual([liveSize.width, liveSize.height], fullSize);
     assert.deepEqual(Object.keys(monitoringFrames[2]).sort(), ['image_b64', 'image_mime', 'question', 'share_frame']);
+    for (const count of [4, 5]) {
+      await click(indicator, '#quick-simpler');
+      await click(indicator, '#ask-screen');
+      await until(() => monitoringFrames.length === count && shownControl(indicator, 'screen-reply'), 'simplify follow-up');
+      assert.equal(await shownControl(indicator, 'offer-style'), count === 5);
+    }
+    await captureForReview(indicator, 'study-tutor-style.png');
+    await script(indicator, '$("accept-style").click()');
+    assert.equal(await shownControl(indicator, 'active-style'), false);
+    await click(indicator, '#accept-style');
+    assert.equal(await shownControl(indicator, 'active-style'), true);
+    assert.equal(monitoringFrames.length, 5);
+    await writeDraft(indicator, 'x'.repeat(3999));
+    assert.equal(await script(indicator, '$("ask-screen").disabled'), true);
     const heldReply = {};
     heldMonitoringReply = heldReply;
     await writeDraft(indicator, 'Help me reason through my next step.');
@@ -2099,6 +2113,8 @@ async function main() {
     await writeDraft(indicator, 'Help me reason through my next step using the same notation.');
     await click(indicator, '#ask-screen');
     await until(() => heldReply.release, 'synthetic Groq response pending');
+    assert.equal(monitoringFrames[5].question, 'Help me reason through my next step using the same notation.\n\n' +
+      await readContext(indicator) + '\n\nUse plain words and short steps.');
     assert.match(await readText(indicator, '#cloud-status'), /Request in progress/);
     await compactMonitor();
     assert.match(await readText(indicator, '#compact-status'), /Groq/);
@@ -2110,7 +2126,8 @@ async function main() {
     assert.equal(await readContext(indicator), '');
     assert.equal(await shownControl(indicator, 'screen-reply'), false, 'a canceled response is discarded');
     assert.equal(await readText(indicator, '#cloud-status'), 'Cloud sharing is off.');
-    assert.equal(monitoringFrames.length, 4);
+    assert.equal(monitoringFrames.length, 6);
+    assert.equal(await shownControl(indicator, 'active-style'), false);
     await compactMonitor();
     fixture.focus();
     fixture.destroy();

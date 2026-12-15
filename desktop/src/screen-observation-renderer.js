@@ -22,6 +22,7 @@ let cloudAllowed = false;
 let checkingCloudConsent = false;
 let asking = false;
 let lastTutorTurn;
+const tutorStyle = createTutorStyle();
 const replyGuides = ['hint', 'simpler', 'practice'];
 let insertedTutorPrompt;
 
@@ -225,7 +226,25 @@ function title(message) {
   $('status').textContent = message;
 }
 
+for (const id of ['accept-style', 'dismiss-style', 'remove-style']) {
+  $(id).addEventListener('click', event => {
+    if (!event.isTrusted || document.hidden || compact || asking || !cloudAllowed || !stream) return;
+    if (id === 'remove-style' ? $('active-style').hidden : $('offer-style').hidden || $('screen-turn').hidden) return;
+    if (id === 'accept-style') tutorStyle.accept();
+    else tutorStyle.dismiss();
+    controls();
+    if (id === 'remove-style') $('screen-draft').focus();
+    else $('screen-attempt').focus();
+  });
+}
+
 function controls() {
+  const { suggestion, instruction } = tutorStyle.snapshot();
+  $('offer-style').hidden = !suggestion;
+  $('style-suggestion').textContent = suggestion;
+  $('active-style').hidden = !instruction;
+  $('style-instruction').textContent = instruction;
+  $('remove-style').disabled = asking;
   reader.update();
   const capturing = Boolean(stream);
   const attempt = $('screen-attempt').value;
@@ -243,7 +262,7 @@ function controls() {
   updateStrip();
   if (asking || $('screen-draft').value.trim() || $('screen-context').value.trim()) clearTip();
   const draft = $('screen-draft').value;
-  const tooLong = composeScreenTutorQuestion(draft, $('screen-context').value).length > screenTutorQuestionLimit;
+  const tooLong = composeScreenTutorQuestion(draft, $('screen-context').value, instruction).length > screenTutorQuestionLimit;
   $('source').disabled = loading || pending || capturing;
   $('refresh').disabled = loading || pending || capturing;
   $('start').disabled = loading || pending || capturing || !$('source').value;
@@ -284,6 +303,7 @@ function setTutorContext(context) {
 }
 
 function clearTutorContext() {
+  tutorStyle.reset();
   setTutorContext('');
   insertedTutorPrompt = undefined;
   lastTutorTurn = undefined;
@@ -465,7 +485,8 @@ async function askAboutScreen(event) {
   const draft = $('screen-draft');
   const submittedDraft = draft.value;
   const submittedContext = $('screen-context').value;
-  const question = composeScreenTutorQuestion(submittedDraft, submittedContext);
+  const question = composeScreenTutorQuestion(submittedDraft, submittedContext, tutorStyle.snapshot().instruction);
+  const submittedGuide = insertedTutorPrompt?.text === submittedDraft ? insertedTutorPrompt.guide : undefined;
   if (!submittedDraft.trim() || question.length > screenTutorQuestionLimit) return;
   const topic = insertedTutorPrompt?.text === submittedDraft ? insertedTutorPrompt.topic || submittedDraft : submittedDraft;
   const generation = cloudGeneration;
@@ -481,6 +502,7 @@ async function askAboutScreen(event) {
       $('cloud-message').textContent = result.error || 'Could not complete your question. Try again.';
       return;
     }
+    tutorStyle.record(submittedGuide);
     $('screen-reply').textContent = result.reply;
     lastTutorTurn = { question: topic.slice(0, 1500).replace(/[\uD800-\uDBFF]$/, ''), reply: result.reply };
     if (draft.value === submittedDraft && $('screen-context').value === submittedContext) {

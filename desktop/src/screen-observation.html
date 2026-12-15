@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="study-assistant-theme.css">
   <link rel="stylesheet" href="screen-observation.css">
   <script src="screen-tutor-prompts.js" defer></script>
+  <script src="screen-tutor-style.js" defer></script>
   <script src="screen-retry.js" defer></script>
   <script src="screen-selection.js" defer></script>
   <script src="local-reader.js" defer></script>
@@ -91,7 +92,12 @@
           <p id="screen-context-help" class="muted">This text will be sent with your question. You can edit or remove it.</p>
           <button id="remove-screen-context" type="button">Remove previous context</button>
         </div>
-        <p id="screen-length-error" role="status" hidden>Shorten the question or previous context to 4,000 characters total.</p>
+        <div id="active-style" class="session-style" hidden>
+          <strong>Included with each question this session</strong>
+          <p id="style-instruction"></p>
+          <button type="button" id="remove-style">Remove preference</button>
+        </div>
+        <p id="screen-length-error" role="status" hidden>Shorten the question or context to fit 4,000 characters including any preference.</p>
         <p id="attempt-conflict" role="status" hidden>Clear your unsent step below before starting a different question.</p>
         <button id="ask-screen" type="button" aria-describedby="cloud-disclosure" disabled>Send question and frame</button>
       </form>
@@ -102,6 +108,15 @@
           <button class="read-reply" id="read-reply" type="button" hidden title="Read this reply on this device">Read aloud</button>
         </div>
         <p id="screen-reply" role="status" hidden></p>
+        <div id="offer-style" class="session-style" hidden>
+          <strong>Keep this approach?</strong>
+          <p id="style-suggestion"></p>
+          <p class="muted">You asked twice. Add this instruction to future questions until you pause or turn off sharing?</p>
+          <div class="actions">
+            <button type="button" id="accept-style">Use this session</button>
+            <button type="button" id="dismiss-style">No thanks</button>
+          </div>
+        </div>
         <div class="reply-guides" role="group" aria-label="Draft a follow-up">
           <button type="button" id="quick-hint" disabled>Hint</button>
           <button type="button" id="quick-simpler" disabled>Simplify</button>

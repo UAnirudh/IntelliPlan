@@ -148,6 +148,19 @@ fields together fit within 4,000 characters. Review them before sending.
 The send button identifies whether the frozen area or a live frame goes with
 your message. **Reply** on the compact strip reopens the explanation.
 
+### Adapt screen tutoring for one session
+
+After two successful uses of the same unedited Hint, Simplify, or Practice
+prompt, Plani offers to include a short instruction with future questions.
+The offer uses local counts of prompt choices. It does not inspect the
+meaning of your work or add anything to Learning notes.
+
+**Use this session** shows the exact instruction above Send. It counts
+toward the 4,000-character limit and goes to Groq with each question you
+explicitly send. **No thanks** or **Remove preference** silences further
+offers for that session. Pausing, changing source, stopping monitoring or
+turning off sharing clears the preference and counts.
+
 ### Compact screen monitoring on Windows
 
 While monitoring is active, choose **Compact** to keep a movable strip

@@ -64,6 +64,7 @@ async function fixture(overrides) {
     clearTimeout, setTimeout,
     composeScreenTutorQuestion,
     buildScreenTutorPrompt: require('../src/screen-tutor-prompts').buildScreenTutorPrompt,
+    createTutorStyle: require('../src/screen-tutor-style').createTutorStyle,
     buildReasoningCheck,
     screenTutorQuestionLimit: 4000,
     HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
@@ -125,6 +126,41 @@ for (const [guide, expected] of [['hint', /one small hint/], ['simpler', /simple
     assert.deepEqual(questions, ['Why is the slope positive?']);
   });
 }
+
+test('removing a session preference preserves the draft and stops including it', async () => {
+  const questions = [];
+  const app = await fixture({
+    cloudConsent: async () => ({ allowed: true }),
+    askScreen: async question => {
+      questions.push(question);
+      return { reply: 'Consider the slope.' };
+    },
+  });
+  await app.start();
+  const el = app.element;
+  el('cloud-consent').checked = true;
+  el('cloud-consent').dispatch('change');
+  await settle();
+  for (let i = 0; i < 2; i++) {
+    el('screen-guide').value = 'hint';
+    el('screen-guide').dispatch('change');
+    el('insert-screen-guide').dispatch('click');
+    el('ask-screen').dispatch('click');
+    await settle();
+  }
+  assert.equal(el('offer-style').hidden, false);
+  el('accept-style').dispatch('click');
+  assert.equal(el('active-style').hidden, false);
+  el('screen-draft').value = 'Why is it positive?';
+  el('screen-draft').dispatch('input');
+  el('remove-style').dispatch('click');
+  assert.equal(el('active-style').hidden, true);
+  assert.equal(el('style-instruction').textContent, '');
+  el('ask-screen').dispatch('click');
+  await settle();
+  assert.equal(questions.length, 3);
+  assert.equal(questions[2], 'Why is it positive?');
+});
 
 test('monitoring remains active and local when cloud capability cannot be checked', async () => {
   const check = Promise.withResolvers();

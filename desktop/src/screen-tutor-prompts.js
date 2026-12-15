@@ -12,8 +12,8 @@ const screenTutorGuides = Object.freeze({
   practice: 'Give me one similar practice question and wait for my attempt before giving the answer.',
 });
 
-function composeScreenTutorQuestion(draft, context) {
-  return [draft.trim(), context.trim()].filter(Boolean).join('\n\n');
+function composeScreenTutorQuestion(draft, context, instruction = '') {
+  return [draft.trim(), context.trim(), instruction].filter(Boolean).join('\n\n');
 }
 
 function buildScreenTutorPrompt(guide, draft, previous, inserted) {
@@ -29,7 +29,7 @@ function buildScreenTutorPrompt(guide, draft, previous, inserted) {
     excerpt ? 'Excerpt from the previous explanation:\n' + excerpt : '',
   ].filter(Boolean).join('\n\n');
   if (composeScreenTutorQuestion(text, context).length > screenTutorQuestionLimit) return null;
-  return { text, context, original, topic: typed ? original.trim() : pastQuestion };
+  return { text, context, original, guide, topic: typed ? original.trim() : pastQuestion };
 }
 
 function buildReasoningCheck(attempt, previous) {
