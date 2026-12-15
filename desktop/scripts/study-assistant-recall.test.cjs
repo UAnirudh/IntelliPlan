@@ -147,3 +147,18 @@ test('topic review keeps relevance for ties and excludes unrelated due cards', (
   assert.deepEqual(chooseReview([items[3]], [], true).selection, []);
   assert.equal(items[0].daysUntilReview, 0);
 });
+
+test('quiz definitions hide the named concept and preserve the exact reading', () => {
+  for (const [input, expected] of [
+    ['Biology: Osmosis is the movement of water across a semipermeable membrane.', 'Osmosis'],
+    ['The separation of electric charges is called induction.', 'induction'],
+    ['The conversion of a liquid to gas is known as evaporation.', 'evaporation'],
+    ['A catalyst is a substance that accelerates a chemical reaction.', 'catalyst'],
+    ['The height is perpendicular to the base.', 'perpendicular'],
+    ['Height is another measurement of a triangle.', 'measurement'],
+  ]) {
+    const [card] = makeClozeCards(input);
+    assert.equal(card.answer, expected);
+    assert.equal(card.before + card.answer + card.after, input);
+  }
+});

@@ -63,6 +63,17 @@ function makeReviewRound(items, matches) {
   };
 }
 
+function definitionTerm(sentence) {
+  const patterns = [
+    /^\s*(?:(?:a|an|the)\s+)?([\p{L}\p{M}]+)\s+(?:is (?:a|an|the)|means|refers to|describes)\s/iu,
+    /\bis (?:called|termed|known as)\s+(?:(?:a|an|the)\s+)?([\p{L}\p{M}]+)[.!]?$/iu,
+  ];
+  for (const regex of patterns) {
+    const match = sentence.match(regex);
+    if (match) return match[1];
+  }
+}
+
 // Build a short, extractive quiz from the visible reading. Answers reference
 // the exact source wording and are never inferred or sent to a provider.
 function makeClozeCards(text) {
@@ -87,11 +98,14 @@ function makeClozeCards(text) {
     const normalized = normalize(sentence);
     if (sentences.has(normalized)) continue;
     sentences.add(normalized);
-    const best = words.filter(([word]) => {
+    const term = definitionTerm(sentence.slice(start));
+    const candidates = words.filter(([word]) => {
       const key = normalize(word);
       return word.length >= 5 && word.length <= 48 && !stopWords.has(key) && !seen.has(key) &&
         normalized.indexOf(key) === normalized.lastIndexOf(key);
-    }).sort((a, b) => b[0].length - a[0].length)[0];
+    });
+    const best = candidates.find(([word]) => word === term) ||
+      candidates.sort((a, b) => b[0].length - a[0].length)[0];
     if (!best) continue;
     const answer = best[0];
     const index = start + best.index;

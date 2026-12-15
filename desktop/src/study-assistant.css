@@ -521,6 +521,12 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
 #composer:has(#assignment-picker.suggested) > :is(textarea, .composer-actions) { display: none; }
 #assignment-picker.suggested { background: transparent; border: 0; }
 #assignment-picker.suggested .capture-actions { justify-content: space-between; }
+#quiz-match {
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  background: var(--surface); min-height: 36px;
+}
+#quiz-match svg { color: var(--accent); }
+#quiz-match:enabled:hover { background: var(--tint); }
 #assignment-match svg { grid-column: 2; grid-row: 1 / 3; align-self: center; color: var(--accent); }
 #assignment-match {
   display: grid;

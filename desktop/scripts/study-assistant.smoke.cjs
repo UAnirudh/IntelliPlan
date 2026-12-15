@@ -229,7 +229,7 @@ const server = http.createServer(async (req, res) => {
       ...(process.argv.includes('--study-offers-only') ? [
         { id: '25', course_id: '98', title: selectedStudy.title, course: selectedStudy.course },
       ] : []),
-      ...(process.argv.includes('--scheduled-materials-only') ? [
+      ...(process.argv.includes('--scheduled-materials-only') || process.argv.includes('--scheduled-materials-quiz-only') ? [
         { id: '25', course_id: '98', title: 'Synthetic automatic session', course: 'Synthetic Algebra' },
       ] : []),
       ...(ambiguousMatch ? [{ id: '26', course_id: '98', title: 'Synthetic geometry review', course: 'Synthetic Algebra' }] : []),
@@ -281,7 +281,8 @@ const server = http.createServer(async (req, res) => {
     }
     return send(200, {
       title: 'Triangle area and height',
-      content: 'Assignment directions: Draw a triangle and label its base.\n\nGeometry guide: The height is perpendicular to the base.\n\nCompare <b>two triangles</b> with the same area.',
+      content: (process.argv.includes('--scheduled-materials-quiz-only') ?
+        'A triangle is a polygon with three sides. ' : '') + 'Assignment directions: Draw a triangle and label its base.\n\nGeometry guide: The height is perpendicular to the base.\n\nCompare <b>two triangles</b> with the same area.',
       skipped_count: 1,
     });
   }
@@ -1145,6 +1146,14 @@ async function main() {
     await until(() => shownControl(panel, 'drill'), 'full reading quiz');
     assert.match(await readText(panel, '#drill-sentence'), /height is _____ to the base/);
     await click(panel, '#drill-input');
+    await panel.webContents.insertText('perpendicular');
+    await click(panel, '#drill-check');
+    await click(panel, '#drill-next');
+    await until(async () => (await readText(panel, '#drill-sentence')) === 'Round complete', 'quiz with draft');
+    assert.equal(await shownControl(panel, 'drill-apply'), false);
+    await click(panel, '#drill-back');
+    await click(panel, '#materials-practice');
+    await click(panel, '#drill-input');
     await panel.webContents.insertText('unsent private guess');
     await click(panel, '#materials-close');
     await until(async () => !(await readText(panel, '#drill-sentence')), 'clear quiz on close');
@@ -1560,7 +1569,8 @@ async function main() {
     console.log('PASS Canvas lookup skipped for disabled or mismatched settings');
     return;
   }
-  if (process.argv.includes('--scheduled-materials-only')) {
+  const directQuiz = process.argv.includes('--scheduled-materials-quiz-only');
+  if (process.argv.includes('--scheduled-materials-only') || directQuiz) {
     proactiveSetting = { scope: studyOfferScope, mode: 'off', prepareCanvas: true };
     await assistant.checkScheduled();
     assert.equal(assignmentReads.length, 0);
@@ -1571,6 +1581,59 @@ async function main() {
     assert.deepEqual(assignmentReads, ['GET']);
     assert.equal(await script(panel, 'document.querySelector("#assignment-options").checkVisibility()'), false);
     await captureForReview(panel, 'study-scheduled.png');
+    if (directQuiz) {
+      await script(panel, 'document.querySelector("#quiz-match").click()');
+      assert.equal(await script(panel, 'document.querySelector("#materials").open'), false);
+      await click(panel, '#quiz-match');
+      await until(() => shownControl(panel, 'drill'), 'quiz');
+      assert.match(await readText(panel, '#drill-sentence'), /_____/);
+      await captureForReview(panel, 'study-direct-quiz.png');
+      assert.deepEqual(received, []);
+      await click(panel, '#drill-back');
+      await until(() => shownControl(panel, 'materials-text'), 'visible');
+      assert.match(await readText(panel, '#materials-text'), /perpendicular/);
+      await click(panel, '#materials-practice');
+      for (const word of ['triangle', 'private guess', 'perpendicular']) {
+        await until(() => shownControl(panel, 'drill-input'), 'quiz input');
+        await click(panel, '#drill-input');
+        await panel.webContents.insertText(word);
+        await click(panel, '#drill-check');
+        await click(panel, '#drill-next');
+      }
+      await until(() => shownControl(panel, 'drill-apply'), 'targeted practice');
+      assert.match(await readText(panel, '#drill-apply'), /tricky terms/);
+      assert.match(await readText(panel, '#materials-status'), /perpendicular/);
+      await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await captureForReview(panel, 'study-quiz-transfer.png');
+      await click(panel, '#drill-apply');
+      await until(() => script(panel, '!document.querySelector("#materials").open'), 'reader closed');
+      const draft = await script(panel, 'document.querySelector("#question").value');
+      assert.match(draft, /perpendicular/);
+      assert.doesNotMatch(draft, /private guess|triangle|polygon/i);
+      await setQuestion(panel, '');
+      await click(panel, '#assignment-materials');
+      await until(() => shownControl(panel, 'materials-text'), 'second round ready');
+      await click(panel, '#materials-practice');
+      for (const word of ['triangle', 'perpendicular']) {
+        await click(panel, '#drill-input');
+        await panel.webContents.insertText(word);
+        await click(panel, '#drill-check');
+        await click(panel, '#drill-next');
+      }
+      assert.match(await readText(panel, '#drill-apply'), /new challenge/);
+      await click(panel, '#drill-apply');
+      const challenge = await script(panel, 'document.querySelector("#question").value');
+      assert.match(challenge, /triangle/);
+      assert.match(challenge, /perpendicular/);
+      await click(panel, '#remove-assignment');
+      await until(() => script(panel, '!document.querySelector("#question").value'), 'clear untouched draft');
+      assert.deepEqual(savedQuizCards, []);
+      assert.deepEqual(received, []);
+      assistant.suspend();
+      tray.destroy();
+      console.log('PASS quiz directly from a scheduled match, source reading, no tutor request or automatic save');
+      return;
+    }
     await click(panel, '#browse-assignments');
     assert.equal(await script(panel, 'document.querySelector("#assignment-options").checkVisibility()'), true);
     await click(panel, '#cancel-assignment');

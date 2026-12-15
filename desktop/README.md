@@ -79,6 +79,11 @@ to draft a similar problem request. Review the question before sending. Sending
 can also share the selected assignment and matching files with the AI provider.
 Removing the assignment clears an untouched draft prepared by Plani.
 
+Select **Quick quiz from materials** on a unique Canvas match to go straight
+to practice. Plani uses the reading when it can find suitable sentences,
+and otherwise shows the source text. For common definitions, the quiz hides
+the named concept. **Back to reading** returns to the original passage.
+
 **Quick quiz** creates up to five missing-word questions from the loaded
 reading or highlighted passage. Plani checks the source wording locally,
 ignoring case. Missed words return with a clue. Leaving the quiz clears the
@@ -86,6 +91,12 @@ answers and progress. After checking an answer, choose **Save card to Learning
 notes** to keep the source sentence in your account. Revisit it under **Review
 notes** and manage or delete it in Settings. Saving requires Learning notes to
 be enabled and permitted by your school. Your attempt and score stay local.
+
+At the end of a round, **Draft practice for tricky terms** prepares a tutor
+request using the terms you retried and their original sentences. If you
+recalled everything on the first try, **Draft a new challenge** covers the
+whole round. These actions appear when the composer is empty. Your guesses
+and scores stay out of the draft. Review it before choosing **Send**.
 
 ### Spaced review
 

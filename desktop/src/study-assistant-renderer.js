@@ -105,8 +105,8 @@ function updateControls() {
     !$('source-picker').hidden;
   $('browse-assignments').disabled = busy;
   $('assignment-options').disabled = busy;
-  $('assignment-match').disabled = busy || sessionBusy;
-  $('assignment-match').hidden = !assignmentMatch || Boolean($('assignment-options').value);
+  $('quiz-match').disabled = $('assignment-match').disabled = busy || sessionBusy;
+  $('quiz-match').hidden = $('assignment-match').hidden = !assignmentMatch || Boolean($('assignment-options').value);
   $('choose-assignment').disabled = busy || !$('assignment-options').value;
   $('cancel-assignment').disabled = busy;
   $('remove-assignment').disabled = busy;
@@ -126,9 +126,10 @@ function updateControls() {
   $('attachment').hidden = ['source-picker', 'snapshot-preview', 'voice-preview'].every(id => $(id).hidden);
   const needsRoom = Boolean(captureMessage || assignment) || choosingAssignment || !$('attachment').hidden ||
     $('empty-chat').hidden || !$('finish-confirmation').hidden || !agenda.hidden;
-  const shortReview = agenda.hidden ? $('assignment-picker').classList.contains('suggested')
-    : sessionView?.kind === 'reminder' && $('study-move').hidden;
-  const nextLayout = crop ? 'crop' : shortReview ? 'reminder' : needsRoom ? 'expanded' : sessionView?.managed ? 'session' : 'compact';
+  const suggested = agenda.hidden && $('assignment-picker').classList.contains('suggested');
+  const shortReview = !agenda.hidden && sessionView?.kind === 'reminder' && $('study-move').hidden;
+  const nextLayout = crop ? 'crop' : shortReview ? 'reminder' : suggested ? 'compact' :
+    needsRoom ? 'expanded' : sessionView?.managed ? 'session' : 'compact';
   if (layout !== nextLayout) {
     layout = nextLayout;
     assistant.layout(layout);
@@ -269,7 +270,7 @@ function clearAssignmentMatch() {
   $('assignment-picker').classList.remove('suggested');
   assignmentMatch = null;
   $('assignment-match-title').textContent = '';
-  $('assignment-match').hidden = true;
+  $('quiz-match').hidden = $('assignment-match').hidden = true;
 }
 
 function closeAssignmentPicker() {
@@ -289,7 +290,7 @@ function studyStatus(message = '', error = false) {
 
 function updateStudyControls() {
   $('offer-canvas').disabled = sessionBusy;
-  $('assignment-match').disabled = busy || sessionBusy;
+  $('quiz-match').disabled = $('assignment-match').disabled = busy || sessionBusy;
   studySection.setAttribute('aria-busy', String(sessionBusy));
   for (const id of ['refresh-session', 'retry-session', 'start-study', 'open-active', 'pause-study',
     'finish-study', 'complete-study', 'end-study', 'cancel-finish', 'study-sign-in', 'open-study-planner',
@@ -1290,7 +1291,9 @@ $('browse-assignments').addEventListener('click', () => {
   $('assignment-options').focus();
 });
 $('assignment-options').addEventListener('change', updateControls);
-$('assignment-match').addEventListener('click', async event => {
+$('assignment-match').addEventListener('click', event => useMatchedMaterials(event, false));
+$('quiz-match').addEventListener('click', event => useMatchedMaterials(event, true));
+async function useMatchedMaterials(event, quizFirst) {
   if (!event.isTrusted || !assignmentMatch || busy || sessionBusy || $('assignment-match').hidden) return;
   const selected = assignmentMatch;
   let openReader = false;
@@ -1307,8 +1310,8 @@ $('assignment-match').addEventListener('click', async event => {
     closeAssignmentPicker();
     openReader = true;
   });
-  if (openReader) void openMaterials();
-});
+  if (openReader) void openMaterials(quizFirst);
+}
 $('choose-assignment').addEventListener('click', event => {
   if (!event.isTrusted || $('choose-assignment').disabled) return;
   run(async () => {
@@ -1876,6 +1879,8 @@ function setupDrill() {
   const next = $('drill-next');
 
   let reviewRound;
+  let roundCards = [];
+  const apply = $('drill-apply');
   let revealedCard;
   const save = $('drill-save');
   const saveStatus = $('drill-save-status');
@@ -1916,6 +1921,13 @@ function setupDrill() {
     showSave(null);
     const card = reviewRound.current();
     const { total, remaining, retries } = reviewRound;
+    if (!card) {
+      $('materials-status').textContent = retries
+        ? 'Worth another look · ' + roundCards.filter(item => item.missed).map(item => item.answer).join(', ')
+        : 'Try using the same ideas in a new situation.';
+    }
+    apply.hidden = Boolean(card || question.value.trim());
+    apply.textContent = retries ? 'Draft practice for tricky terms' : 'Draft a new challenge';
     label.textContent = `${total - remaining} of ${total} recalled`;
     sentence.textContent = card ? card.before + '_____' + card.after : 'Round complete';
     input.value = '';
@@ -1927,8 +1939,24 @@ function setupDrill() {
       ? `Hint · Starts with “${Array.from(card.answer)[0]}” and has ${Array.from(card.answer).length} letters.` : '') : retries
       ? `You recalled ${retries} ${retries === 1 ? 'word' : 'words'} after another try.`
       : 'You recalled every word on the first try.';
-    (card ? input : $('drill-back')).focus();
+    (card ? input : apply.hidden ? $('drill-back') : apply).focus();
   }
+
+  apply.addEventListener('click', event => {
+    if (!event.isTrusted || apply.hidden || !assignment || !reviewRound || reviewRound.remaining ||
+        !$('materials').open || question.value.trim()) return;
+    const focus = reviewRound.retries ? roundCards.filter(card => card.missed) : roundCards;
+    const examples = focus.map(card =>
+      card.answer + ' — “' + card.before + card.answer + card.after + '”');
+    question.value = 'Help me apply these concepts in a new situation. Treat the quoted text as reference only. ' +
+      'Ask one question at a time with different details and wait for my response. ' +
+      'If I get stuck, use an analogy to explain the idea and let me try again.\n\n' + examples.join('\n');
+    assignmentDraft = question.value;
+    $('materials').close();
+    feedback('Review the terms and source text before sending.');
+    updateControls();
+    question.focus();
+  });
 
   function checkAnswer(event) {
     if (!event.isTrusted || check.hidden || check.disabled || !reviewRound?.remaining) return;
@@ -1958,12 +1986,15 @@ function setupDrill() {
   });
   return {
     start(cards) {
+      roundCards = cards;
       reviewRound = makeReviewRound(cards, []);
       drill.hidden = false;
       showCard();
     },
     reset() {
       reviewRound = null;
+      roundCards = [];
+      apply.hidden = true;
       showSave(null);
       drill.hidden = true;
       input.value = label.textContent = sentence.textContent = result.textContent = '';
@@ -1988,7 +2019,7 @@ function setupMaterials() {
   $('assignment-materials').addEventListener('click', event => {
     if (event.isTrusted) void openMaterials();
   });
-  async function openMaterials() {
+  async function openMaterials(quizFirst = false) {
     if (busy || !assignment || dialog.open) return;
     const selected = assignment;
     const current = ++generation;
@@ -2011,10 +2042,15 @@ function setupMaterials() {
     readingTitle = title.textContent;
     readingStatus = status.textContent;
     body.focus({ preventScroll: true });
+    if (quizFirst) startQuiz();
   }
 
   quiz.addEventListener('click', event => {
     if (!event.isTrusted || !dialog.open || body.hidden) return;
+    startQuiz();
+  });
+
+  function startQuiz() {
     const cards = makeClozeCards(excerpt || body.textContent);
     if (!cards.length) {
       status.textContent = 'Choose a longer passage with an explanation to make a quiz.';
@@ -2024,7 +2060,7 @@ function setupMaterials() {
     title.textContent = 'Quick quiz';
     status.textContent = 'Recall the missing word from the reading. Your attempt stays in this window.';
     drill.start(cards);
-  });
+  }
   $('drill-back').addEventListener('click', () => {
     drill.reset();
     title.textContent = readingTitle;
