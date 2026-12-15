@@ -157,9 +157,23 @@ meaning of your work or add anything to Learning notes.
 
 **Use this session** shows the exact instruction above Send. It counts
 toward the 4,000-character limit and goes to Groq with each question you
-explicitly send. **No thanks** or **Remove preference** silences further
-offers for that session. Pausing, changing source, stopping monitoring or
-turning off sharing clears the preference and counts.
+explicitly send. **No thanks** or **Stop using this session** silences
+further offers for that session. Pausing, changing source, stopping
+monitoring or turning off sharing clears the temporary choice and counts.
+
+### Save a screen tutor default on this computer
+
+Open **Tutoring preference** in the monitor, choose a style and select
+**Save**. You can do this before starting capture. Plani stores a preset
+name under the server and an opaque account identifier in desktop settings.
+No prompts, screenshots or usage counts are saved by this feature.
+The account must be verifiable through the scheduled study offer endpoint.
+Study offers can remain off.
+
+The preference applies when you enable sharing. You can stop using it
+for the current session, change it with **Save**, or clear it for this
+account and computer with **Forget preference**. Saving a preference
+never enables capture or sharing.
 
 ### Compact screen monitoring on Windows
 

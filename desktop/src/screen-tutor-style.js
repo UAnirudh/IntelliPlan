@@ -37,7 +37,11 @@ function createTutorStyle() {
   function snapshot() {
     return { suggestion, instruction };
   }
-  return { record, accept, dismiss, reset, snapshot };
+  function restore(guide) {
+    reset();
+    if (Object.hasOwn(preferences, guide)) instruction = preferences[guide];
+  }
+  return { record, accept, dismiss, reset, snapshot, restore };
 }
 
 if (typeof module === 'object') module.exports = { createTutorStyle };

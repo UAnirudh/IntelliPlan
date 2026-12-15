@@ -50,6 +50,21 @@
       <button id="refresh" type="button">Refresh sources</button>
     </div>
     <p id="message" role="status"></p>
+    <details id="tutoring-preference">
+      <summary id="style-summary">Tutoring preference</summary>
+      <p class="muted">Save a default for this account on this computer. It applies when you enable sharing. Only the preference name is saved.</p>
+      <select id="saved-style" aria-label="Screen tutor preference" disabled>
+        <option value="">None</option>
+        <option value="simpler">Plain words and short steps</option>
+        <option value="hint">One hint at a time</option>
+        <option value="practice">Similar practice questions</option>
+      </select>
+      <div class="actions">
+        <button type="button" id="save-style" disabled>Save</button>
+        <button type="button" id="forget-style" disabled>Forget preference</button>
+      </div>
+      <p id="saved-status" role="status"></p>
+    </details>
     <p id="cloud-unavailable" class="muted" role="status" hidden></p>
     <section id="screen-tutor" aria-labelledby="screen-tutor-title" hidden>
       <h2 id="screen-tutor-title">Ask about your screen</h2>
@@ -95,7 +110,7 @@
         <div id="active-style" class="session-style" hidden>
           <strong>Included with each question this session</strong>
           <p id="style-instruction"></p>
-          <button type="button" id="remove-style">Remove preference</button>
+          <button type="button" id="remove-style">Stop using this session</button>
         </div>
         <p id="screen-length-error" role="status" hidden>Shorten the question or context to fit 4,000 characters including any preference.</p>
         <p id="attempt-conflict" role="status" hidden>Clear your unsent step below before starting a different question.</p>

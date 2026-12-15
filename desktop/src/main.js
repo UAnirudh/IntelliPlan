@@ -77,6 +77,8 @@ const studyAssistant = makeStudyAssistant({
   canNotifyStudyOffer: () => Notification.isSupported(),
   notifyStudyOffer,
   readTextSize: () => readSetting('studyAssistantTextSize'),
+  readStyles: () => readSetting('screenTutorStyles')?.[targetOrigin()],
+  writeStyles: records => writeSetting('screenTutorStyles', { ...readSetting('screenTutorStyles'), [targetOrigin()]: records }),
   writeTextSize: value => writeSetting('studyAssistantTextSize', value),
 });
 const reminderWorker = makeReminderWorker({ BrowserWindow, origin: targetOrigin, userAgent,

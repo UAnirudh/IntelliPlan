@@ -842,7 +842,10 @@ async function main() {
   let selectedTextSize;
   let scheduledClick;
   let proactiveSetting;
+  let styleRecords = {};
   const assistant = makeStudyAssistant({
+    readStyles: () => styleRecords,
+    writeStyles: value => { styleRecords = value; return true; },
     origin: () => origin,
     userAgent: () => 'IntelliPlanSyntheticDesktopTest',
     openActive: (_reload, selection) => opened.push(selection || 'active'),
@@ -1999,7 +2002,13 @@ async function main() {
     };
     await draw(10);
     assert.equal(await script(indicator, '$("confirm-selection").disabled'), true);
+    await script(indicator, `window.strokePositions = [];
+      preview.addEventListener('pointermove', () => {
+        if (stroke) strokePositions.push(preview.getBoundingClientRect().top);
+      });`);
     await draw(20);
+    const positions = await script(indicator, 'strokePositions');
+    assert.ok(positions.length > 2 && new Set(positions).size === 1, 'canvas stays still during a retry');
     await captureForReview(indicator, 'study-monitor-circle.png');
     const fullSize = await script(indicator, '[frozen.width, frozen.height]');
     await click(indicator, '#confirm-selection');
@@ -2135,6 +2144,14 @@ async function main() {
     assert.equal(await script(indicator, 'Boolean(stream)'), false);
     await until(() => indicator.getSize()[1] === originalSize[1], 'source loss restores full panel');
     const newFixture = await openFixture();
+    await click(indicator, '#style-summary');
+    await script(indicator, '$("saved-style").value = "hint"; $("saved-style").dispatchEvent(new Event("change")); $("save-style").click()');
+    assert.deepEqual(styleRecords, {});
+    await click(indicator, '#save-style');
+    await until(() => styleRecords[studyOfferScope] === 'hint', 'saved');
+    assert.deepEqual(styleRecords, { [studyOfferScope]: 'hint' });
+    await captureForReview(indicator, 'study-tutor-preference.png');
+    await click(indicator, '#style-summary');
     await click(indicator, '#refresh');
     await selectFixture(indicator);
     await click(indicator, '#start');
@@ -2146,6 +2163,7 @@ async function main() {
     assert.equal(await readContext(indicator), '');
     await writeDraft(indicator, 'Help me reason through my next step.');
     await enableSharing(indicator);
+    assert.equal(await readText(indicator, '#style-instruction'), 'Prefer one small hint at a time unless I ask for more.');
     const logoutReply = {};
     heldMonitoringReply = logoutReply;
     await click(indicator, '#ask-screen');
@@ -2159,12 +2177,22 @@ async function main() {
     await selectFixture(secondIndicator);
     await click(secondIndicator, '#start');
     await expectActive(secondIndicator);
+    await until(() => script(secondIndicator, '$("saved-style").value === "hint"'), 'reopened preference');
+    await until(() => shownControl(secondIndicator, 'screen-tutor'), 'tutor');
+    await enableSharing(secondIndicator);
+    assert.equal(await readText(secondIndicator, '#style-instruction'), 'Prefer one small hint at a time unless I ask for more.');
+    await click(secondIndicator, '#style-summary');
+    await click(secondIndicator, '#forget-style');
+    await until(async () => !await shownControl(secondIndicator, 'active-style'), 'forget active preference');
+    assert.deepEqual(styleRecords, {});
     await click(secondIndicator, '#compact');
     await until(() => secondIndicator.getSize()[1] <= 78, 'compact stop test');
     await click(secondIndicator, '#stop');
     await until(() => secondIndicator.isDestroyed(), 'compact stop closes capture');
     assistant.dismiss();
     const thirdIndicator = await openIndicator(newFixture);
+    await until(() => script(thirdIndicator, '!$("saved-style").disabled'), 'preference loaded');
+    assert.equal(await script(thirdIndicator, '$("saved-style").value'), '');
     await selectFixture(thirdIndicator);
     await click(thirdIndicator, '#start');
     await expectActive(thirdIndicator);

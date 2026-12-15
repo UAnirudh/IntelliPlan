@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('screenObservation', {
   pause: () => invoke('pause'),
   refreshPermission: () => invoke('refresh-permission'),
   stop: () => invoke('stop'),
+  style: value => invoke('style', value),
   cloudStatus: () => invoke('cloud-status'),
   cloudConsent: allowed => invoke('cloud-consent', allowed),
   askScreen: (question, image) => invoke('ask-screen', { question, image }),

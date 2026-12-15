@@ -6,6 +6,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { studyClock, studyCounters, studyTransition } = require('./study-clock');
 const { makeScreenObservation } = require('./screen-observation');
+const { makeStyleStore } = require('./screen-style-store');
 const { prioritizeOffer, makeStudyOffers, OFFER_ROUTE, SCOPE_HEADER } = require('./study-offers');
 
 const PANEL_TITLE = 'IntelliPlan Study Assistant';
@@ -62,6 +63,7 @@ function makeStudyAssistant({
   origin, userAgent, openActive, openTutor, openNotes, openLogin, openCalendar,
   openPlanner = () => {}, openApp = () => {}, hideBar = () => {},
   readTextSize = () => undefined, writeTextSize = () => false,
+  readStyles = () => undefined, writeStyles = () => false,
   onScheduledStart = () => {},
   readProactive = () => undefined, writeProactive = () => false,
   canNotifyStudyOffer = () => false, notifyStudyOffer = () => undefined,
@@ -1411,9 +1413,19 @@ function makeStudyAssistant({
   localHandler('close', dismiss);
   localHandler('open-monitoring', state => {
     if (!state.window.isFocused()) return { error: 'Open Study Assistant to set up monitoring.' };
-    observation ??= makeScreenObservation({ origin, checkPermission: signal => api(
-      { lifecycle: { signal } }, ACTIVE_API + '/focus-permission',
-    ) });
+    observation ??= makeScreenObservation({
+      origin,
+      checkPermission: signal => api({ lifecycle: { signal } }, ACTIVE_API + '/focus-permission'),
+      preference: makeStyleStore({
+        read: readStyles, write: writeStyles,
+        getScope: async signal => {
+          const target = origin();
+          const generation = accountGeneration;
+          const result = await api({ lifecycle: { signal } }, OFFER_ROUTE);
+          if (result.available === true && origin() === target && generation === accountGeneration) return result.scope;
+        },
+      }),
+    });
     return observation.open();
   });
   localHandler('active', async (state, review) => {

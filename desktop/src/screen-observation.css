@@ -88,6 +88,12 @@ select { max-width: 100%; min-width: 0; }
 #retry-dismiss { background: transparent; }
 body:has(#retry-settings:not([hidden])) :is(#scope, #scope + p, label[for="source"], #source, #source + .actions) { display: none; }
 #message { overflow-wrap: anywhere; }
+#tutoring-preference { padding: 10px 12px; border-radius: 12px; background: var(--inset); }
+#style-summary { cursor: pointer; font-weight: 600; }
+#tutoring-preference > :not(summary) { margin-top: 8px; }
+#saved-style { width: 100%; }
+#save-style:enabled { background: var(--accent); color: var(--on-accent); }
+#saved-status { font-size: .94rem; color: var(--muted); }
 #selection { display: grid; gap: 9px; min-width: 0; }
 #selection-preview { display: block; width: 100%; touch-action: none; border-radius: 6px; }
 #selection-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

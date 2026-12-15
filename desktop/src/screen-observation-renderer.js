@@ -47,6 +47,8 @@ function redraw() {
   paintSelection(preview, frozen, bounds, stroke?.points || []);
   const rect = cropPixels(bounds, frozen.width, frozen.height);
   $('confirm-selection').disabled = !rect;
+  // Keep the canvas stationary while retrying after an incomplete circle.
+  if (stroke) return;
   $('selection-help').textContent = bounds && !rect ? 'Choose a smaller area at least 16 pixels wide and high.' :
     'Circle one problem. The rectangle shows what will be shared. Arrows move it, Shift + arrows resize it.';
 }
@@ -238,7 +240,59 @@ for (const id of ['accept-style', 'dismiss-style', 'remove-style']) {
   });
 }
 
+let savedStyle = '', styleReady = false, styleBusy = false;
+
+async function syncStyle(value) {
+  if (styleBusy) return;
+  styleBusy = true;
+  controls();
+  const status = $('saved-status');
+  try {
+    const result = await bridge.style(value);
+    if (typeof result?.style !== 'string') {
+      status.textContent = result?.error || 'Saved preference unavailable.';
+      return;
+    }
+    savedStyle = result.style;
+    styleReady = true;
+    $('saved-style').value = savedStyle;
+    status.textContent = savedStyle ? 'Saved for this account.' : 'No saved preference.';
+    if (cloudAllowed && (value !== undefined || (!asking && !lastTutorTurn && savedStyle))) tutorStyle.restore(savedStyle);
+  } catch {
+    status.textContent = 'Saved preference unavailable.';
+  } finally {
+    styleBusy = false;
+    controls();
+  }
+}
+
+function styleControls() {
+  const select = $('saved-style');
+  const saveBtn = $('save-style');
+  const forgetBtn = $('forget-style');
+
+  if (!styleReady || styleBusy || asking) {
+    select.disabled = true;
+    saveBtn.disabled = true;
+    forgetBtn.disabled = true;
+    return;
+  }
+
+  select.disabled = false;
+  saveBtn.disabled = select.value === savedStyle;
+  forgetBtn.disabled = !savedStyle;
+}
+
+for (const id of ['save-style', 'forget-style']) {
+  $(id).addEventListener('click', event => {
+    if (!event.isTrusted || document.hidden || compact || $(id).disabled) return;
+    void syncStyle(id === 'save-style' ? $('saved-style').value : '');
+  });
+}
+$('saved-style').addEventListener('change', styleControls);
+
 function controls() {
+  styleControls();
   const { suggestion, instruction } = tutorStyle.snapshot();
   $('offer-style').hidden = !suggestion;
   $('style-suggestion').textContent = suggestion;
@@ -274,7 +328,7 @@ function controls() {
   const sendLabel = selected ? 'Send question and selected area' :
     selectionMode === 'live' ? 'Send question and live frame' : 'Choose an area before sending';
   if ($('ask-screen').textContent !== sendLabel) $('ask-screen').textContent = sendLabel;
-  $('ask-screen').disabled = !capturing || pending || !cloudAllowed || asking || !draft.trim() || tooLong || hasAttempt ||
+  $('ask-screen').disabled = !capturing || pending || !cloudAllowed || asking || (styleBusy && styleReady) || !draft.trim() || tooLong || hasAttempt ||
     (!selected && selectionMode !== 'live');
   $('screen-length-error').hidden = !tooLong;
   $('attempt-conflict').hidden = !occupied || !hasAttempt;
@@ -403,6 +457,7 @@ async function setCloudConsent(event) {
     const result = await bridge.cloudConsent(allowed);
     if (generation !== cloudGeneration || !allowed) return;
     cloudAllowed = result.allowed === true;
+    if (cloudAllowed && savedStyle) tutorStyle.restore(savedStyle);
     if (!cloudAllowed) $('cloud-message').textContent = result.error || 'Could not enable sharing. Try again.';
   } catch {
     if (generation === cloudGeneration) $('cloud-message').textContent = 'Could not update sharing. Try again.';
@@ -643,3 +698,4 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', release);
 void loadSources();
+void syncStyle();
