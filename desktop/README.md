@@ -197,8 +197,13 @@ This does not identify mistakes or read the subject of the screen.
 Tips do not upload images or take focus. They are limited to two per
 monitoring window, at least ten minutes apart. **Turn tips off** stops tips
 without stopping capture. Pause clears the reference and turns tips off.
-When screen tutoring is available, **Draft a hint request** prepares editable
-text. Sending a frame still requires separate sharing consent and a send action.
+The tip adapts to your tutoring preference for hints, simpler steps or
+practice. When screen tutoring is available, choose **Review** on the tip
+within 45 seconds. Plani opens a fresh snapshot with an adjustable rectangle
+near the repeated changes and prepares an editable question. The rectangle
+is an estimate. Check it carefully, especially if you scrolled or switched
+documents. Redraw it or adjust it with the arrow keys, then choose **Use
+this area**. Sharing still requires separate permission and a send action.
 
 ### Spaced review
 

@@ -12,7 +12,7 @@ function makeRetryDetector() {
   let previous = null;
 
   return {
-    sample(rgba, width, height, now) {
+    sample(rgba, width, height, now, onMatch) {
       if (!width || !height || width > 320 || height > 320 || rgba.length !== width * height * 4) {
         this.reset();
         return false;
@@ -68,7 +68,9 @@ function makeRetryDetector() {
             Math.abs(active.x - previous.x) < w * 0.1 &&
             Math.abs(active.y - previous.y) < h * 0.1 &&
             Math.abs(active.count - previous.count) / previous.count > 0.1) {
+          const area = retryBounds(previous, active, w, h);
           this.reset();
+          if (area) onMatch?.(area);
           return true;
         }
         previous = active;
@@ -90,4 +92,47 @@ function makeRetryDetector() {
   };
 }
 
-if (typeof module === 'object') module.exports = { makeRetryDetector };
+function retryBounds(previous, active, width, height) {
+  if (!Number.isInteger(width) || !Number.isInteger(height) ||
+    width < 1 || width > 320 || height < 1 || height > 320) {
+    return null;
+  }
+
+  const points = [previous, active];
+  for (const point of points) {
+    if (!point || typeof point.x !== 'number' || typeof point.y !== 'number' ||
+      !Number.isFinite(point.x) || !Number.isFinite(point.y) ||
+      point.x < 0 || point.x >= width || point.y < 0 || point.y >= height) {
+      return null;
+    }
+  }
+
+  const left = Math.max(0, Math.min(44, Math.round((previous.x + active.x) * 50 / width - 28)));
+  const top = Math.max(0, Math.min(64, Math.round((previous.y + active.y) * 50 / height - 18)));
+  return { left, top, right: left + 56, bottom: top + 36 };
+}
+
+function retryPlan(style) {
+  let guide, label, tip;
+
+  switch (style) {
+    case 'simpler':
+      guide = 'simpler';
+      label = 'Review for simpler steps';
+      tip = 'Describe the problem in one sentence. Which part can you do first?';
+      break;
+    case 'practice':
+      guide = 'practice';
+      label = 'Review for practice';
+      tip = 'Try a simpler case. Change one number or detail and predict what will change.';
+      break;
+    default:
+      guide = 'hint';
+      label = 'Review for a hint';
+      tip = 'Compare your last two attempts. What changed, and what stayed the same?';
+  }
+
+  return { guide, label, tip };
+}
+
+if (typeof module === 'object') module.exports = { makeRetryDetector, retryBounds, retryPlan };

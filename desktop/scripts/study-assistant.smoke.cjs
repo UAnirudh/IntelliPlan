@@ -1929,7 +1929,7 @@ async function main() {
       await click(monitor, '#cloud-consent');
       await until(async () => /sharing is on/i.test(await readText(monitor, '#cloud-status')), 'explicit cloud consent');
     };
-    const simulateReversals = delay => script(indicator, `(() => {
+    const simulateReversals = (delay, monitor = indicator) => script(monitor, `(() => {
       const context = frame.getContext('2d');
       const start = performance.now() + ${delay};
       [0, .12, 0, .19, 0].forEach((size, index) => {
@@ -1949,8 +1949,18 @@ async function main() {
     await writeDraft(indicator, '');
     await simulateReversals(620000);
     assert.equal(await shownControl(indicator, 'retry-hint'), true);
+    await script(indicator, '$("retry-hint").click()');
+    assert.equal(await script(indicator, 'selectionMode'), 'live');
     await click(indicator, '#retry-hint');
     assert.match(await readDraft(indicator), /one small hint/);
+    assert.equal(await script(indicator, 'selectionMode'), 'editing');
+    assert.equal(await script(indicator, 'bounds.left === 0 && bounds.top === 0'), true);
+    assert.equal(await script(indicator, '$("ask-screen").disabled && !$("cloud-consent").checked'), true);
+    await script(indicator, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await captureForReview(indicator, 'study-suggested-area.png');
+    await click(indicator, '#confirm-selection');
+    assert.equal(await script(indicator, 'selectionMode'), 'selected');
+    await click(indicator, '#clear-selection');
     assert.equal(monitoringFrames.length, 0, 'accepting the tip only drafts');
     await writeDraft(indicator, '');
     await simulateReversals(1300000);
@@ -1960,6 +1970,7 @@ async function main() {
     await script(indicator, 'document.getElementById("insert-screen-guide").click()');
     assert.equal(await readDraft(indicator), 'How can I start solving this synthetic problem?');
     await click(indicator, '#insert-screen-guide');
+    await until(() => script(indicator, 'document.activeElement.id === "screen-draft"'), 'hint inserted into draft');
     assert.match(await readDraft(indicator), /one small hint.*My question:\s*How can I start/s);
     assert.equal(await script(indicator, 'document.activeElement.id'), 'screen-draft');
     assert.equal(monitoringFrames.length, 0, 'a guide edits the draft and never sends');
@@ -2182,6 +2193,17 @@ async function main() {
     await enableSharing(secondIndicator);
     assert.equal(await readText(secondIndicator, '#style-instruction'), 'Prefer one small hint at a time unless I ask for more.');
     await click(secondIndicator, '#style-summary');
+    await script(secondIndicator, '$("saved-style").value = "practice"; $("saved-style").dispatchEvent(new Event("change"))');
+    await click(secondIndicator, '#save-style');
+    await until(() => script(secondIndicator, 'savedStyle === "practice"'), 'practice default saved');
+    await click(secondIndicator, '#retry-enabled');
+    await simulateReversals(0, secondIndicator);
+    assert.match(await readText(secondIndicator, '#retry-hint'), /practice/);
+    const beforeReview = monitoringFrames.length;
+    await click(secondIndicator, '#retry-hint');
+    assert.match(await readDraft(secondIndicator), /similar practice question/);
+    assert.equal(await script(secondIndicator, '$("ask-screen").disabled'), true);
+    assert.equal(monitoringFrames.length, beforeReview);
     await click(secondIndicator, '#forget-style');
     await until(async () => !await shownControl(secondIndicator, 'active-style'), 'forget active preference');
     assert.deepEqual(styleRecords, {});

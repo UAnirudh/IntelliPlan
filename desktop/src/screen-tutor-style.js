@@ -41,7 +41,10 @@ function createTutorStyle() {
     reset();
     if (Object.hasOwn(preferences, guide)) instruction = preferences[guide];
   }
-  return { record, accept, dismiss, reset, snapshot, restore };
+  function activeGuide() {
+    return Object.keys(preferences).find(key => preferences[key] === instruction);
+  }
+  return { record, accept, dismiss, reset, snapshot, restore, activeGuide };
 }
 
 if (typeof module === 'object') module.exports = { createTutorStyle };

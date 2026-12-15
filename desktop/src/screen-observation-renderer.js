@@ -53,22 +53,33 @@ function redraw() {
     'Circle one problem. The rectangle shows what will be shared. Arrows move it, Shift + arrows resize it.';
 }
 
-$('select-problem').addEventListener('click', event => {
-  if (!event.isTrusted || !stream || pending || asking || compact || cloudCapability !== 'available') return;
+function beginSelection(initialBounds) {
+  if (!stream || pending || asking || compact || cloudCapability !== 'available') return false;
   clearSelection('editing');
   clearTip();
+
   try {
     drawCurrentFrame(frozen);
     preview.width = frozen.width;
     preview.height = frozen.height;
-    bounds = { left: 15, top: 25, right: 85, bottom: 75 };
+
+    bounds = initialBounds || { left: 15, top: 25, right: 85, bottom: 75 };
     redraw();
+    if (initialBounds) $('selection-help').textContent =
+      'Review the area near your recent edits. Redraw it or adjust with the arrow keys.';
     preview.focus();
     selectionTimer = setTimeout(() => { clearSelection('expired'); controls(); }, 120000);
+    return true;
   } catch {
     clearSelection('expired');
+    return false;
+  } finally {
+    controls();
   }
-  controls();
+}
+
+$('select-problem').addEventListener('click', event => {
+  if (event.isTrusted) beginSelection();
 });
 
 function cursor(event) {
@@ -136,6 +147,7 @@ const offer = $('retry-offer');
 let nextTipAt = 0;
 let tipCount = 0;
 let tipExpiry;
+let retrySuggestion = null;
 let compact = false;
 const reader = attachLocalReader($('read-reply'), () => $('screen-reply').textContent,
   () => !compact && !asking && cloudAllowed && !$('screen-turn').hidden);
@@ -182,6 +194,7 @@ $('compact').addEventListener('click', async event => {
 });
 
 function clearTip() {
+  retrySuggestion = null;
   clearTimeout(tipExpiry);
   retries.reset();
   offer.hidden = true;
@@ -197,7 +210,12 @@ function checkForTip(context, now) {
   if (!offer.hidden || now < nextTipAt || tipCount >= 2) return;
   const { width, height } = frame;
   const pixels = context.getImageData(0, 0, width, height).data;
-  if (!retries.sample(pixels, width, height, now)) return;
+  let area;
+  if (!retries.sample(pixels, width, height, now, value => { area = value; }) || !area) return;
+  const plan = retryPlan(cloudAllowed ? tutorStyle.activeGuide() : savedStyle);
+  retrySuggestion = { bounds: area, guide: plan.guide, expires: performance.now() + 45_000 };
+  $('retry-advice').textContent = plan.tip;
+  $('retry-hint').textContent = plan.label;
   tipCount++;
   nextTipAt = now + 10 * 60_000;
   $('retry-hint').hidden = cloudCapability !== 'available';
@@ -216,12 +234,18 @@ $('retry-dismiss').addEventListener('click', event => {
   tips.focus();
 });
 $('retry-hint').addEventListener('click', event => {
-  if (!event.isTrusted || offer.hidden || !stream || !tips.checked || asking || document.hidden ||
+  const suggestion = retrySuggestion;
+  if (!event.isTrusted || !suggestion || offer.hidden || !stream || !tips.checked || asking || document.hidden ||
+      compact || pending || checkingCloudConsent || !document.hasFocus() || selectionMode !== 'live' ||
       cloudCapability !== 'available' || $('screen-draft').value.trim() || $('screen-context').value.trim()) return;
-  clearTip();
-  $('screen-guide').value = 'hint';
-  controls();
-  insertTutorGuide(event);
+  if (performance.now() >= suggestion.expires) return clearTip();
+  if (beginSelection(suggestion.bounds)) {
+    $('screen-guide').value = suggestion.guide;
+    controls();
+    insertTutorGuide(event);
+    preview.focus();
+    preview.scrollIntoView({ block: 'center' });
+  }
 });
 
 function title(message) {

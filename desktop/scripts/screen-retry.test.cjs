@@ -1,6 +1,53 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { makeRetryDetector } = require('../src/screen-retry.js');
+const { makeRetryDetector, retryBounds, retryPlan } = require('../src/screen-retry.js');
+
+test('retryBounds centers a fixed-size suggestion and clamps it at the edges', () => {
+  const center = { x: 80, y: 60 };
+  for (const point of [null, {}, { x: -1, y: 3 }, { x: 160, y: 0 }, { x: NaN, y: 1 }]) {
+    assert.equal(retryBounds(center, point, 160, 120), null);
+  }
+  assert.equal(retryBounds(center, center, 321, 120), null);
+  assert.deepEqual(retryBounds(center, center, 160, 120), { left: 22, top: 32, right: 78, bottom: 68 });
+  for (const [x, y, left, top] of [[0, 0, 0, 0], [319, 319, 44, 64]]) {
+    assert.deepEqual(retryBounds({ x, y }, { x, y }, 320, 320), { left, top, right: left + 56, bottom: top + 36 });
+  }
+});
+
+test('retryPlan valid styles', () => {
+  const styles = ['simpler', 'practice', 'hint'];
+  for (const style of styles) {
+    const result = retryPlan(style);
+    assert.ok(result);
+    assert.strictEqual(result.guide, style);
+    assert.ok(typeof result.label === 'string');
+    assert.ok(typeof result.tip === 'string');
+  }
+});
+
+test('retryPlan default behavior', () => {
+  // Unknown style defaults to hint
+  const result1 = retryPlan('unknown');
+  assert.ok(result1);
+  assert.strictEqual(result1.guide, 'hint');
+
+  // Missing parameter defaults to hint
+  const result2 = retryPlan();
+  assert.ok(result2);
+  assert.strictEqual(result2.guide, 'hint');
+
+  // Empty string defaults to hint
+  const result3 = retryPlan('');
+  assert.ok(result3);
+  assert.strictEqual(result3.guide, 'hint');
+});
+
+test('retryPlan non-empty strings', () => {
+  const result = retryPlan('simpler');
+  assert.ok(result);
+  assert.ok(typeof result.label === 'string' && result.label.length > 0);
+  assert.ok(typeof result.tip === 'string' && result.tip.length > 0);
+});
 
 test('retry detector detects local changes within 60s', () => {
   const d = makeRetryDetector();
@@ -27,7 +74,9 @@ test('retry detector detects local changes within 60s', () => {
   assert.strictEqual(d.sample(rectB, width, height, nowMs + 2000), false);
   assert.strictEqual(d.sample(whiteFrame, width, height, nowMs + 4000), false);
   assert.strictEqual(d.sample(rectC, width, height, nowMs + 6000), false);
-  assert.strictEqual(d.sample(whiteFrame, width, height, nowMs + 8000), true);
+  let area;
+  assert.strictEqual(d.sample(whiteFrame, width, height, nowMs + 8000, value => { area = value; }), true);
+  assert.deepEqual(area, { left: 0, top: 17, right: 56, bottom: 53 });
 });
 
 test('unrelated screen changes, repeated blinking, and stale comparisons do not offer help', () => {
