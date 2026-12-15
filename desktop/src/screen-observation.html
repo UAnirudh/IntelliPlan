@@ -102,6 +102,11 @@
           <button class="read-reply" id="read-reply" type="button" hidden title="Read this reply on this device">Read aloud</button>
         </div>
         <p id="screen-reply" role="status" hidden></p>
+        <div class="reply-guides" role="group" aria-label="Draft a follow-up">
+          <button type="button" id="quick-hint" disabled>Hint</button>
+          <button type="button" id="quick-simpler" disabled>Simplify</button>
+          <button type="button" id="quick-practice" disabled>Practice</button>
+        </div>
         <label for="screen-attempt">Your next step</label>
         <textarea id="screen-attempt" rows="3" maxlength="3000" placeholder="What did you try, and why?" aria-describedby="attempt-help"></textarea>
         <p id="attempt-help" class="muted" role="status"></p>

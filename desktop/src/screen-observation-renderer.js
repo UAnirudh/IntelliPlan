@@ -22,6 +22,7 @@ let cloudAllowed = false;
 let checkingCloudConsent = false;
 let asking = false;
 let lastTutorTurn;
+const replyGuides = ['hint', 'simpler', 'practice'];
 let insertedTutorPrompt;
 
 const preview = $('selection-preview');
@@ -231,6 +232,9 @@ function controls() {
   const hasAttempt = Boolean(attempt.trim());
   const occupied = Boolean($('screen-draft').value.trim() || $('screen-context').value.trim());
   const check = hasAttempt && buildReasoningCheck(attempt, lastTutorTurn);
+  for (const guide of replyGuides) {
+    $('quick-' + guide).disabled = occupied || hasAttempt || !cloudAllowed || asking || !lastTutorTurn || !capturing;
+  }
   $('review-attempt').disabled = !check || occupied || asking || !cloudAllowed;
   $('attempt-help').textContent = occupied ? 'Clear the question and context above to draft a check.' :
     hasAttempt && !check ? 'Shorten your attempt to leave room for the earlier explanation.' :
@@ -411,6 +415,16 @@ function captureCloudFrame() {
   } finally {
     upload.width = upload.height = 0;
   }
+}
+
+for (const guide of replyGuides) {
+  const button = $('quick-' + guide);
+  button.addEventListener('click', event => {
+    if (!event.isTrusted || document.hidden || compact || button.disabled || $('screen-turn').hidden) return;
+    $('screen-guide').value = guide;
+    controls();
+    insertTutorGuide(event);
+  });
 }
 
 function insertTutorGuide(event) {

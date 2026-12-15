@@ -63,6 +63,7 @@ async function fixture(overrides) {
     attachLocalReader: () => ({ update() {}, stop() {} }),
     clearTimeout, setTimeout,
     composeScreenTutorQuestion,
+    buildScreenTutorPrompt: require('../src/screen-tutor-prompts').buildScreenTutorPrompt,
     buildReasoningCheck,
     screenTutorQuestionLimit: 4000,
     HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
@@ -84,6 +85,45 @@ async function fixture(overrides) {
       await settle();
     },
   };
+}
+
+for (const [guide, expected] of [['hint', /one small hint/], ['simpler', /simpler words/], ['practice', /wait for my attempt/]]) {
+  test('reply guide drafts ' + guide + ' without sending or replacing an attempt', async () => {
+    const questions = [];
+    const app = await fixture({
+      cloudConsent: async () => ({ allowed: true }),
+      askScreen: async question => {
+        questions.push(question);
+        return { reply: 'Synthetic reply' };
+      },
+    });
+    await app.start();
+    const draft = app.element('screen-draft');
+    const button = app.element('quick-' + guide);
+    const consent = app.element('cloud-consent');
+    consent.checked = true;
+    consent.dispatch('change');
+    await settle();
+    draft.value = 'Why is the slope positive?';
+    draft.dispatch('input');
+    assert.equal(button.disabled, true);
+    app.element('ask-screen').dispatch('click');
+    await settle();
+    const attempt = app.element('screen-attempt');
+    attempt.value = 'The line rises';
+    attempt.dispatch('input');
+    assert.equal(button.disabled, true);
+    button.dispatch('click');
+    assert.equal(draft.value, '');
+    attempt.value = '';
+    attempt.dispatch('input');
+    assert.equal(button.disabled, false);
+    button.dispatch('click');
+    assert.match(draft.value, expected);
+    assert.match(app.element('screen-context').value, /Why is the slope positive\?[\s\S]*Synthetic reply/);
+    assert.equal(button.disabled, true);
+    assert.deepEqual(questions, ['Why is the slope positive?']);
+  });
 }
 
 test('monitoring remains active and local when cloud capability cannot be checked', async () => {

@@ -2028,6 +2028,16 @@ async function main() {
     assert.deepEqual([frameSize.width, frameSize.height], selectedSize);
     assert.ok(monitoringFrames[0].image_b64 === expectedImage, 'only reviewed pixels submitted');
     await checkLocalReader(indicator, await readText(indicator, '#screen-reply'));
+    await captureForReview(indicator, 'study-screen-follow-up.png');
+    await script(indicator, '$("quick-practice").click()');
+    assert.equal(await readDraft(indicator), '');
+    await click(indicator, '#quick-practice');
+    assert.match(await readDraft(indicator), /wait for my attempt/);
+    assert.match(await readContext(indicator), /What operation/);
+    assert.equal(monitoringFrames.length, 1);
+    assert.equal(await readText(indicator, '#ask-screen'), 'Send question and selected area');
+    await click(indicator, '#remove-screen-context');
+    await writeDraft(indicator, '');
     await click(indicator, '#screen-attempt');
     await indicator.webContents.insertText('I divided the change in y by the change in x.');
     await writeDraft(indicator, 'Keep my question');

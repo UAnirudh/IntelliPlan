@@ -58,6 +58,9 @@ select { max-width: 100%; min-width: 0; }
 .prompt-guide select { flex: 1 1 auto; }
 #screen-question button { justify-self: start; }
 #screen-reply { overflow-wrap: anywhere; white-space: pre-wrap; }
+.reply-guides { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 3px; }
+.reply-guides button { flex: 1 0 auto; font-size: .94rem; font-weight: 600; }
+.reply-guides button:hover:enabled { background: var(--tint); color: var(--accent); }
 #screen-turn {
   display: grid; gap: 9px; padding: 14px; background: var(--inset);
   border: 1px solid var(--line); border-radius: 16px; min-width: 0;

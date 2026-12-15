@@ -20,7 +20,7 @@ function buildScreenTutorPrompt(guide, draft, previous, inserted) {
   if (!Object.hasOwn(screenTutorGuides, guide)) return null;
   const original = inserted?.text === draft ? inserted.original : draft;
   const typed = Boolean(original.trim());
-  const aboutReply = guide === 'simpler' || guide === 'rephrase' || (!typed && (guide === 'example' || guide === 'practice'));
+  const aboutReply = guide === 'simpler' || guide === 'rephrase' || (!typed && ['hint', 'example', 'practice'].includes(guide));
   const pastQuestion = !typed || aboutReply ? (previous?.question || '').slice(0, 1500) : '';
   const excerpt = aboutReply ? (previous?.reply || '').slice(0, 1800) : '';
   const text = [screenTutorGuides[guide], typed ? 'My question:\n' + original : ''].filter(Boolean).join('\n\n');

@@ -134,6 +134,12 @@ separate controls. Reading a reply never grants microphone access.
 
 ### Check a step with the screen tutor
 
+Choose **Hint**, **Simplify**, or **Practice** below the reply to draft a
+follow-up with the earlier question and an excerpt of the explanation.
+Practice asks for a similar problem and waits for your attempt. These
+shortcuts leave any unsent work alone. Review the draft and the selected
+area or live frame before sending.
+
 After a reply, type your approach in **Your next step**. **Draft a reasoning
 check** prepares a question asking for feedback on the first issue and one
 follow-up question. The editable context includes up to 1,500 characters of
