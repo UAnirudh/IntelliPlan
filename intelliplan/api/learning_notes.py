@@ -362,10 +362,25 @@ def save_review_schedule():
         return _unavailable(e)
 
 
-def save_quiz_card(before, answer, after):
+def _quiz_card_title(before, after, course):
+    # Keep the blank visible in long passages. Preserve existing unlabelled titles for deduplication.
+    prefix = f'[{course}] ' if course else ''
+    title = (before + '_____' + after).strip()
+    if len(prefix + title) > TITLE_MAX:
+        side = (TITLE_MAX - len(prefix) - 7) // 2
+        title = ('…' if len(before) > side else '') + before[-side:] + '_____' + after[:side]
+        if len(after) > side:
+            title += '…'
+    return prefix + title.strip()
+
+
+def save_quiz_card(before, answer, after, *, course=''):
     """Append one student-selected source sentence after desktop authorization."""
     if not all(isinstance(part, str) for part in (before, answer, after)):
         return {'message': 'Invalid card.'}, 400
+    if course != '' and (not _plain_field(course, 48) or not course.isprintable()
+                         or '[' in course or ']' in course or '_____' in course):
+        return {'message': 'Invalid course label.'}, 400
     sentence = before + answer + after
     if (not _plain_field(sentence, 300) or not 5 <= len(answer) <= 48 or
             not answer[0].isalpha() or not (before + after).strip() or
@@ -387,13 +402,7 @@ def save_quiz_card(before, answer, after):
     if not saved['enabled']:
         return {'error': 'notes_disabled', 'message': 'Turn on Learning notes before saving cards.'}, 409
 
-    # Keep the missing word in view even for long reading passages.
-    title = (before + '_____' + after).strip()
-    if len(title) > TITLE_MAX:
-        title = ('…' if len(before) > 56 else '') + before[-56:] + '_____' + after[:56]
-        if len(after) > 56:
-            title += '…'
-    title = title.strip()
+    title = _quiz_card_title(before, after, course.strip())
     if any(item['kind'] == 'practice' and item['title'] == title and item['text'] == sentence.strip()
            for item in saved['items']):
         return {'saved': True}, 200

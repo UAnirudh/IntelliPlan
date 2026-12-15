@@ -12,9 +12,15 @@ function relatedNotes(items, plan) {
     .filter(word => word.length >= 3 && /\p{L}/u.test(word) && !ignore.has(word)));
   const planTitleTokens = tokenize(plan.title);
   const planCourseTokens = tokenize(plan.course);
+  const course = normalize(plan.course);
   const score = item => {
-    let weight = 0;
-    for (const token of tokenize(item.title)) {
+    // A labelled card belongs to one class, even when two classes share a subject.
+    const label = item.kind === 'practice' && item.title.includes('_____') &&
+      item.title.match(/^\[([^\]]+)\] /u);
+    if (label && course && normalize(label[1]) !== course) return 0;
+    let weight = label && course ? planTitleTokens.size * 2 + planCourseTokens.size + 1 : 0;
+    const title = label ? item.title.slice(label[0].length) : item.title;
+    for (const token of tokenize(title)) {
       if (planTitleTokens.has(token)) weight += 2;
       else if (planCourseTokens.has(token)) weight++;
     }

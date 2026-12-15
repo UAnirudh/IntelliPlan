@@ -1580,7 +1580,7 @@ def desktop_assignment_materials():
     _, error = _desktop_assignment_authority(selection, canvas_ref)
     if error or load_error:
         return error or load_error
-    return _material_preview_response(context)
+    return _material_preview_response(context, desktop=True)
 
 
 @chatbot_bp.route('/api/tutor/assignment-materials/desktop/card', methods=['POST'])
@@ -1592,21 +1592,22 @@ def save_desktop_quiz_card():
     if access_error:
         return access_error
     data = request.get_json(silent=True)
-    if not isinstance(data, dict) or set(data) != {
+    if not isinstance(data, dict) or set(data) - {'course'} != {
         'assignment_selection', 'assignment_ref', 'before', 'answer', 'after'
     }:
         return jsonify(message='Invalid review card.'), 400
     _, error = _desktop_assignment_authority(data['assignment_selection'], data['assignment_ref'])
     if error:
         return error
-    return save_quiz_card(data['before'], data['answer'], data['after'])
+    return save_quiz_card(data['before'], data['answer'], data['after'], course=data.get('course', ''))
 
 
-def _material_preview_response(context):
+def _material_preview_response(context, *, desktop=False):
     content = _assignment_study_content(context)
     if not content:
         return jsonify({'error': 'No readable class text was found for this assignment. Try your notes or another file.'}), 409
     return jsonify({
+        **({'supports_course_labels': True} if desktop else {}),
         'title': _clean_ref_text(context.get('title'), 160),
         'content': content,
         'materials': [

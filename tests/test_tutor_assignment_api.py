@@ -951,6 +951,7 @@ def test_desktop_preview_requires_selection_and_never_starts_chat(client, monkey
     assert reads == [('4', '8')]
     assert response.json['content'] == 'Assignment directions: Find the area.\n\nGuide: Choose a base.'
     assert response.json['skipped_count'] == 1
+    assert response.json['supports_course_labels'] is True
 
 
 def test_desktop_card_requires_live_selection_and_opt_in(client, monkeypatch):
@@ -982,3 +983,20 @@ def test_desktop_card_requires_live_selection_and_opt_in(client, monkeypatch):
     reveal = client.get('/api/learning-notes/review?note_id=' + card['id'],
                         headers={'X-Review-Proof': deck['proof']})
     assert reveal.json['text'] == 'The height is perpendicular to the base.'
+
+    for invalid in (None, 123, '   ', 'a' * 49, 'two\nlines', '[course]', '_____'):
+        assert client.post(path, json=dict(payload, course=invalid)).status_code == 400
+    for _ in range(2):
+        assert client.post(path, json=dict(payload, course='Geometry')).status_code == 200
+    deck = client.get('/api/learning-notes/review').json
+    labelled, original = deck['items']
+    assert original == card
+    assert labelled['title'] == '[Geometry] The height is _____ to the base.'
+    assert 'text' not in labelled
+    reveal = client.get('/api/learning-notes/review?note_id=' + labelled['id'],
+                        headers={'X-Review-Proof': deck['proof']})
+    assert reveal.json['text'] == 'The height is perpendicular to the base.'
+    long = dict(payload, course='A' * 48, before='First ' * 22, after=' last' * 25)
+    assert client.post(path, json=long).status_code == 200
+    title = client.get('/api/learning-notes/review').json['items'][0]['title']
+    assert len(title) <= 120 and '_____' in title and title.endswith('…')

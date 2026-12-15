@@ -1136,6 +1136,7 @@ function makeStudyAssistant({
     if (state.answerPending || !state.window.isFocused() || !assignment) {
       return { error: 'Open Canvas assignments and choose an assignment again.' };
     }
+    state.materialCourse = '';
     state.materialText = null;
     state.assignment = assignment;
     state.assignmentChoices = null;
@@ -1151,6 +1152,7 @@ function makeStudyAssistant({
     }
     const request = new AbortController();
     state.materialRequest?.abort();
+    state.materialCourse = '';
     state.materialText = null;
     state.materialRequest = request;
     const signal = AbortSignal.any([state.lifecycle.signal, request.signal]);
@@ -1166,9 +1168,12 @@ function makeStudyAssistant({
       if (result.error) return { error: result.error };
       const content = text(result.content, 24000);
       state.materialText = content;
+      const course = assignment.view.course.replace(/\s+/gu, ' ');
+      state.materialCourse = result.supports_course_labels === true && Array.from(course).length <= 48 &&
+        !/[\p{C}\[\]]|_____/u.test(course) ? course : '';
       if (!content.trim()) return { error: 'No readable text was found for this assignment.' };
       return {
-        title: text(result.title, 320), content,
+        title: text(result.title, 320), content, courseLabel: state.materialCourse,
         skippedCount: Number.isSafeInteger(result.skipped_count) && result.skipped_count > 0 ? result.skipped_count : 0,
       };
     } finally {
@@ -1194,6 +1199,7 @@ function makeStudyAssistant({
         body: JSON.stringify({
           assignment_ref: assignment.ref,
           assignment_selection: assignment.scope,
+          ...(payload.card.includeCourse === true && state.materialCourse ? { course: state.materialCourse } : {}),
           before,
           answer,
           after
@@ -1212,6 +1218,7 @@ function makeStudyAssistant({
   });
 
   localHandler('close-materials', state => {
+    state.materialCourse = '';
     state.materialText = null;
     state.materialRequest?.abort();
   });
@@ -1219,6 +1226,7 @@ function makeStudyAssistant({
   localHandler('clear-assignment', (state) => {
     if (state.answerPending) return { error: 'Wait for Plani to finish replying, then remove the assignment.' };
     state.materialRequest?.abort();
+    state.materialCourse = '';
     state.materialText = null;
     if (state.assignment) {
       state.conversationId = null;

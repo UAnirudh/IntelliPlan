@@ -1884,11 +1884,14 @@ function setupDrill() {
   let revealedCard;
   const save = $('drill-save');
   const saveStatus = $('drill-save-status');
+  const includeCourse = $('drill-include-course');
 
   function showSave(card) {
     revealedCard = card;
     $('drill-memory').hidden = !card;
     $('drill-settings').hidden = true;
+    $('drill-course').hidden = !card || card.saved || !$('drill-course-label').textContent;
+    includeCourse.disabled = Boolean(card?.saving);
     save.hidden = Boolean(card?.saved);
     save.disabled = Boolean(card?.saving);
     saveStatus.textContent = !card ? '' : card.saved ? 'Saved in Learning notes.' :
@@ -1901,7 +1904,9 @@ function setupDrill() {
     const { before, answer, after } = card;
     card.saving = true;
     showSave(card);
-    const response = await assistant.saveQuizCard(assignment.selection, { before, answer, after }).catch(() => null);
+    const response = await assistant.saveQuizCard(assignment.selection, {
+      before, answer, after, includeCourse: includeCourse.checked,
+    }).catch(() => null);
     card.saving = false;
     card.saved = response?.saved === true;
     if (revealedCard !== card || !$('materials').open) return;
@@ -2033,6 +2038,7 @@ function setupMaterials() {
       return;
     }
     title.textContent = result.title || selected.title;
+    $('drill-course-label').textContent = result.courseLabel ? 'Label saved cards with ' + result.courseLabel : '';
     body.textContent = result.content;
     body.hidden = actions.hidden = false;
     body.scrollTop = 0;
@@ -2099,6 +2105,8 @@ function setupMaterials() {
   dialog.addEventListener('close', () => {
     generation++;
     assistant.closeMaterials();
+    $('drill-include-course').checked = false;
+    $('drill-course-label').textContent = '';
     drill.reset();
     readingStatus = readingTitle = '';
     actions.hidden = true;

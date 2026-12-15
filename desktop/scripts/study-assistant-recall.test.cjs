@@ -162,3 +162,19 @@ test('quiz definitions hide the named concept and preserve the exact reading', (
     assert.equal(card.before + card.answer + card.after, input);
   }
 });
+
+test('course labels distinguish sections without reading answers or excluding the full deck', () => {
+  const plan = { kind: 'running', title: 'Cell division', course: 'Biology II' };
+  const same = { kind: 'practice', title: '[Ｂiology   II] Select the missing _____.' };
+  const other = { kind: 'practice', title: '[Biology I] Cell division requires _____.' };
+  const related = { kind: 'topic', title: 'Cell division notes' };
+  const deck = [other, related, same];
+  for (const item of deck) Object.defineProperty(item, 'text', { get() { throw Error('private'); } });
+  const matches = relatedNotes(deck, plan);
+  assert.deepEqual(matches, [same, related]);
+  assert.deepEqual(relatedNotes(deck, { ...plan, course: '' }), [other, related]);
+  const round = makeReviewRound(deck, matches);
+  assert.equal(round.omitted, 1);
+  round.includeAll();
+  assert.equal(round.remaining, 3);
+});

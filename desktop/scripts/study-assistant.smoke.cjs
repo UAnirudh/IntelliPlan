@@ -191,6 +191,13 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.url === '/api/learning-notes/review') {
     deckReads++;
+    if (savedQuizCards[0]?.course) {
+      const card = savedQuizCards[0];
+      return send(200, { enabled: true, proof: 'synthetic-proof', items: [
+        { id: 'a'.repeat(32), title: '[Synthetic Algebra II] Automatic session _____', kind: 'practice' },
+        { id: 'b'.repeat(32), title: '[' + card.course + '] ' + card.before + '_____' + card.after, kind: 'practice' },
+      ] });
+    }
     if (process.argv.includes('--due-only') && !dueCount) return send(200, {
       enabled: true, proof: 'synthetic-proof', items: [
         { id: 'c'.repeat(32), title: 'Geometry', kind: 'topic', days_until_review: 3 },
@@ -229,7 +236,7 @@ const server = http.createServer(async (req, res) => {
       ...(process.argv.includes('--study-offers-only') ? [
         { id: '25', course_id: '98', title: selectedStudy.title, course: selectedStudy.course },
       ] : []),
-      ...(process.argv.includes('--scheduled-materials-only') || process.argv.includes('--scheduled-materials-quiz-only') ? [
+      ...(process.argv.some(flag => flag.startsWith('--scheduled-materials')) ? [
         { id: '25', course_id: '98', title: 'Synthetic automatic session', course: 'Synthetic Algebra' },
       ] : []),
       ...(ambiguousMatch ? [{ id: '26', course_id: '98', title: 'Synthetic geometry review', course: 'Synthetic Algebra' }] : []),
@@ -281,6 +288,7 @@ const server = http.createServer(async (req, res) => {
     }
     return send(200, {
       title: 'Triangle area and height',
+      supports_course_labels: true,
       content: (process.argv.includes('--scheduled-materials-quiz-only') ?
         'A triangle is a polygon with three sides. ' : '') + 'Assignment directions: Draw a triangle and label its base.\n\nGeometry guide: The height is perpendicular to the base.\n\nCompare <b>two triangles</b> with the same area.',
       skipped_count: 1,
@@ -1100,6 +1108,7 @@ async function main() {
     assert.match(await readText(panel, '#drill-result'), /perpendicular/);
     await script(panel, 'document.getElementById("drill-save").click()');
     assert.deepEqual(savedQuizCards, [], 'no automatic or synthetic save');
+    assert.equal(await script(panel, 'document.querySelector("#drill-include-course").checked'), false);
     await click(panel, '#drill-save');
     await until(() => shownControl(panel, 'drill-settings'), 'saving disabled offers Learning notes settings');
     assert.equal(savedQuizCards.length, 0);
@@ -1570,7 +1579,8 @@ async function main() {
     return;
   }
   const directQuiz = process.argv.includes('--scheduled-materials-quiz-only');
-  if (process.argv.includes('--scheduled-materials-only') || directQuiz) {
+  const labelled = process.argv.includes('--scheduled-materials-label-only');
+  if (process.argv.includes('--scheduled-materials-only') || directQuiz || labelled) {
     proactiveSetting = { scope: studyOfferScope, mode: 'off', prepareCanvas: true };
     await assistant.checkScheduled();
     assert.equal(assignmentReads.length, 0);
@@ -1581,6 +1591,35 @@ async function main() {
     assert.deepEqual(assignmentReads, ['GET']);
     assert.equal(await script(panel, 'document.querySelector("#assignment-options").checkVisibility()'), false);
     await captureForReview(panel, 'study-scheduled.png');
+    if (labelled) {
+      notesOff = false;
+      await click(panel, '#quiz-match');
+      await until(() => shownControl(panel, 'drill'), 'quiz');
+      await click(panel, '#drill-input');
+      await panel.webContents.insertText('private guess');
+      await click(panel, '#drill-check');
+      await until(() => shownControl(panel, 'drill-course'), 'course label');
+      await click(panel, '#drill-include-course');
+      await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await captureForReview(panel, 'study-course-card.png');
+      await click(panel, '#drill-save');
+      await until(async () => (await readText(panel, '#drill-save-status')).includes('Saved in'), 'card saved');
+      assert.equal(savedQuizCards[0].course, 'Synthetic Algebra');
+      assert.doesNotMatch(JSON.stringify(savedQuizCards), /private guess/);
+      await click(panel, '#materials-close');
+      await until(() => script(panel, '!document.querySelector("#drill-include-course").checked'), 'label reset');
+      await click(panel, '#remove-assignment');
+      await until(() => shownControl(panel, 'review-notes'), 'review available');
+      await click(panel, '#review-notes');
+      await until(() => shownControl(panel, 'recall-reveal'), 'course deck');
+      assert.match(await readText(panel, '#recall-title'), /^\[Synthetic Algebra\] Geometry guide/);
+      assert.equal(await readText(panel, '#recall-count'), '0 of 1 recalled');
+      assert.deepEqual(received, []);
+      assistant.suspend();
+      tray.destroy();
+      console.log('PASS opt-in course label, private guess omitted, label reset, exact course review');
+      return;
+    }
     if (directQuiz) {
       await script(panel, 'document.querySelector("#quiz-match").click()');
       assert.equal(await script(panel, 'document.querySelector("#materials").open'), false);

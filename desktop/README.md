@@ -92,6 +92,15 @@ notes** to keep the source sentence in your account. Revisit it under **Review
 notes** and manage or delete it in Settings. Saving requires Learning notes to
 be enabled and permitted by your school. Your attempt and score stay local.
 
+When available, **Label saved cards with …** adds the Canvas course name
+to the card title in square brackets. It starts unchecked and resets when
+you close the reading. Only cards you explicitly save receive the label.
+**Review notes** prioritizes cards for the current or upcoming course and
+keeps other labelled courses out of that focused round. **Include all** and
+the due-card reminder still work across courses. Editing the title in Learning
+notes lets you remove the label. Course names over 48 characters or containing
+square brackets are not offered as labels.
+
 At the end of a round, **Draft practice for tricky terms** prepares a tutor
 request using the terms you retried and their original sentences. If you
 recalled everything on the first try, **Draft a new challenge** covers the
