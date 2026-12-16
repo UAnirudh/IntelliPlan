@@ -679,7 +679,10 @@ async function askAboutScreen(event) {
   const question = composeScreenTutorQuestion(submittedDraft, submittedContext, tutorStyle.snapshot().instruction);
   const submittedGuide = insertedTutorPrompt?.text === submittedDraft ? insertedTutorPrompt.guide : undefined;
   if (!submittedDraft.trim() || question.length > screenTutorQuestionLimit) return;
-  const topic = insertedTutorPrompt?.text === submittedDraft ? insertedTutorPrompt.topic || submittedDraft : submittedDraft;
+  // A student can edit or remove context before sending. Never restore the
+  // discarded topic in the next reasoning check.
+  const topic = insertedTutorPrompt?.text === submittedDraft && insertedTutorPrompt.context === submittedContext
+    ? insertedTutorPrompt.topic || submittedDraft : submittedDraft;
   const generation = cloudGeneration;
   asking = true;
   reader.stop();
@@ -696,7 +699,7 @@ async function askAboutScreen(event) {
     showStudyTopic('');
     tutorStyle.record(submittedGuide);
     $('screen-reply').textContent = result.reply;
-    lastTutorTurn = { question: topic.slice(0, 1500).replace(/[\uD800-\uDBFF]$/, ''), reply: result.reply };
+    lastTutorTurn = buildScreenTutorTurn(topic, result.reply, submittedGuide);
     if (draft.value === submittedDraft && $('screen-context').value === submittedContext) {
       draft.value = '';
       insertedTutorPrompt = undefined;

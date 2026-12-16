@@ -16,6 +16,14 @@ function composeScreenTutorQuestion(draft, context, instruction = '') {
   return [draft.trim(), context.trim(), instruction].filter(Boolean).join('\n\n');
 }
 
+function buildScreenTutorTurn(topic, reply, guide) {
+  return {
+    question: (guide === 'practice' ? reply : topic).slice(0, 1500).replace(/[\uD800-\uDBFF]$/, ''),
+    reply,
+    freshPractice: guide === 'practice'
+  };
+}
+
 function buildScreenTutorPrompt(guide, draft, previous, inserted) {
   if (!Object.hasOwn(screenTutorGuides, guide)) return null;
   const original = inserted?.text === draft ? inserted.original : draft;
@@ -24,7 +32,7 @@ function buildScreenTutorPrompt(guide, draft, previous, inserted) {
   const pastQuestion = !typed || aboutReply ? (previous?.question || '').slice(0, 1500) : '';
   const excerpt = aboutReply ? (previous?.reply || '').slice(0, 1800) : '';
   const text = [screenTutorGuides[guide], typed ? 'My question:\n' + original : ''].filter(Boolean).join('\n\n');
-  const context = [
+  const context = previous?.freshPractice && pastQuestion ? 'Practice question:\n' + pastQuestion : [
     pastQuestion ? 'My previous question:\n' + pastQuestion : '',
     excerpt ? 'Excerpt from the previous explanation:\n' + excerpt : '',
   ].filter(Boolean).join('\n\n');
@@ -37,7 +45,7 @@ function buildReasoningCheck(attempt, previous) {
   const topic = previous.question;
   const text = 'Check my reasoning one step at a time. Point out the first issue or confirm what works. ' +
     'Ask one question to help me continue, then wait for me to try.\n\nMy attempt:\n' + attempt;
-  const header = 'Original question:\n' + topic + '\n\nPrevious explanation:\n';
+  const header = previous.freshPractice ? 'Practice question:\n' : 'Original question:\n' + topic + '\n\nPrevious explanation:\n';
   const room = screenTutorQuestionLimit - text.length - 2 - header.length;
   if (room < Math.min(80, previous.reply.length)) return null;
   const excerpt = previous.reply.length > room
@@ -45,4 +53,4 @@ function buildReasoningCheck(attempt, previous) {
   return { text, context: header + excerpt, original: attempt, topic };
 }
 
-if (typeof module === 'object') module.exports = { buildScreenTutorPrompt, composeScreenTutorQuestion, buildReasoningCheck };
+if (typeof module === 'object') module.exports = { buildScreenTutorTurn, buildScreenTutorPrompt, composeScreenTutorQuestion, buildReasoningCheck };

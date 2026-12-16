@@ -183,6 +183,12 @@ Practice asks for a similar problem and waits for your attempt. These
 shortcuts leave any unsent work alone. Review the draft and the selected
 area or live frame before sending.
 
+When you send the Practice prompt unchanged, the new exercise becomes the
+question for subsequent hints and reasoning checks. After your first attempt,
+the next check includes the exercise and the latest feedback. You can edit
+or remove this context before sending. Plani keeps up to 1,500 characters
+of the exercise for later steps.
+
 After a reply, type your approach in **Your next step**. **Draft a reasoning
 check** prepares a question asking for feedback on the first issue and one
 follow-up question. The editable context includes up to 1,500 characters of

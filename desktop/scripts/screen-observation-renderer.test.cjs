@@ -64,6 +64,7 @@ async function fixture(overrides) {
     attachLocalReader: () => ({ update() {}, stop() {} }),
     clearTimeout, setTimeout,
     composeScreenTutorQuestion,
+    buildScreenTutorTurn: require('../src/screen-tutor-prompts').buildScreenTutorTurn,
     buildScreenTutorPrompt: require('../src/screen-tutor-prompts').buildScreenTutorPrompt,
     createTutorStyle: require('../src/screen-tutor-style').createTutorStyle,
     buildReasoningCheck,
@@ -90,6 +91,70 @@ async function fixture(overrides) {
     },
   };
 }
+
+test('practice keeps the generated exercise through successive reasoning checks', async () => {
+  const questions = [];
+  const app = await fixture({
+    cloudConsent: async () => ({ allowed: true }),
+    askScreen: async question => {
+      questions.push(question);
+      return { reply: ['Isolate the variable.', 'Solve 2x + 4 = 10', 'Good start, what now?', 'Divide by two.'][questions.length - 1] };
+    },
+  });
+  await app.start();
+
+  const consent = app.element('cloud-consent');
+  consent.checked = true;
+  consent.dispatch('change');
+  await settle();
+
+  const askScreen = app.element('ask-screen');
+  const draft = app.element('screen-draft');
+  draft.value = 'How do I solve equations?';
+  draft.dispatch('input');
+  askScreen.dispatch('click');
+  await settle();
+  app.element('quick-practice').dispatch('click');
+  askScreen.dispatch('click');
+  await settle();
+
+  const attempt = app.element('screen-attempt');
+  attempt.value = 'Subtract four';
+  attempt.dispatch('input');
+  await settle();
+
+  const reviewButton = app.element('review-attempt');
+  reviewButton.dispatch('click');
+  await settle();
+
+  assert.equal(questions.length, 2);
+  assert.equal(app.element('screen-context').value.split('Solve 2x + 4 = 10').length, 2);
+  askScreen.dispatch('click');
+  await settle();
+
+  attempt.value = '2x = 6';
+  attempt.dispatch('input');
+  await settle();
+
+  reviewButton.dispatch('click');
+  await settle();
+
+  const context = app.element('screen-context').value;
+  assert.match(context, /Solve 2x \+ 4 = 10/);
+  assert.match(context, /Good start, what now\?/);
+  assert.equal(context.split('Solve 2x + 4 = 10').length - 1, 1); // Exactly once
+
+  assert.doesNotMatch(context, /How do I solve equations/);
+  assert.equal(questions.length, 3);
+
+  app.element('remove-screen-context').dispatch('click');
+  askScreen.dispatch('click');
+  await settle();
+  app.element('quick-hint').dispatch('click');
+  assert.doesNotMatch(questions[3], /Solve 2x/);
+  assert.doesNotMatch(app.element('screen-context').value, /Solve 2x/);
+  assert.match(app.element('screen-context').value, /Divide by two/);
+});
 
 for (const [guide, expected] of [['hint', /one small hint/], ['simpler', /simpler words/], ['practice', /wait for my attempt/]]) {
   test('reply guide drafts ' + guide + ' without sending or replacing an attempt', async () => {

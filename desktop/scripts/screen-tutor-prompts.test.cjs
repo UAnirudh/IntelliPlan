@@ -2,7 +2,24 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { buildScreenTutorPrompt, composeScreenTutorQuestion, buildReasoningCheck } = require('../src/screen-tutor-prompts');
+const { buildScreenTutorTurn, buildScreenTutorPrompt, composeScreenTutorQuestion, buildReasoningCheck } = require('../src/screen-tutor-prompts');
+
+test('practice hints include the exercise once unless a new question is typed', () => {
+  const turn = buildScreenTutorTurn('old', 'Solve y=4', 'practice');
+  const prompt1 = buildScreenTutorPrompt('hint', '', turn);
+  const prompt2 = buildScreenTutorPrompt('hint', 'my own question', turn);
+  assert.strictEqual(prompt1.context, 'Practice question:\nSolve y=4', 'Prompt context should match practice question format');
+  assert.strictEqual(prompt2.context, '', 'Prompt context should be empty for non-empty draft');
+});
+
+test('practice keeps Unicode intact and fits the reasoning check budget', () => {
+  const longReply = 'a'.repeat(1499) + '😀' + 'x'.repeat(4000);
+  const practiceTurn = buildScreenTutorTurn('old', longReply, 'practice');
+  const reasoningCheck = buildReasoningCheck('test', practiceTurn);
+  assert.strictEqual(practiceTurn.question.length, 1499, 'Question should contain exactly 1499 "a" characters');
+  assert.ok(reasoningCheck.text.length + 2 + reasoningCheck.context.length <= 4000, 'Total length should not exceed 4000 characters');
+  assert.ok(reasoningCheck.context.endsWith('…'), 'Context should end with ellipsis');
+});
 
 test('buildReasoningCheck returns null for empty attempt', () => {
   const result = buildReasoningCheck('', { question: 'Why?', reply: 'Try again.' }, 4000);
