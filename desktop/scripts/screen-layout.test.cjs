@@ -24,10 +24,10 @@ function fixture() {
 test('compact mode preserves prior size and restores inside the current display after source loss', () => {
   const state = fixture();
   assert.deepEqual(setCompact(state, true, area), { compact: true });
-  assert.deepEqual(state.window.bounds, { x: -1200, y: 0, width: 374, height: 76 });
+  assert.deepEqual(state.window.bounds, { x: -1200, y: 0, width: 374, height: 56 });
   setCompact(state, true, area);
   assert.deepEqual(state.expandedSize, { width: 420, height: 490 });
-  state.window.bounds = { x: -374, y: 724, width: 374, height: 76 };
+  state.window.bounds = { x: -374, y: 744, width: 374, height: 56 };
   state.window.isFocused = () => false;
   state.activeSource = null;
   assert.deepEqual(setCompact(state, false, area), { compact: false });

@@ -22,7 +22,7 @@ async function fixture(overrides) {
         dispatch(name) {
           return handlers.get(name)?.({ target: this, isTrusted: true, preventDefault() {} });
         },
-        add() {}, replaceChildren() {}, focus() {}, scrollIntoView() {},
+        add() {}, replaceChildren() {}, focus() {}, scrollIntoView() {}, setAttribute() {},
       });
     }
     return elements.get(id);
@@ -41,6 +41,7 @@ async function fixture(overrides) {
   const app = {
     window: { screenObservation: bridge, addEventListener() {} },
     document: {
+      body: { classList: { toggle() {} } },
       hidden: false,
       hasFocus: () => true,
       getElementById: element,
@@ -74,12 +75,14 @@ async function fixture(overrides) {
     setInterval() {},
   };
   element('screen-tutor').hidden = true;
+  element('selection').hidden = true;
   runInNewContext(source, app);
   await settle();
   element('source').value = 'synthetic-window';
   element('source').dispatch('change');
   return {
     element, endedTracks,
+    blur() { app.document.hasFocus = () => false; },
     status: () => element('cloud-status').textContent,
     start: async () => {
       element('start').dispatch('click');
@@ -177,6 +180,28 @@ test('monitoring remains active and local when cloud capability cannot be checke
   assert.equal(app.element('status').textContent, 'Screen monitoring active');
   assert.equal(app.endedTracks.length, 0);
 });
+
+for (const interrupt of ['pause', 'blur']) {
+  test('compact circle does not start selection after ' + interrupt + ' during expansion', async () => {
+    const expansion = Promise.withResolvers();
+    const app = await fixture({
+      compact: value => value ? Promise.resolve({ compact: true }) : expansion.promise,
+    });
+    await app.start();
+    await app.element('compact').dispatch('click');
+    const circle = app.element('strip-circle');
+    assert.equal(circle.hidden, false);
+    const opening = circle.dispatch('click');
+    assert.equal(circle.disabled, true);
+    if (interrupt === 'pause') app.element('pause').dispatch('click');
+    else app.blur();
+    expansion.resolve({ compact: false });
+    await opening;
+    assert.equal(app.element('selection').hidden, true);
+    assert.equal(circle.hidden, true);
+    assert.equal(app.endedTracks.length, interrupt === 'pause' ? 1 : 0);
+  });
+}
 
 test('cloud consent enables topic study and submission flow', async () => {
   const studyTopic = Promise.withResolvers();

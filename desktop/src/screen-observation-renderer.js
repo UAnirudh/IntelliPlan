@@ -155,7 +155,15 @@ const reader = attachLocalReader($('read-reply'), () => $('screen-reply').textCo
   () => !compact && !asking && cloudAllowed && !$('screen-turn').hidden);
 let layoutRequest = 0;
 
+function canCircleFromStrip() {
+  return stream && !pending && !asking && !checkingCloudConsent && cloudCapability === 'available' &&
+    (selectionMode === 'live' || selectionMode === 'expired');
+}
+
 function updateStrip() {
+  $('strip-circle').hidden = !compact || cloudCapability !== 'available' ||
+    (selectionMode !== 'live' && selectionMode !== 'expired');
+  $('strip-circle').disabled = !canCircleFromStrip() || $('compact').disabled;
   const label = !compact ? 'Compact' : !$('screen-turn').hidden ? 'Reply' : offer.hidden ? 'Open' : 'View tip';
   if ($('compact').textContent !== label) $('compact').textContent = label;
   const status = asking ? 'Groq request…' :
@@ -183,17 +191,29 @@ bridge.onExpand(() => {
   $('compact').disabled = false;
   showLayout(false);
 });
-$('compact').addEventListener('click', async event => {
+$('compact').addEventListener('click', event => changeLayout(event, false));
+$('strip-circle').addEventListener('click', event => changeLayout(event, true));
+
+async function changeLayout(event, circle) {
   if (!event.isTrusted || !stream || pending || $('compact').disabled) return;
+  if (circle && (!compact || !canCircleFromStrip() || document.hidden || !document.hasFocus())) return;
+  const captureGen = captureGeneration;
+  const cloudGen = cloudGeneration;
   const request = ++layoutRequest;
   $('compact').disabled = true;
+  updateStrip();
   const result = await bridge.compact(!compact).catch(() => null);
   if (request !== layoutRequest) return;
   $('compact').disabled = false;
   if (typeof result?.compact === 'boolean') showLayout(result.compact);
   else pause('Could not resize monitoring. Resume to try again.');
+  if (circle && !compact && captureGen === captureGeneration && cloudGen === cloudGeneration &&
+      document.hasFocus() && !document.hidden && canCircleFromStrip() && beginSelection()) {
+    preview.scrollIntoView({ block: 'center' });
+    return;
+  }
   if (document.hasFocus() && stream) $('compact').focus({ preventScroll: true });
-});
+}
 
 let coachIndex = -1;
 let coachGuide;

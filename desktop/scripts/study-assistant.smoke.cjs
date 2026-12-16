@@ -2035,10 +2035,11 @@ async function main() {
     const compactMonitor = async () => {
       await click(indicator, '#compact');
       await until(() => script(indicator, 'document.body.classList.contains("strip")'), 'compact indicator');
-      assert.ok(indicator.getSize()[1] <= 78, 'indicator fits its compact height');
+      assert.ok(indicator.getSize()[1] <= 58, 'indicator fits its compact height');
       assert.equal(await script(indicator, '["compact","pause","stop"].every(id => { const r = document.getElementById(id).getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })'), true);
     };
     await compactMonitor();
+    assert.equal(await shownControl(indicator, 'strip-circle'), false);
     assert.equal(await readText(indicator, '#compact-status'), 'On device');
     fixture.focus();
     await script(fixture, `const patch = document.createElement('div');
@@ -2159,6 +2160,22 @@ async function main() {
     assert.equal(monitoringFrames.length, 0, 'a guide edits the draft and never sends');
     assert.equal(await script(indicator, 'document.getElementById("ask-screen").disabled'), true);
     await writeDraft(indicator, 'How can I start solving this synthetic problem?');
+    await compactMonitor();
+    assert.equal(await shownControl(indicator, 'strip-circle'), true);
+    await script(indicator, 'document.getElementById("strip-circle").click()');
+    assert.equal(await script(indicator, 'compact && !frozen.width'), true);
+    await captureForReview(indicator, 'study-circle-strip.png');
+    await click(indicator, '#strip-circle');
+    await until(() => script(indicator, 'selectionMode === "editing" && !compact && frozen.width > 0'), 'compact circle');
+    assert.equal(await script(indicator, 'document.activeElement === preview && !cloudAllowed'), true);
+    assert.equal(monitoringFrames.length, 0);
+    assert.equal(await readDraft(indicator), 'How can I start solving this synthetic problem?');
+    await compactMonitor();
+    assert.equal(await shownControl(indicator, 'strip-circle'), false);
+    await click(indicator, '#compact');
+    await until(() => script(indicator, '!compact && selectionMode === "editing"'), 'unchanged selection');
+    await click(indicator, '#clear-selection');
+    await until(() => script(indicator, 'selectionMode === "live"'), 'selectionMode live');
     await enableSharing(indicator);
     await script(indicator, `window.realTimer = window.setTimeout;
       window.setTimeout = (callback, delay, ...args) => {

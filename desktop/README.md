@@ -232,7 +232,10 @@ never enables capture or sharing.
 
 While monitoring is active, choose **Compact** to keep a movable strip
 above your work. Drag its status area to reposition it. **Open** restores
-the panel where you moved it. **View tip** appears when a local study tip
+the panel where you moved it. When screen tutoring is available, the
+**Circle a problem** icon opens a local snapshot of the selected window.
+Your draft stays in place and sharing settings stay unchanged. The shortcut
+is hidden while you edit or use a selection. **View tip** appears when a local study tip
 is ready. The strip shows whether processing is local, sharing is enabled
 or a frame request is in progress. Switching layouts does not grant consent
 or submit your draft. **Pause** releases the source and restores the panel.

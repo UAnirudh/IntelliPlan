@@ -1,14 +1,16 @@
 'use strict';
 
+const strip = { width: 374, height: 56 };
+
 function setCompact(state, compact, workArea) {
   const window = state.window;
   const current = Boolean(state.expandedSize);
   if (typeof compact !== 'boolean' || compact === current ||
       (compact && (!state.activeSource || !window.isVisible() || !window.isFocused() ||
-        workArea.width < 374 || workArea.height < 76))) return { compact: current };
+        workArea.width < strip.width || workArea.height < strip.height))) return { compact: current };
 
   const bounds = window.getBounds();
-  const size = compact ? { width: 374, height: 76 } : state.expandedSize;
+  const size = compact ? strip : state.expandedSize;
   const width = Math.min(size.width, workArea.width);
   const height = Math.min(size.height, workArea.height);
   const x = Math.max(workArea.x, Math.min(bounds.x, workArea.x + workArea.width - width));
@@ -16,7 +18,7 @@ function setCompact(state, compact, workArea) {
 
   if (compact) {
     state.expandedSize = { width: bounds.width, height: bounds.height };
-    window.setMinimumSize(374, 76);
+    window.setMinimumSize(strip.width, strip.height);
   } else {
     window.setResizable(true);
     window.setMinimumSize(320, 300);
