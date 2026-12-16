@@ -54,8 +54,11 @@ browse, or **Cancel** to keep studying without attaching anything.
 
 The compact bar shows elapsed time for sessions managed by this desktop.
 Use the button beside the timer to pause or resume without expanding Plani.
+The ring fills as you study and freezes during breaks. Hover over the time
+to check how many minutes remain. At the planned duration the button fills
+with mint and the timer keeps running until you decide to finish.
 Shared timers remain read-only. The bar receives the clock state, elapsed
-seconds and a temporary control token for a local timer. Its microphone shortcut
+seconds, planned minutes and a temporary control token for a local timer. Its microphone shortcut
 focuses **Record** and its screen shortcut opens the source picker. Neither
 shortcut starts a recording or captures an image.
 

@@ -7,6 +7,8 @@ function savedCounter(value) {
 function studyClock(row, now = performance.now()) {
   return {
     id: row.id,
+    minutes: Number.isInteger(row.planned_minutes) && row.planned_minutes > 0 &&
+      row.planned_minutes <= 300 ? row.planned_minutes : null,
     state: row.state,
     activeSeconds: savedCounter(row.active_seconds),
     pausedSeconds: savedCounter(row.paused_seconds),

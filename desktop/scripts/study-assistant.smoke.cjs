@@ -149,6 +149,7 @@ const server = http.createServer(async (req, res) => {
   if (req.url === '/api/active/scheduled-start' && req.method === 'POST') {
     if (studyOfferCandidate || process.argv.includes('--shared-clock-only') || process.argv.includes('--shared-panel-only')) return send(200, { started: false });
     active = { id: 823, state: 'running', title: 'Synthetic automatic session' + (splitSession ? ' (part 2 of 3)' : ''),
+      active_seconds: process.argv.includes('--bar-clock-only') ? 750 : 0,
       planned_minutes: 25, due_date: splitSession ? '2026-12-18' : null,
       course: 'Synthetic Algebra' };
     return send(201, { started: true, session: active });
@@ -1354,7 +1355,9 @@ async function main() {
     assistant.setBar(true);
     const bar = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'bar');
     await assistant.checkScheduled();
-    await until(async () => (await readText(bar, '#expand span')) === '00:01', 'compact running timer');
+    await until(async () => (await readText(bar, '#expand span')) === '12:31', 'compact running timer');
+    assert.match(await script(bar, 'document.getElementById("expand").title'), /13 min left/);
+    assert(await script(bar, 'document.getElementById("timer-progress").getBoundingClientRect().width === 28'));
     const oldToken = await script(bar, 'clockControl');
     rejectBarUpdate = true;
     await click(bar, '#bar-toggle');
@@ -1383,7 +1386,11 @@ async function main() {
     await until(() => bar.getBounds().height <= 45 && script(bar,
       'document.querySelector("#expand")?.dataset.clock === "paused"'), 'paused compact timer');
     const frozen = await readText(bar, '#expand span');
+    const offset = () => script(bar, 'Number(document.getElementById("progress-bar").getAttribute("stroke-dashoffset"))');
+    const pausedOffset = await offset();
+    assert(pausedOffset > 48 && pausedOffset < 50);
     await pause(1200);
+    assert.equal(await offset(), pausedOffset);
     assert.equal(await readText(bar, '#expand span'), frozen);
     assistant.releaseSession();
     await until(async () => (await readText(bar, '#expand span')) === 'Plani', 'released clock');

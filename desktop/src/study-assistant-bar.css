@@ -98,7 +98,16 @@ button:focus-visible {
   button:focus-visible { outline-color: Highlight; }
   #expand .mark { stroke: currentColor; }
 }
-#bar-toggle { color: #79f5d4; background: #79f5d41a; }
+#bar-toggle { position: relative; color: #79f5d4; background: #79f5d41a; }
+#bar-toggle #timer-progress {
+  position: absolute;
+  inset: 0;
+  width: 28px;
+  height: 28px;
+  stroke-width: 1.75;
+  pointer-events: none;
+}
+#bar-toggle[data-complete]:not([data-error]) { background: #79f5d4; color: #102921; }
 #bar-toggle[data-state="paused"] { color: #f3c782; background: #f3c7821a; }
 #bar-toggle[data-error] { color: #ff9994; }
 #bar-toggle svg { stroke-width: 2.6; }

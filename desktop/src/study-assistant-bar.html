@@ -12,6 +12,11 @@
 <body>
   <span class="drag-handle" title="Drag Study Bar" aria-hidden="true"></span>
   <button id="bar-toggle" type="button" hidden aria-label="Pause timer">
+    <svg id="timer-progress" viewBox="0 0 28 28" aria-hidden="true" hidden>
+      <circle cx="14" cy="14" r="12.5" opacity=".2"/>
+      <circle id="progress-bar" cx="14" cy="14" r="12.5" pathLength="100"
+              stroke-dasharray="100" stroke-dashoffset="100" transform="rotate(-90 14 14)"/>
+    </svg>
     <svg id="bar-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10m6-10v10"/></svg>
     <svg id="bar-resume" viewBox="0 0 16 16" aria-hidden="true" hidden><path d="M4 3l9 5-9 5z"/></svg>
   </button>

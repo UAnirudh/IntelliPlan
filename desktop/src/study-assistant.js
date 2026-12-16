@@ -398,6 +398,7 @@ function makeStudyAssistant({
     panel.clockControl = managed ? { token: randomUUID(), clock: managed } : null;
     panel.window.webContents.send('study-assistant:bar-clock', managed ? {
       control: panel.clockControl.token,
+      minutes: managed.minutes,
       state: managed.state, seconds: studyCounters(managed).active_seconds,
     } : null);
   }

@@ -181,6 +181,47 @@ test('compact clock strips all extra fields and rejects invalid times', async ()
   }
 });
 
+test('study bar limits progress to managed clocks and clears the goal at release', () => {
+  const elements = new Map();
+  function getElementById(id) {
+    if (!elements.has(id)) elements.set(id, {
+      dataset: {}, addEventListener() {}, querySelector: () => ({}),
+      toggleAttribute(name, value) { this[name] = value; },
+      setAttribute(name, value) { this[name] = value; },
+    });
+    return elements.get(id);
+  }
+  let render;
+  const studyAssistant = {
+    onBarClock(listener) { render = listener; },
+    onStudyOffer() {},
+    studyOfferStatus: async () => ({ visible: false }),
+  };
+  runInNewContext(fs.readFileSync(path.join(__dirname, '../src/study-assistant-bar-renderer.js'), 'utf8'), {
+    window: { studyAssistant, addEventListener() {} },
+    document: { getElementById }, performance,
+    setTimeout() {}, clearTimeout() {}, clearInterval() {},
+  });
+  const clock = { control: 'test', state: 'paused', minutes: 10, seconds: 300 };
+  const button = getElementById('bar-toggle');
+  const arc = getElementById('progress-bar');
+  render(clock);
+  assert.equal(arc['stroke-dashoffset'], '50');
+  assert.match(getElementById('expand').title, /5 min left/);
+  for (const seconds of [600, 660]) {
+    render({ ...clock, seconds });
+    assert.equal(arc['stroke-dashoffset'], '0');
+    assert.equal(button['data-complete'], true);
+    assert.match(getElementById('expand')['aria-label'], /Goal reached/);
+    assert.equal(button['aria-label'], 'Resume timer');
+  }
+  for (const next of [null, { ...clock, shared: true }, { ...clock, minutes: 301 }, { ...clock, minutes: 0 }]) {
+    render(next);
+    assert.equal(button['data-complete'], false);
+    assert.equal(getElementById('timer-progress').hidden, true);
+  }
+});
+
 test('shared snapshots expire and cannot clear a later desktop clock', () => {
   const timers = new Set();
   const label = {};

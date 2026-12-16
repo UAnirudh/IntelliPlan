@@ -87,6 +87,32 @@ document.getElementById('bar-toggle').addEventListener('click', async event => {
   pending = false;
 });
 
+function syncProgress(clock, total) {
+  const button = document.getElementById('bar-toggle');
+  const ring = document.getElementById('timer-progress');
+  const arc = document.getElementById('progress-bar');
+
+  const valid = Boolean(clock?.control) && !clock.shared && Number.isInteger(clock.minutes) &&
+    clock.minutes >= 1 && clock.minutes <= 300;
+
+  ring.toggleAttribute('hidden', !valid);
+  button.toggleAttribute('data-complete', valid && total >= clock.minutes * 60);
+
+  if (!valid) return;
+
+  const elapsed = Math.min(Math.max(0, total), clock.minutes * 60);
+  const percentage = 100 - (elapsed / (clock.minutes * 60)) * 100;
+  arc.setAttribute('stroke-dashoffset', String(percentage));
+
+  const minutesLeft = Math.ceil((clock.minutes * 60 - total) / 60);
+  const status = minutesLeft > 0 ? minutesLeft + ' min left' : 'Goal reached · Review session';
+  const title = 'Study timer ' + clock.state + ' · ' + status;
+  if (expand.title !== title) {
+    expand.title = title;
+    expand.setAttribute('aria-label', title);
+  }
+}
+
 let timer;
 let clockTimeout;
 const label = expand.querySelector('span');
@@ -100,12 +126,15 @@ function setClock(clock) {
   expand.setAttribute('aria-label', hint);
   expand.title = hint;
   if (!clock) {
+    syncProgress(null, 0);
     label.textContent = 'Plani';
     return;
   }
   const anchor = performance.now();
   const updateDisplay = () => {
-    const total = clock.seconds + (clock.shared ? 0 : Math.floor((performance.now() - anchor) / 1000));
+    const ticking = !clock.shared && clock.state === 'running';
+    const total = clock.seconds + (ticking ? Math.floor((performance.now() - anchor) / 1000) : 0);
+    syncProgress(clock, total);
     const mins = Math.floor(total / 60);
     const pad = n => String(n).padStart(2, '0');
     label.textContent = mins < 60 ? pad(mins) + ':' + pad(total % 60) :
