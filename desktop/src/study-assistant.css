@@ -445,7 +445,7 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
   #show-agenda[aria-expanded="true"] { border-color: Highlight; }
 }
 
-#materials, #recall {
+#calendar-warning, #materials, #recall {
   width: min(90vw, 28rem);
   max-height: 90vh;
   margin: auto;
@@ -458,7 +458,10 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
   overflow-wrap: anywhere;
   scrollbar-width: thin;
 }
-#materials::backdrop, #recall::backdrop { background: #080a104d; backdrop-filter: blur(8px); }
+#calendar-warning::backdrop, #materials::backdrop, #recall::backdrop { background: #080a104d; backdrop-filter: blur(8px); }
+#calendar-heading { font-size: 1.2rem; margin: 0; }
+#calendar-desc { margin: 8px 0 16px; color: var(--muted); line-height: 1.45; }
+#calendar-warning button { width: 100%; justify-content: center; margin-top: 6px; }
 #recall header, #recall-actions { display: flex; align-items: center; gap: 9px; }
 #recall header > svg { width: 20px; stroke: var(--accent); stroke-width: 1.7; fill: none; stroke-linecap: round; }
 #recall-close { margin-left: auto; }
@@ -471,7 +474,7 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
 #recall-reveal, #recall-actions button { width: 100%; min-height: 38px; text-align: center; }
 #manage-notes { margin: 10px auto 0; display: block; font-size: .9rem; }
 @media (prefers-reduced-transparency: reduce) {
-  #materials::backdrop, #recall::backdrop { background: var(--shell); backdrop-filter: none; }
+  #calendar-warning::backdrop, #materials::backdrop, #recall::backdrop { background: var(--shell); backdrop-filter: none; }
 }
 
 #recall-focus { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--muted); font-size: .92rem; }

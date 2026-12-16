@@ -33,6 +33,9 @@ time or length. Review the proposed change and any conflicts before saving.
 minutes, with a five-minute minimum. Each shortcut clears any previous
 confirmation so you can check the updated time before committing.
 For a busy slot, **Find event to edit** opens the connected calendar editor.
+Opening that editor or Planner closes the overlay. If you have an unsent
+question, recording, screenshot or selected assignment, choose **Return to
+draft** to keep working. Escape dismisses the warning without leaving Agenda.
 
 With study offers enabled, click **Study soon** on the compact bar to
 review the exact upcoming block in Plani. Start or reschedule it there.

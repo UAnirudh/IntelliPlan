@@ -508,7 +508,7 @@ function showAgenda(result) {
       find.textContent = 'Find event to edit';
       find.setAttribute('aria-label', 'Find a calendar event to edit during ' + item.when);
       find.addEventListener('click', async event => {
-        if (!event.isTrusted) return;
+        if (!event.isTrusted || !await confirmCalendarHandoff('calendar') || !find.isConnected || agenda.hidden) return;
         try {
           const result = await assistant.findCalendarEvent(item.calendarInterval);
           if (result?.error && !agenda.hidden) agendaStatus(result.error);
@@ -526,6 +526,54 @@ function showAgenda(result) {
   agendaStatus(result.incomplete ? 'Some connected calendars could not refresh.' :
     rows.length ? '' : agendaDay === agendaToday ? 'Nothing scheduled for today.' : 'Nothing scheduled for this day.');
   return offered;
+}
+
+function confirmCalendarHandoff(destination) {
+  if (busy || recording || capturingScreen || crop || sessionBusy) {
+    const message = recording ? 'Finish recording before leaving Plani.' : 'Finish the current action before leaving Plani.';
+    if (agenda.hidden) feedback(message);
+    else agendaStatus(message);
+    return Promise.resolve(false);
+  }
+  if (!question.value.trim() && !screenshot && !clip && !assignment) {
+    return Promise.resolve(true);
+  }
+
+  const controller = new AbortController();
+  const dialog = document.getElementById('calendar-warning');
+  const keepButton = document.getElementById('calendar-keep');
+  const discardButton = document.getElementById('calendar-discard');
+
+  if (dialog.open) return Promise.resolve(false);
+  discardButton.textContent = 'Discard and open ' + destination;
+  return new Promise((resolve) => {
+    const options = { signal: controller.signal };
+
+    const cleanup = () => {
+      controller.abort();
+      dialog.close();
+    };
+
+    keepButton.addEventListener('click', event => {
+      if (!event.isTrusted) return;
+      cleanup();
+      if (!agenda.hidden) setAgendaOpen(false);
+      question.focus();
+      resolve(false);
+    }, options);
+    discardButton.addEventListener('click', event => {
+      if (!event.isTrusted || !dialog.open || !document.hasFocus()) return;
+      cleanup();
+      resolve(true);
+    }, options);
+    dialog.addEventListener('close', () => {
+      if (dialog.open) return;
+      controller.abort();
+      resolve(false);
+    }, options);
+    dialog.showModal();
+    keepButton.focus();
+  });
 }
 
 async function loadAgenda({ focusHeading = false, day = requestedDay } = {}) {
@@ -1365,8 +1413,11 @@ $('cancel-finish').addEventListener('click', () => {
 $('complete-study').addEventListener('click', () => studyAction(() => assistant.updateStudy('complete')));
 $('end-study').addEventListener('click', () => studyAction(() => assistant.updateStudy('end')));
 $('open-tutor').addEventListener('click', () => assistant.openTutor());
-$('open-planner').addEventListener('click', () => assistant.openPlanner());
-$('open-study-planner').addEventListener('click', () => assistant.openPlanner());
+for (const id of ['open-planner', 'agenda-planner', 'open-study-planner']) {
+  $(id).addEventListener('click', async event => {
+    if (event.isTrusted && await confirmCalendarHandoff('Planner')) assistant.openPlanner();
+  });
+}
 $('start-reviewed-study').addEventListener('click', async event => {
   if (!event.isTrusted || !reviewSelection) return;
   const fromReminder = sessionView?.kind === 'reminder';
@@ -1458,7 +1509,6 @@ for (const id of ['agenda-refresh', 'agenda-retry']) {
   });
 }
 $('agenda-sign-in').addEventListener('click', () => assistant.openLogin());
-$('agenda-planner').addEventListener('click', () => assistant.openPlanner());
 $('sign-in').addEventListener('click', () => assistant.openLogin());
 $('study-sign-in').addEventListener('click', () => assistant.openLogin());
 const textSize = $('panel-text-size');
@@ -1548,7 +1598,7 @@ question.addEventListener('input', () => {
   updateControls();
 });
 document.addEventListener('keydown', event => {
-  if ($('recall').open || $('materials').open) return;
+  if ($('recall').open || $('materials').open || $('calendar-warning').open) return;
   if (event.isTrusted && event.key === 'Escape') {
     const action = escapeAction();
     if (action === 'crop') {
