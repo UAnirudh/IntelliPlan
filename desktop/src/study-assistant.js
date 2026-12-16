@@ -1351,7 +1351,10 @@ function makeStudyAssistant({
     try {
       const result = await api(state, '/api/tutor/voice', { method: 'POST', body: form }, 45_000);
       if (result.error) return result;
-      return { text: text(result.text, 4000) };
+      if (typeof result.text === 'string' && result.text.length > 16000) {
+        return { error: 'This transcript is too long to edit. Try recording a shorter clip.' };
+      }
+      return { text: text(result.text, 16000) };
     } finally {
       if (!signal.aborted) state.voicePending = false;
     }

@@ -364,6 +364,10 @@ textarea:focus-visible { outline-offset: -1px; }
 #tutor-panel:has(#crop-area:not([hidden])) #conversation,
 body:has(#crop-area:not([hidden])) .send-shortcut { display: none; }
 #voice-clip { width: 100%; height: 34px; }
+#voice-edit { display: grid; gap: 4px; font-size: .9rem; }
+#voice-text { min-height: 4rem; border-color: var(--line); }
+#voice-count[data-over] { color: var(--alert); }
+#tutor-panel:has(#voice-edit:not([hidden])) #conversation:has(#empty-chat:not([hidden])) { display: none; }
 #capture-status {
   display: flex;
   align-items: center;

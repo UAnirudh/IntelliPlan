@@ -96,7 +96,7 @@ function updateControls() {
   $('open-planner').hidden = sessionView?.kind === 'done' || sessionView?.kind === 'empty' ||
     (!agenda.hidden && !$('agenda-planner').hidden);
   const choosingAssignment = !$('assignment-picker').hidden;
-  $('send').disabled = busy || choosingAssignment || Boolean(recording || crop) || !question.value.trim();
+  $('send').disabled = busy || choosingAssignment || Boolean(recording || crop) || !$('voice-edit').hidden || !question.value.trim();
   const reviewBusy = busy || choosingAssignment || Boolean(recording || crop || screenshot || clip);
   $('review-notes').disabled = $('review-due').disabled = reviewBusy;
   $('review-goal').disabled = reviewBusy || sessionBusy;
@@ -121,6 +121,7 @@ function updateControls() {
   $('mic-label').textContent = recordingNow ? 'Stop recording' : 'Record';
   $('capture').disabled = busy || Boolean(recording || crop) || !sourceSelect.value;
   $('transcribe').disabled = busy;
+  updateVoiceEdit();
   $('cancel-source').disabled = busy;
   $('discard-voice').disabled = busy;
   $('remove-snapshot').disabled = busy;
@@ -1009,8 +1010,38 @@ $('restore-snapshot').addEventListener('click', () => {
   question.focus();
 });
 
+function updateVoiceEdit() {
+  const editing = !$('voice-edit').hidden;
+  $('transcribe').hidden = editing;
+  $('add-voice').hidden = !editing;
+  if (!editing) return;
+  const draft = voiceDraft(question.value, $('voice-text').value);
+  $('add-voice').disabled = busy || !clip || draft.empty || draft.over > 0;
+  const count = $('voice-count');
+  count.toggleAttribute('data-over', draft.over > 0);
+  count.textContent = draft.over ? 'Shorten by ' + draft.over + ' to fit the question.' :
+    draft.text.length + ' / 4,000 characters combined';
+}
+
+function applyTranscript(text) {
+  question.value = text;
+  question.dispatchEvent(new Event('input'));
+  discardClip();
+  feedback('Review the transcript before asking Plani.');
+  question.focus();
+}
+
+$('voice-text').addEventListener('input', updateVoiceEdit);
+$('add-voice').addEventListener('click', event => {
+  if (!event.isTrusted || busy || !clip || $('voice-edit').hidden) return;
+  const draft = voiceDraft(question.value, $('voice-text').value);
+  if (!draft.empty && !draft.over) applyTranscript(draft.text);
+});
+
 function discardClip() {
   clip = null;
+  $('voice-text').value = '';
+  $('voice-edit').hidden = true;
   const audio = $('voice-clip');
   if (audio.src) URL.revokeObjectURL(audio.src);
   audio.removeAttribute('src');
@@ -1134,7 +1165,7 @@ $('cancel-recording').addEventListener('click', () => {
 });
 
 $('transcribe').addEventListener('click', event => {
-  if (!event.isTrusted || !clip) return;
+  if (!event.isTrusted || !clip || !$('voice-edit').hidden) return;
   run(async () => {
     feedback('Transcribing clip…');
     const transcription = await assistant.transcribe(clip.type, new Uint8Array(await clip.arrayBuffer()));
@@ -1142,14 +1173,17 @@ $('transcribe').addEventListener('click', event => {
       showProblem(transcription);
       return;
     }
-    if (!transcription.text) {
+    const draft = voiceDraft(question.value, transcription.text);
+    if (draft.empty) {
       feedback('The clip contained no speech. Try recording again.', true);
       return;
     }
-    question.value = [question.value.trim(), transcription.text].filter(Boolean).join(' ').slice(0, 4000);
-    discardClip();
-    feedback('Review the transcript before asking Plani.');
-    question.focus();
+    if (!question.value.trim() && !draft.over) return applyTranscript(draft.text);
+    $('voice-text').value = transcription.text;
+    $('voice-edit').hidden = false;
+    updateVoiceEdit();
+    feedback('Edit the transcript, then add it to your question or discard it.');
+    $('voice-text').focus();
   });
 });
 
@@ -1245,7 +1279,7 @@ function sendQuestion(event) {
   if (!event.isTrusted) return;
   run(async () => {
     const draft = question.value.trim();
-    if (!draft || recording || crop || !$('assignment-picker').hidden) return;
+    if (!draft || recording || crop || !$('voice-edit').hidden || !$('assignment-picker').hidden) return;
     if (suggestedQuestion?.draft === draft) {
       if (sessionBusy) {
         feedback('Wait for Active Study to finish updating, then send your question.');

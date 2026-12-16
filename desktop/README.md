@@ -154,6 +154,17 @@ After expiry, choose a new area or return to live mode before sending again.
 Monitoring continues locally while selecting. Pause stops it and clears the
 snapshot and sharing permission.
 
+### Combine voice and a written question
+
+Choose **Record**, stop the microphone, and review the clip. **Transcribe
+clip** sends audio to IntelliPlan for transcription. If your question
+already contains text, including a prompt for a circled problem, the
+transcript opens separately. Edit either field, then choose **Add to
+question** or discard the clip. A combined draft over 4,000 characters
+must be shortened before adding it. With an empty question, a transcript
+that fits goes directly into the draft. **Send** submits the reviewed
+question and any attached screenshot.
+
 ### Listen to a tutor reply
 
 Select **Read aloud** beside Ask Plani or above a screen tutor reply.

@@ -2432,6 +2432,55 @@ async function main() {
     tray.destroy();
     return;
   }
+  if (process.argv.includes('--voice-edit-only')) {
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+
+    const draft = 'x'.repeat(3990);
+    await setQuestion(panel, draft);
+    await click(panel, '#mic');
+    await until(async () => (await readText(panel, '#mic-label')) === 'Stop recording', 'record');
+    await pause(600);
+    await click(panel, '#mic');
+    await until(() => shownControl(panel, 'voice-preview'), 'clip');
+
+    await click(panel, '#transcribe');
+    await until(() => shownControl(panel, 'voice-edit'), 'voice-edit shown');
+
+    const textValue = await script(panel, 'document.getElementById("voice-text").value');
+    assert.equal(textValue, 'Explain the synthetic parabola.');
+
+    const addVoiceDisabled = await script(panel, 'document.getElementById("add-voice").disabled');
+    const sendDisabled = await script(panel, 'document.getElementById("send").disabled');
+    assert.equal(addVoiceDisabled, true);
+    assert.equal(sendDisabled, true);
+
+    assert.equal(await script(panel, 'document.getElementById("question").value'), draft);
+    await setQuestion(panel, 'What is a vertex?');
+    const addDisabled = await script(panel, 'document.getElementById("add-voice").disabled');
+    assert.equal(addDisabled, false);
+
+    await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await captureForReview(panel, 'study-voice-edit.png');
+    await script(panel, 'document.getElementById("add-voice").click()');
+    assert.equal(await shownControl(panel, 'voice-edit'), true);
+    await script(panel, 'document.getElementById("voice-text").value = "Explain this graph.";' +
+      'document.getElementById("voice-text").dispatchEvent(new Event("input"))');
+    assert.match(await readText(panel, '#voice-count'), /^37 \/ 4,000/);
+
+    await click(panel, '#add-voice');
+    await until(async () => !await shownControl(panel, 'voice-preview'), 'voice added to draft');
+    const combinedQuestion = await script(panel, 'document.getElementById("question").value');
+    assert.equal(combinedQuestion, 'What is a vertex?\nExplain this graph.');
+    assert.equal(await shownControl(panel, 'voice-preview'), false);
+    assert.deepEqual(received.map(r => r.route), ['voice']);
+
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS voice transcript preserves long drafts and merges after review');
+    return;
+  }
+
   if (process.argv.includes('--study-starters-only')) {
     assistant.toggle();
     const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'study starters panel');
