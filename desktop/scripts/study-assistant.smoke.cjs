@@ -520,6 +520,8 @@ async function checkOverlayMove(reviewPanel) {
   assert.match(await readText(reviewPanel, '#study-move-scope'), /another day/);
   assert.equal(await shownControl(reviewPanel, 'study-move-date-field'), false, 'older move server stays on Today');
   assert.equal(await shownControl(reviewPanel, 'study-move-duration-field'), false, 'older move server keeps length');
+  assert.equal(await shownControl(reviewPanel, 'move-shorter'), false);
+  assert.equal(await shownControl(reviewPanel, 'move-next'), false);
   assert.match(await readText(reviewPanel, '#study-move-zone'), /America\/Los_Angeles/);
   await setMoveTime('15:00');
   await captureForReview(reviewPanel, 'study-move-time.png');
@@ -617,6 +619,16 @@ async function checkOverlayMove(reviewPanel) {
     'unchanged values cannot be previewed as a move');
   assert.equal(await script(reviewPanel, 'document.querySelector("#study-move-date").value'), selectedStudy.date);
   assert.equal(await script(reviewPanel, 'document.querySelector("#study-move-duration").value'), '25');
+  const beforeShortcuts = moveRequests.length;
+  await script(reviewPanel, '$("move-later").click()');
+  assert.equal(await script(reviewPanel, '$("study-move-time").value'), '15:00');
+  for (const id of ['later', 'shorter', 'next']) await click(reviewPanel, '#move-' + id);
+  await until(() => script(reviewPanel, '$("study-move-date").value === "2026-12-07"'), 'next day shortcut');
+  assert.equal(await script(reviewPanel, '$("study-move-time").value'), '15:15');
+  assert.equal(await script(reviewPanel, '$("study-move-duration").value'), '15');
+  assert.equal(moveRequests.length, beforeShortcuts);
+  await script(reviewPanel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  await captureForReview(reviewPanel, 'study-shortcuts.png');
   const setField = async (id, value) => script(reviewPanel, '(() => { const input = document.getElementById(' +
     JSON.stringify(id) + '); input.value = ' + JSON.stringify(value) +
     '; input.dispatchEvent(new Event("input")); })()');
@@ -649,6 +661,8 @@ async function checkOverlayMove(reviewPanel) {
   await click(reviewPanel, '#preview-study-move');
   await until(() => shownControl(reviewPanel, 'confirm-study-move'), 'review date and length change');
   assert.match(await readText(reviewPanel, '#study-move-status'), /3:40 PM.*2026-12-07/);
+  await click(reviewPanel, '#move-shorter');
+  await until(async () => !await shownControl(reviewPanel, 'confirm-study-move'), 'shortcut invalidates preview');
   await setField('study-move-duration', '45');
   assert.equal(await shownControl(reviewPanel, 'confirm-study-move'), false, 'editing the length invalidates review');
   await click(reviewPanel, '#preview-study-move');

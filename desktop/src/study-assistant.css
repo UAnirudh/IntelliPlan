@@ -223,6 +223,9 @@ body:has(#study-move:not([hidden])) .session:has(#session-timer[hidden]):has(#st
   font: inherit;
 }
 #study-move-duration { width: 5rem; max-width: 100%; }
+#move-shortcuts { display: flex; gap: 6px; flex-wrap: wrap; }
+#move-shortcuts button { min-height: 32px; padding: 4px 9px; font-size: .88rem; border-radius: 12px; }
+#move-shortcuts button:enabled { color: var(--accent); background: var(--tint); }
 #agenda-items {
   max-height: clamp(9rem, calc(100vh - 415px), 20rem);
   margin: 0;

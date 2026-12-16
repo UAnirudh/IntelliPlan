@@ -284,6 +284,16 @@ function studyStatus(message = '', error = false) {
   $('study-status').dataset.error = String(error);
 }
 
+function moveShortcut(action) {
+  if (!reviewSelection || sessionBusy) return null;
+  const date = $('study-move-date');
+  const extended = reviewSelection.canChangeDateDuration;
+  return studyMoveShortcut(action, {
+    date: date.value, time: $('study-move-time').value,
+    minutes: extended ? Number($('study-move-duration').value) : reviewSelection.minutes,
+  }, { extended, minDate: date.min, maxDate: date.max });
+}
+
 function updateStudyControls() {
   $('offer-canvas').disabled = sessionBusy;
   $('quiz-match').disabled = $('assignment-match').disabled = busy || sessionBusy;
@@ -301,6 +311,13 @@ function updateStudyControls() {
   const changed = reviewSelection && (startTime.value !== reviewSelection.startTime ||
     (extendedMove && (date.value !== reviewSelection.date || Number(duration.value) !== reviewSelection.minutes)));
   date.disabled = duration.disabled = sessionBusy || !extendedMove;
+  for (const action of ['later', 'shorter', 'next']) {
+    const button = $('move-' + action);
+    button.hidden = !extendedMove && action !== 'later';
+    const proposed = moveShortcut(action);
+    button.disabled = !proposed;
+    if (action === 'shorter') button.textContent = proposed ? 'Shorten to ' + proposed.minutes + ' min' : 'Shorten';
+  }
   const invalid = sessionBusy || !startTime.validity.valid ||
     (extendedMove && (!date.validity.valid || !duration.validity.valid));
   $('preview-study-move').disabled = invalid || !changed;
@@ -1377,6 +1394,17 @@ $('begin-study-move').addEventListener('click', event => {
   updateControls();
   $('study-move-time').focus();
 });
+for (const [action, field] of [['later', 'time'], ['next', 'date'], ['shorter', 'duration']]) {
+  const button = $('move-' + action);
+  button.addEventListener('click', event => {
+    if (!event.isTrusted || button.disabled || button.hidden || $('study-move').hidden) return;
+    const proposed = moveShortcut(action);
+    if (!proposed) return;
+    const input = $('study-move-' + field);
+    input.value = proposed[field === 'duration' ? 'minutes' : field];
+    input.dispatchEvent(new Event('input'));
+  });
+}
 for (const id of ['study-move-time', 'study-move-date', 'study-move-duration']) {
   $(id).addEventListener('input', () => {
     if (reviewSelection) assistant.cancelMove(reviewSelection.token);

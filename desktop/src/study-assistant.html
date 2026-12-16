@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="study-assistant.css">
   <script src="study-assistant-recall.js" defer></script>
   <script src="study-assistant-matches.js" defer></script>
+  <script src="study-assistant-shortcuts.js" defer></script>
   <script src="screen-selection.js" defer></script>
   <script src="local-reader.js" defer></script>
   <script src="study-assistant-renderer.js" defer></script>
@@ -125,6 +126,11 @@
           <label id="study-move-duration-field" hidden>Minutes
             <input type="number" id="study-move-duration" min="5" max="300" step="1" inputmode="numeric" required disabled aria-describedby="study-move-scope">
           </label>
+        </div>
+        <div id="move-shortcuts" role="group" aria-label="Adjust proposed session">
+          <button type="button" id="move-later">15 min later</button>
+          <button type="button" id="move-shorter">Shorten 10 min</button>
+          <button type="button" id="move-next">Next day</button>
         </div>
         <p id="study-move-zone" class="muted"></p>
         <p id="study-move-scope" class="muted">Keeps the session length. Open Planner to choose another day.</p>
