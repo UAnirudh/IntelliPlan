@@ -242,6 +242,11 @@ def _plan_events(schedule_data: Mapping[str, Any], zone, private: bool, link: st
     return events
 
 
+def _source_identity(item):
+    value = item.get('identity') if isinstance(item, Mapping) else None
+    return value if isinstance(value, tuple) and len(value) == 4 and all(isinstance(v, str) for v in value) and value[0] and value[1] else None
+
+
 def _due_events(due_items: Iterable[Mapping[str, Any]], today: date, private: bool,
                 calendar_id: str) -> list[list[str]]:
     seen: set[tuple[str, str, str]] = set()
@@ -250,16 +255,13 @@ def _due_events(due_items: Iterable[Mapping[str, Any]], today: date, private: bo
     first = today - timedelta(days=DUE_LOOKBACK_DAYS)
     last = today + timedelta(days=DUE_LOOKAHEAD_DAYS)
     items = list(due_items or [])
-    def identity(item):
-        value = item.get('identity') if isinstance(item, Mapping) else None
-        return value if isinstance(value, tuple) and len(value) == 4 and all(isinstance(v, str) for v in value) and value[0] and value[1] else None
 
     # Plan blocks may repeat the same assignment; prefer identifiable source
     # records while retaining the legacy fallback for rows without source IDs.
     identified = {
         (str(item.get('title') or '').strip().lower(), str(item.get('course') or '').strip().lower(),
          str(item.get('due_date') or '')[:10])
-        for item in items if isinstance(item, Mapping) and identity(item)
+        for item in items if isinstance(item, Mapping) and _source_identity(item)
     }
     for item in items:
         if not isinstance(item, Mapping):
@@ -275,7 +277,7 @@ def _due_events(due_items: Iterable[Mapping[str, Any]], today: date, private: bo
         if not title:
             continue
         key = (title.lower(), course.lower(), due.isoformat())
-        source_identity = identity(item)
+        source_identity = _source_identity(item)
         if source_identity:
             if source_identity in seen_identities:
                 continue
@@ -301,19 +303,53 @@ def _due_events(due_items: Iterable[Mapping[str, Any]], today: date, private: bo
     return events
 
 
-def plan_due_items(schedule_data: Mapping[str, Any] | None) -> list[dict[str, str]]:
+def plan_due_items(schedule_data: Mapping[str, Any] | None, current: Sequence[Mapping[str, Any]] = ()) -> list[dict[str, str]]:
     """Due dates the plan itself carries (enrich_schedule_data and Grade
     Pulse both stamp ``due_date`` on blocks)."""
+    if not schedule_data:
+        return []
+
+    # Different accounts can share a numeric ID. Only replace unambiguous matches.
+    index = {}
+    for item in current:
+        identity = _source_identity(item)
+        if not identity:
+            continue
+        provider, source_id, _, _ = identity
+        task_id = f"manual-{source_id}" if provider == "manual" else source_id
+        try:
+            date.fromisoformat(str(item.get("due_date"))[:10])
+        except ValueError:
+            continue
+        normalized_title = str(item.get("title") or "").strip().casefold()
+        normalized_course = str(item.get("course") or "").strip().casefold()
+        if not normalized_title or not normalized_course:
+            continue
+        index.setdefault(task_id, set()).add((identity, normalized_title, normalized_course))
+
     out = []
-    for day in (schedule_data or {}).get("schedule") or []:
+    for day in schedule_data.get("schedule") or []:
         for block in (day.get("blocks") if isinstance(day, Mapping) else None) or []:
             if not isinstance(block, Mapping) or block.get("is_break") or not block.get("due_date"):
                 continue
+            title = str(block.get("parent_title") or block.get("assignment") or "").strip()
+            course = str(block.get("course") or "").strip()
+            due_date = str(block.get("due_date"))
+            task_id = str(block.get("task_id") or "")
+            # Planner stages append :: segments to the original assignment ID.
+            while task_id not in index and "::" in task_id:
+                task_id = task_id.rsplit("::", 1)[0]
+            matches = index.get(task_id)
+            if matches and len(matches) == 1:
+                _, live_title, live_course = next(iter(matches))
+                if (title.casefold(), course.casefold()) == (live_title, live_course):
+                    continue
             out.append({
-                "title": str(block.get("parent_title") or block.get("assignment") or ""),
-                "course": str(block.get("course") or ""),
-                "due_date": str(block.get("due_date")),
+                "title": title,
+                "course": course,
+                "due_date": due_date,
             })
+
     return out
 
 
@@ -347,7 +383,8 @@ def build_plan_calendar(
     if zone is not None:
         lines.append(f"X-WR-TIMEZONE:{tz_name}")
     events = _plan_events(schedule_data or {}, zone, private, link, calendar_id)
-    events += _due_events(list(due_items or ()) + plan_due_items(schedule_data), today, private, calendar_id)
+    current = list(due_items or ())
+    events += _due_events(current + plan_due_items(schedule_data, current), today, private, calendar_id)
     for event in events:
         # DTSTAMP goes right after UID; it is required on every VEVENT.
         lines.extend(event[:2] + [f"DTSTAMP:{stamp}"] + event[2:])

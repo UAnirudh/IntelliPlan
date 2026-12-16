@@ -189,6 +189,44 @@ def test_due_event_uid_is_scoped_to_subscription_and_stable_across_fetches():
     assert uid("first") != uid("second")
 
 
+@pytest.mark.parametrize("task_id,identity", [
+    ("11::step::1", ("canvas", "11", "7", "url")),
+    ("manual-11", ("manual", "11", "", "")),
+])
+def test_stale_deadline_absent(task_id, identity):
+    block = {"time_slot": "7:00 PM - 7:30 PM", "task_id": task_id, "assignment": "Lab part 1", "parent_title": "Lab",
+             "course": "Science", "due_date": "2026-10-03"}
+    rows = [{"title": "Lab", "course": "Science", "due_date": "2026-10-05", "identity": identity}]
+    result = plan_feed.build_plan_calendar({"schedule": [{"date": "2026-10-01", "blocks": [block]}]}, rows, now=NOW)
+    assert "DTSTART;VALUE=DATE:20261003" not in result
+    assert "DTSTART;VALUE=DATE:20261005" in result
+
+
+@pytest.mark.parametrize("task_id,course,ambiguous", [
+    ("11::step::1", "Science", True),
+    (None, "Science", False),
+    ("11::step::1", "Art", False),
+    ("12::step::1", "Science", False),  # unrelated id 12 case
+])
+def test_plan_calendar_due_date_preserved(task_id, course, ambiguous):
+    block = {
+        "time_slot": "7:00 PM - 7:30 PM",
+        "task_id": task_id,
+        "assignment": "Lab",
+        "parent_title": "Lab",
+        "course": course,
+        "due_date": "2026-10-03"
+    }
+
+    row = {"title": "Lab", "course": "Science", "due_date": "2026-10-05", "identity": ("canvas", "11", "7", "url1")}
+    rows = [row]
+    if ambiguous:
+        rows.append({**row, "identity": ("canvas", "11", "7", "url2")})
+
+    result = plan_feed.build_plan_calendar({"schedule": [{"date": "2026-10-01", "blocks": [block]}]}, rows, now=NOW)
+    assert "DTSTART;VALUE=DATE:20261003" in result
+
+
 def test_distinct_source_deadlines_keep_stable_private_uids_and_do_not_duplicate_plan_rows():
     first = {"title": "Lab", "course": "Chem", "due_date": "2026-10-05",
              "identity": ("canvas", "synthetic-id-1", "7", "https://example.test/private")}
@@ -983,6 +1021,13 @@ def test_canvas_feed_keeps_same_named_assignments_distinct_after_due_date_change
     with App.app.app_context():
         planner_rows = App.collect_lms_assignments_for_user(user_id, observe_grade_pulse=False)
     assert len([row for row in planner_rows if row.get('title') == 'Synthetic lab']) == 1
+    # A saved split session still carries the original deadline after a refresh.
+    original_date = state['due']
+    block = {'task_id': str(planner_rows[0]['id']) + '::step::1', 'assignment': 'Lab part 1',
+             'parent_title': 'Synthetic lab', 'course': 'Science', 'due_date': original_date,
+             'time_slot': '7:00 PM - 7:30 PM'}
+    saved = {'schedule': [{'date': date.today().isoformat(), 'blocks': [block]}]}
+    monkeypatch.setattr('calendar_feed_glue._calendar_plan', lambda uid: saved)
     login(client, user_id)
     path = feed_path(create(client)['urls'])
     before = client.get(path)
@@ -1001,6 +1046,11 @@ def test_canvas_feed_keeps_same_named_assignments_distinct_after_due_date_change
     App.invalidate_lms_cache_for_user(user_id)
     after = client.get(path, headers={'If-None-Match': before.headers['ETag']})
     assert after.status_code == 200 and deadline_uids(after) == original_uids
+    labs = [event for event in events(unfold(after.get_data(as_text=True)))
+            if 'SUMMARY:Due: Synthetic lab (Science)' in event]
+    assert len(labs) == 2
+    assert all('DTSTART;VALUE=DATE:' + state['due'].replace('-', '') in event for event in labs)
+    assert 'Lab part 1' in after.get_data(as_text=True)
     assert 'DTSTART;VALUE=DATE:' + state['due'].replace('-', '') in after.get_data(as_text=True)
 
 
