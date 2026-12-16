@@ -193,7 +193,59 @@ $('compact').addEventListener('click', async event => {
   if (document.hasFocus() && stream) $('compact').focus({ preventScroll: true });
 });
 
+let coachIndex = -1;
+let coachGuide;
+
+function resetCoaching() {
+  coachIndex = -1;
+  coachGuide = null;
+  $('retry-title').textContent = 'Want to check that step?';
+  $('retry-coach').textContent = 'Walk me through it';
+  $('retry-progress').hidden = $('retry-back').hidden = true;
+}
+
+function renderCoachingStep() {
+  const stepData = localCoachingStep(coachGuide, coachIndex);
+  $('retry-title').textContent = stepData.title;
+  $('retry-advice').textContent = stepData.prompt;
+  $('retry-progress').textContent = 'Step ' + (coachIndex + 1) + ' of 3 · On device';
+  $('retry-progress').hidden = false;
+  $('retry-back').hidden = coachIndex === 0;
+  $('retry-coach').textContent = coachIndex === 2 ? 'Done' : 'Next';
+  $('retry-coach').focus({ preventScroll: true });
+}
+
+function canCoach(event) {
+  return event.isTrusted && !offer.hidden && !compact && tips.checked && stream && !pending &&
+    !asking && !document.hidden && document.hasFocus() && selectionMode === 'live';
+}
+
+$('retry-coach').addEventListener('click', event => {
+  if (!canCoach(event)) return;
+  if (coachIndex < 0) {
+    if (!retrySuggestion || performance.now() >= retrySuggestion.expires) return clearTip();
+    coachGuide = retrySuggestion.guide;
+    retrySuggestion = null;
+    clearTimeout(tipExpiry);
+    $('retry-hint').hidden = true;
+  }
+  if (coachIndex === 2) {
+    clearTip();
+    tips.focus();
+    return;
+  }
+  coachIndex++;
+  renderCoachingStep();
+});
+
+$('retry-back').addEventListener('click', event => {
+  if (!canCoach(event) || coachIndex <= 0) return;
+  coachIndex--;
+  renderCoachingStep();
+});
+
 function clearTip() {
+  if (coachIndex >= 0) resetCoaching();
   retrySuggestion = null;
   clearTimeout(tipExpiry);
   retries.reset();
@@ -362,7 +414,7 @@ function controls() {
     checkingCloudConsent ? 'Checking permission to share…' :
     cloudAllowed ? 'Cloud sharing is on for questions you send.' :
     cloudCapability === 'checking' ? 'Checking screen tutoring availability…' :
-    cloudCapability === 'unavailable' ? 'Screen tutoring unavailable. Monitoring is local.' :
+    cloudCapability === 'unavailable' ? 'Monitoring stays on this device.' :
     'Cloud sharing is off.';
   if ($('cloud-status').textContent !== cloudStatus) $('cloud-status').textContent = cloudStatus;
 }

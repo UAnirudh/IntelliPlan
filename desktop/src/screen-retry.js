@@ -135,4 +135,27 @@ function retryPlan(style) {
   return { guide, label, tip };
 }
 
-if (typeof module === 'object') module.exports = { makeRetryDetector, retryBounds, retryPlan };
+
+function localCoachingStep(style, index) {
+  if (!Number.isInteger(index) || index < 0 || index > 2) return null;
+  const steps = {
+    hint: [
+      {title: "What do you notice?", prompt: "Compare your two attempts. Where do they first differ?"},
+      {title: "Try a similar example", prompt: "Try the same step on a simpler example. Which rule or piece of evidence supports your choice?"},
+      {title: "Check your work", prompt: "Return to the original question. Does your answer meet each requirement?"}
+    ],
+    simpler: [
+      {title: "Break it down", prompt: "What's the first thing you need to do to solve this?"},
+      {title: "Solve one part", prompt: "Focus on one step. Which fact, formula or example could help you take it?"},
+      {title: "Try it yourself", prompt: "Now try solving this step without looking at your notes."}
+    ],
+    practice: [
+      {title: "Change one thing", prompt: "Change one number, condition or detail. How do you expect the answer to change?"},
+      {title: "Try a new problem", prompt: "Work through your new version. Where did the result match or surprise you?"},
+      {title: "Explain your method", prompt: "How would you teach this to someone else? What steps would you use?"}
+    ]
+  };
+  return (style === 'simpler' || style === 'practice' ? steps[style] : steps.hint)[index];
+}
+
+if (typeof module === 'object') module.exports = { makeRetryDetector, retryBounds, retryPlan, localCoachingStep };

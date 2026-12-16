@@ -2018,7 +2018,7 @@ async function main() {
     await expectActive(indicator);
     await until(async () => /unavailable on this server/.test(await readText(indicator, '#cloud-unavailable')),
       'disabled route shows frame-free availability result');
-    assert.match(await readText(indicator, '#cloud-status'), /unavailable.*local/i);
+    assert.equal(await readText(indicator, '#cloud-status'), 'Monitoring stays on this device.');
     assert.equal(await shownControl(indicator, 'screen-tutor'), false);
     assert.equal((await script(indicator, 'screenObservation.askScreen("Synthetic test", "/9j/AAAA")')).reply, undefined);
     assert.equal(monitoringFrames.length, 0, 'disabled capability never receives screen content');
@@ -2064,7 +2064,28 @@ async function main() {
     await until(() => script(indicator, '!document.body.classList.contains("strip")'), 'expanded indicator');
     assert.deepEqual(indicator.getSize(), originalSize);
     await captureForReview(indicator, 'study-local-tip.png');
-    await click(indicator, '#retry-dismiss');
+    if (process.argv.includes('--local-coach')) {
+      await script(indicator, 'document.getElementById("retry-coach").click()');
+      assert.equal(await shownControl(indicator, 'retry-progress'), false);
+      const advance = () => click(indicator, '#retry-coach');
+      await advance();
+      assert.match(await readText(indicator, '#retry-progress'), /Step 1 of 3/);
+      assert.equal(await shownControl(indicator, 'retry-back'), false);
+      assert.equal(await script(indicator, 'retrySuggestion === null'), true);
+      await advance();
+      await advance();
+      assert.equal(await readText(indicator, '#retry-coach'), 'Done');
+      await click(indicator, '#retry-back');
+      assert.match(await readText(indicator, '#retry-progress'), /Step 2 of 3/);
+      await script(indicator, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await captureForReview(indicator, 'study-coach.png');
+      await advance();
+      await advance();
+      assert.equal(await shownControl(indicator, 'retry-offer'), false);
+      assert.equal(await tipsOn(), true);
+      assert.equal(monitoringFrames.length, 0);
+      await click(indicator, '#retry-enabled');
+    } else await click(indicator, '#retry-dismiss');
     assert.equal(await tipsOn(), false);
     assert.equal(await shownControl(indicator, 'retry-offer'), false);
     await click(indicator, '#retry-enabled');

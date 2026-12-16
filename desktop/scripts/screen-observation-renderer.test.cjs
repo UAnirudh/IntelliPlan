@@ -172,7 +172,7 @@ test('monitoring remains active and local when cloud capability cannot be checke
   assert.equal(app.element('screen-tutor').hidden, true);
   check.reject(new Error('Synthetic IPC failure'));
   await settle();
-  assert.match(app.status(), /unavailable.*local/i);
+  assert.equal(app.status(), 'Monitoring stays on this device.');
   assert.match(app.element('cloud-unavailable').textContent, /pause and resume/i);
   assert.equal(app.element('status').textContent, 'Screen monitoring active');
   assert.equal(app.endedTracks.length, 0);

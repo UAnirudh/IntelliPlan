@@ -84,7 +84,9 @@ select { max-width: 100%; min-width: 0; }
 }
 #retry-title { font-size: 1.06rem; color: var(--accent); margin: 0; }
 #retry-offer button { border-radius: 10px; font-weight: 600; }
-#retry-hint { color: var(--on-accent); background: var(--accent); }
+#retry-coach { color: var(--on-accent); background: var(--accent); }
+#retry-progress { font-size: .85rem; font-variant-numeric: tabular-nums; }
+#retry-advice { line-height: 1.45; }
 #retry-dismiss { background: transparent; }
 body:has(#retry-settings:not([hidden])) :is(#scope, #scope + p, label[for="source"], #source, #source + .actions) { display: none; }
 #message { overflow-wrap: anywhere; }

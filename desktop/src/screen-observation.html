@@ -30,9 +30,12 @@
   </header>
   <main id="monitor-body">
     <section id="retry-offer" aria-labelledby="retry-title" hidden>
+      <p id="retry-progress" class="muted" hidden></p>
       <h2 id="retry-title" role="status">Want to check that step?</h2>
-      <p id="retry-advice"></p>
+      <p id="retry-advice" aria-live="polite"></p>
       <div class="actions">
+        <button type="button" id="retry-back" hidden>Back</button>
+        <button type="button" id="retry-coach">Walk me through it</button>
         <button type="button" id="retry-hint" hidden>Draft a hint request</button>
         <button type="button" id="retry-dismiss">Turn tips off</button>
       </div>

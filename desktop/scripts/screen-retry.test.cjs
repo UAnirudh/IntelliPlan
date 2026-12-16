@@ -1,6 +1,43 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { makeRetryDetector, retryBounds, retryPlan } = require('../src/screen-retry.js');
+const { makeRetryDetector, retryBounds, retryPlan, localCoachingStep } = require('../src/screen-retry.js');
+
+test('localCoachingStep returns correct steps for simpler style', () => {
+  const step0 = localCoachingStep('simpler', 0);
+  assert.ok(step0.title.includes('Break'));
+  assert.ok(step0.prompt.includes('first thing'));
+
+  const step1 = localCoachingStep('simpler', 1);
+  assert.ok(step1.title.includes('Solve'));
+  assert.ok(step1.prompt.includes('one step'));
+
+  const step2 = localCoachingStep('simpler', 2);
+  assert.ok(step2.title.includes('Try it yourself'));
+  assert.ok(step2.prompt.includes('without looking'));
+});
+
+test('localCoachingStep returns correct steps for practice style', () => {
+  const step0 = localCoachingStep('practice', 0);
+  assert.ok(step0.title.includes('Change'));
+  assert.ok(step0.prompt.includes('one number'));
+
+  const step1 = localCoachingStep('practice', 1);
+  assert.ok(step1.title.includes('Try a new'));
+  assert.ok(step1.prompt.includes('new version'));
+
+  const step2 = localCoachingStep('practice', 2);
+  assert.ok(step2.title.includes('Explain'));
+  assert.ok(step2.prompt.includes('teach this'));
+});
+
+test('on-device coaching uses bounded steps and defaults to comparing attempts', () => {
+  for (const index of [-1, 3, 1.5, '1', null]) assert.equal(localCoachingStep('hint', index), null);
+  const titles = ['hint', 'simpler', 'practice'].flatMap(style =>
+    [0, 1, 2].map(i => localCoachingStep(style, i).title));
+  assert.equal(new Set(titles).size, titles.length);
+  assert.deepEqual(localCoachingStep('__proto__', 0), localCoachingStep('hint', 0));
+  assert.match(localCoachingStep(null, 0).prompt, /two attempts/);
+});
 
 test('retryBounds centers a fixed-size suggestion and clamps it at the edges', () => {
   const center = { x: 80, y: 60 };

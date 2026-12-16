@@ -16,7 +16,7 @@ const AUTH_COOKIES = new Set(['session', 'remember_token']);
 const CLOUD_ROUTE = '/api/tutor/monitoring-frame';
 const MAX_FRAME_BASE64 = 512 * 1024;
 const CLOUD_ERRORS = new Map([
-  ['feature_unavailable', 'Screen tutoring is unavailable on this server.'],
+  ['feature_unavailable', 'Cloud tutoring is unavailable on this server.'],
   ['sign_in_required', 'Sign in again to ask about your screen.'],
   ['ai_consent_required', 'Your account needs AI personalization and age eligibility to use screen tutoring.'],
   ['school_policy_block', 'Your school settings restrict screen tutoring.'],

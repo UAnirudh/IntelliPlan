@@ -230,7 +230,12 @@ Tips do not upload images or take focus. They are limited to two per
 monitoring window, at least ten minutes apart. **Turn tips off** stops tips
 without stopping capture. Pause clears the reference and turns tips off.
 The tip adapts to your tutoring preference for hints, simpler steps or
-practice. When screen tutoring is available, choose **Review** on the tip
+practice. Choose **Walk me through it** for a three-step self-check on
+this device. It uses preset questions, discards the suggested region and
+works even when cloud tutoring is unavailable. Use **Back** to revisit a
+step or **Done** to close the guide and leave tips enabled.
+
+When cloud tutoring is available, choose **Review** on the tip
 within 45 seconds. Plani opens a fresh snapshot with an adjustable rectangle
 near the repeated changes and prepares an editable question. The rectangle
 is an estimate. Check it carefully, especially if you scrolled or switched
