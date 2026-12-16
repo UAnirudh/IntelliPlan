@@ -87,6 +87,8 @@ select { max-width: 100%; min-width: 0; }
 #retry-coach { color: var(--on-accent); background: var(--accent); }
 #retry-progress { font-size: .85rem; font-variant-numeric: tabular-nums; }
 #retry-advice { line-height: 1.45; }
+#add-topic { justify-self: start; }
+#study-topic { color: var(--accent); overflow-wrap: anywhere; }
 #retry-dismiss { background: transparent; }
 body:has(#retry-settings:not([hidden])) :is(#scope, #scope + p, label[for="source"], #source, #source + .actions) { display: none; }
 #message { overflow-wrap: anywhere; }

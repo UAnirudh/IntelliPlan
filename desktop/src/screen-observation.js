@@ -37,7 +37,7 @@ async function availableSources() {
   return sources.filter(source => !localIds.has(source.id));
 }
 
-function makeScreenObservation({ origin, checkPermission, preference }) {
+function makeScreenObservation({ origin, checkPermission, preference, currentSession }) {
   let current;
 
   function stop() {
@@ -258,10 +258,44 @@ function makeScreenObservation({ origin, checkPermission, preference }) {
     cloud.allowed = result.available === true;
     return { allowed: cloud.allowed, error: result.error };
   });
+  async function readTopic(state, capture, cloud) {
+    const valid = () => cloud?.allowed && !cloud.controller.signal.aborted && !state.signal.aborted &&
+      state.activeSource === capture && capture.cloud === cloud && state.window.isFocused() &&
+      state.window.isVisible() && new URL(origin()).origin === state.target.origin;
+    try {
+      if (!valid()) return null;
+      const current = await currentSession(cloud.controller.signal);
+      const row = current?.session;
+      if (!valid() || !Number.isSafeInteger(row?.id) || row.id < 1 ||
+          !['running', 'paused'].includes(row.state)) return null;
+      const clean = (value, limit) => typeof value === 'string'
+        ? value.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim().slice(0, limit).replace(/[\uD800-\uDBFF]$/, '') : '';
+      const title = clean(row.title, 160);
+      const course = clean(row.course, 80);
+      if (!title) return null;
+      return { id: row.id, text: 'Study topic · ' + [course, title].filter(Boolean).join(' · ') };
+    } catch {
+      return null;
+    }
+  }
+
+  handler('study-topic', async state => {
+    const capture = state.activeSource;
+    const cloud = capture?.cloud;
+    if (!cloud?.allowed || cloud.pending || cloud.loadingTopic) return {};
+    cloud.loadingTopic = true;
+    try {
+      cloud.topic = await readTopic(state, capture, cloud);
+      return cloud.topic ? { text: cloud.topic.text } : {};
+    } finally {
+      cloud.loadingTopic = false;
+    }
+  });
+
   handler('ask-screen', async (state, input) => {
     const capture = state.activeSource;
     const cloud = capture?.cloud;
-    if (!cloud?.allowed || cloud.pending || !state.window.isFocused() || !state.window.isVisible()) {
+    if (!cloud?.allowed || cloud.pending || cloud.loadingTopic || !state.window.isFocused() || !state.window.isVisible()) {
       return { error: 'Enable cloud sharing for this source, then ask about the screen.' };
     }
     const question = typeof input?.question === 'string' && input.question.length <= 4000 ? input.question.trim() : '';
@@ -281,10 +315,20 @@ function makeScreenObservation({ origin, checkPermission, preference }) {
       const permission = await cloudRequest(state, capture, cloud.controller.signal);
       if (cloud.controller.signal.aborted || state.activeSource !== capture) return {};
       if (!permission.available) return { error: permission.error || 'Screen tutoring is unavailable for this source.' };
+      let message = question;
+      if (input.topic) {
+        const current = await readTopic(state, capture, cloud);
+        if (!current || current.id !== cloud.topic?.id || current.text !== cloud.topic.text || current.text !== input.topic) {
+          return { error: 'Cannot verify the study topic. Remove it or choose it again before sending.' };
+        }
+        message += '\n\n' + current.text;
+        if (message.length > 4000) return { error: 'Shorten the question or remove the study topic.' };
+      }
       const result = await cloudRequest(state, capture, cloud.controller.signal, {
-        question, image_b64: image, image_mime: 'image/jpeg', share_frame: true,
+        question: message, image_b64: image, image_mime: 'image/jpeg', share_frame: true,
       });
       if (cloud.controller.signal.aborted || state.activeSource !== capture) return {};
+      if (result.reply) cloud.topic = null;
       return result.reply ? { reply: result.reply } : { error: result.error || 'Screen tutoring did not return a reply.' };
     } finally {
       cloud.pending = false;

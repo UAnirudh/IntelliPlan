@@ -1435,6 +1435,7 @@ function makeStudyAssistant({
     observation ??= makeScreenObservation({
       origin,
       checkPermission: signal => api({ lifecycle: { signal } }, ACTIVE_API + '/focus-permission'),
+      currentSession: signal => api({ lifecycle: { signal } }, ACTIVE_API + '/current'),
       preference: makeStyleStore({
         read: readStyles, write: writeStyles,
         getScope: async signal => {

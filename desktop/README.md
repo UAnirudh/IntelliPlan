@@ -180,6 +180,16 @@ fields together fit within 4,000 characters. Review them before sending.
 The send button identifies whether the frozen area or a live frame goes with
 your message. **Reply** on the compact strip reopens the explanation.
 
+### Use the current study topic in a screen question
+
+With cloud sharing enabled for a selected window, choose **Include current
+study topic**. Plani reads the running or paused session and shows the
+course and title it will include. Check the topic or remove it before you
+send the question and image to Groq. Plani checks the session again before
+sending. If it changed, select the topic again or continue without it.
+The topic clears after a successful reply, when sharing ends or when
+monitoring pauses. It counts toward the 4,000-character question limit.
+
 ### Adapt screen tutoring for one session
 
 After two successful uses of the same unedited Hint, Simplify, or Practice

@@ -102,6 +102,11 @@
           </div>
           <p id="screen-guide-help" class="muted">Use a prompt to draft a question. You can edit everything before sending.</p>
         </div>
+        <div id="topic-tools" class="prompt-guide" hidden>
+          <button id="add-topic" type="button">Include current study topic</button>
+          <p id="study-topic" role="status" hidden></p>
+          <p class="muted">Adds the course and session title to this question only. Review before sending to Groq.</p>
+        </div>
         <label for="screen-draft">Your question</label>
         <textarea id="screen-draft" rows="3" maxlength="4000" placeholder="What should I try next?" required></textarea>
         <div id="screen-context-fields" class="prompt-guide" hidden>

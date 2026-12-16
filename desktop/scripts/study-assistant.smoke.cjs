@@ -2220,12 +2220,34 @@ async function main() {
       'policy is rechecked before each send');
     assert.equal(monitoringFrames.length, 0, 'loss of capability after opt-in never receives frame bytes');
     monitoringFrameAvailable = true;
+    const withTopic = process.argv.includes('--study-topic');
+    if (withTopic) {
+      active = { id: 402, state: 'running', title: 'Slope\npractice', course: 'Algebra', private: 'excluded' };
+      await script(indicator, '$("add-topic").click()');
+      assert.equal(await shownControl(indicator, 'study-topic'), false);
+      const attach = async () => {
+        await click(indicator, '#add-topic');
+        await until(() => shownControl(indicator, 'study-topic'), 'topic loaded');
+        assert.equal(await readText(indicator, '#study-topic'), 'Study topic · Algebra · Slope practice');
+      };
+      await attach();
+      active.id++;
+      await click(indicator, '#ask-screen');
+      await until(async () => (await readText(indicator, '#cloud-message')).includes('Cannot verify'), 'reject stale topic');
+      assert.equal(monitoringFrames.length, 0);
+      await click(indicator, '#add-topic');
+      await attach();
+      await captureForReview(indicator, 'study-screen-topic.png');
+    }
     await click(indicator, '#ask-screen');
     await until(() => shownControl(indicator, 'screen-reply'), 'screen tutor response');
     assert.equal(monitoringFrames.length, 1);
     assert.deepEqual(Object.keys(monitoringFrames[0]).sort(), ['image_b64', 'image_mime', 'question', 'share_frame']);
     assert.equal(monitoringFrames[0].share_frame, true);
-    assert.equal(monitoringFrames[0].question, 'How can I start solving this synthetic problem?');
+    assert.equal(monitoringFrames[0].question, 'How can I start solving this synthetic problem?' +
+      (withTopic ? '\n\nStudy topic · Algebra · Slope practice' : ''));
+    assert.equal(await shownControl(indicator, 'study-topic'), false);
+    if (withTopic) active = null;
     assert.equal(monitoringFrames[0].image_mime, 'image/jpeg');
     const frameSize = nativeImage.createFromBuffer(Buffer.from(monitoringFrames[0].image_b64, 'base64')).getSize();
     assert.deepEqual([frameSize.width, frameSize.height], selectedSize);
@@ -2259,6 +2281,7 @@ async function main() {
     await click(indicator, '#ask-screen');
     await until(() => monitoringFrames.length === 2 && shownControl(indicator, 'screen-reply'), 'reasoning check');
     assert.match(monitoringFrames[1].question, /I divided the change/);
+    assert.doesNotMatch(monitoringFrames[1].question, /Study topic/);
     assert.ok(monitoringFrames[1].image_b64 === expectedImage);
     await compactMonitor();
     assert.equal(await readText(indicator, '#compact'), 'Reply');

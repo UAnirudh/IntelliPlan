@@ -178,6 +178,83 @@ test('monitoring remains active and local when cloud capability cannot be checke
   assert.equal(app.endedTracks.length, 0);
 });
 
+test('cloud consent enables topic study and submission flow', async () => {
+  const studyTopic = Promise.withResolvers();
+  const submissions = [];
+
+  const app = await fixture({
+    cloudConsent: async allowed => ({ allowed }),
+    studyTopic: () => studyTopic.promise,
+    askScreen: (question, image, topic) => {
+      submissions.push(topic);
+      return Promise.resolve({ reply: 'Great' });
+    },
+  });
+
+  await app.start();
+  const consent = app.element('cloud-consent');
+  consent.checked = true;
+  consent.dispatch('change');
+  await settle();
+  assert.equal(app.element('add-topic').disabled, false);
+  app.element('add-topic').dispatch('click');
+
+  // Simulate studyTopic resolving
+  studyTopic.resolve({ text: 'Study topic · Algebra' });
+  await settle();
+
+  const studyTopicElement = app.element('study-topic');
+  assert.equal(studyTopicElement.textContent, 'Study topic · Algebra');
+  assert.equal(studyTopicElement.hidden, false);
+
+  // Click again to remove
+  app.element('add-topic').dispatch('click');
+  assert.equal(studyTopicElement.hidden, true);
+
+  await app.element('add-topic').dispatch('click');
+  app.element('screen-draft').value = 'How do I begin?';
+  app.element('screen-draft').dispatch('input');
+  const send = app.element('ask-screen');
+  assert.deepEqual(submissions, []);
+  await send.dispatch('click');
+
+  // Verify submission with correct topic text
+  await settle();
+  assert.deepEqual(submissions, ['Study topic · Algebra']);
+  assert.equal(studyTopicElement.textContent, '');
+  assert.equal(studyTopicElement.hidden, true);
+});
+
+test('cloud consent disabled stops topic study and submission', async () => {
+  const studyTopic = Promise.withResolvers();
+
+  const app = await fixture({
+    cloudConsent: async allowed => ({ allowed }),
+    studyTopic: () => studyTopic.promise,
+    askScreen: (question, image, topic) => {
+      assert.fail('Should not call askScreen when consent is off');
+    },
+  });
+
+  await app.start();
+  const consent = app.element('cloud-consent');
+  consent.checked = true;
+  consent.dispatch('change');
+  await settle();
+  assert.equal(app.element('add-topic').disabled, false);
+  app.element('add-topic').dispatch('click');
+
+  // Resolve studyTopic after consent turned off
+  consent.checked = false;
+  consent.dispatch('change');
+  studyTopic.resolve({ text: 'Study topic · Algebra' });
+  await settle();
+
+  const studyTopicElement = app.element('study-topic');
+  assert.equal(studyTopicElement.hidden, true);
+  assert.equal(studyTopicElement.textContent, '');
+});
+
 test('cloud status distinguishes consent checks, request progress and stopping', async () => {
   const permission = Promise.withResolvers();
   const request = Promise.withResolvers();

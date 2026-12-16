@@ -12,7 +12,8 @@ contextBridge.exposeInMainWorld('screenObservation', {
   style: value => invoke('style', value),
   cloudStatus: () => invoke('cloud-status'),
   cloudConsent: allowed => invoke('cloud-consent', allowed),
-  askScreen: (question, image) => invoke('ask-screen', { question, image }),
+  studyTopic: () => invoke('study-topic'),
+  askScreen: (question, image, topic) => invoke('ask-screen', { question, image, topic }),
   onExpand: callback => ipcRenderer.on('screen-observation:expand', () => callback()),
   onEnded: callback => ipcRenderer.on('screen-observation:ended', (_event, message) => callback(message)),
 });

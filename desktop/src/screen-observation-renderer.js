@@ -21,6 +21,8 @@ let cloudCapability = 'idle';
 let cloudAllowed = false;
 let checkingCloudConsent = false;
 let asking = false;
+let studyTopic = '';
+let loadingTopic = false;
 let lastTutorTurn;
 const tutorStyle = createTutorStyle();
 const replyGuides = ['hint', 'simpler', 'practice'];
@@ -392,7 +394,12 @@ function controls() {
   updateStrip();
   if (asking || $('screen-draft').value.trim() || $('screen-context').value.trim()) clearTip();
   const draft = $('screen-draft').value;
-  const tooLong = composeScreenTutorQuestion(draft, $('screen-context').value, instruction).length > screenTutorQuestionLimit;
+  $('topic-tools').hidden = !cloudAllowed;
+  $('add-topic').disabled = asking || loadingTopic || !cloudAllowed;
+  $('add-topic').textContent = loadingTopic ? 'Checking session…' :
+    studyTopic ? 'Remove study topic' : 'Include current study topic';
+  const topicLength = studyTopic ? studyTopic.length + 2 : 0;
+  const tooLong = composeScreenTutorQuestion(draft, $('screen-context').value, instruction).length + topicLength > screenTutorQuestionLimit;
   $('source').disabled = loading || pending || capturing;
   $('refresh').disabled = loading || pending || capturing;
   $('start').disabled = loading || pending || capturing || !$('source').value;
@@ -404,7 +411,7 @@ function controls() {
   const sendLabel = selected ? 'Send question and selected area' :
     selectionMode === 'live' ? 'Send question and live frame' : 'Choose an area before sending';
   if ($('ask-screen').textContent !== sendLabel) $('ask-screen').textContent = sendLabel;
-  $('ask-screen').disabled = !capturing || pending || !cloudAllowed || asking || (styleBusy && styleReady) || !draft.trim() || tooLong || hasAttempt ||
+  $('ask-screen').disabled = !capturing || pending || !cloudAllowed || asking || loadingTopic || (styleBusy && styleReady) || !draft.trim() || tooLong || hasAttempt ||
     (!selected && selectionMode !== 'live');
   $('screen-length-error').hidden = !tooLong;
   $('attempt-conflict').hidden = !occupied || !hasAttempt;
@@ -432,7 +439,40 @@ function setTutorContext(context) {
   $('screen-context-fields').hidden = !context;
 }
 
+function showStudyTopic(text) {
+  studyTopic = text;
+  $('study-topic').textContent = text;
+  $('study-topic').hidden = !text;
+}
+
+$('add-topic').addEventListener('click', async event => {
+  if (!event.isTrusted || !document.hasFocus() || document.hidden || !cloudAllowed ||
+      asking || loadingTopic || compact || !stream) return;
+  $('cloud-message').textContent = '';
+  if (studyTopic) {
+    showStudyTopic('');
+    controls();
+    return;
+  }
+  const generation = cloudGeneration;
+  loadingTopic = true;
+  controls();
+  try {
+    const result = await bridge.studyTopic().catch(() => null);
+    if (generation !== cloudGeneration || !cloudAllowed || !document.hasFocus() || compact) return;
+    if (result?.text) showStudyTopic(result.text);
+    else $('cloud-message').textContent = 'No current study topic available. Start a session or continue without it.';
+  } finally {
+    if (generation === cloudGeneration) {
+      loadingTopic = false;
+      controls();
+    }
+  }
+});
+
 function clearTutorContext() {
+  loadingTopic = false;
+  showStudyTopic('');
   tutorStyle.reset();
   setTutorContext('');
   insertedTutorPrompt = undefined;
@@ -627,12 +667,13 @@ async function askAboutScreen(event) {
   $('screen-turn').hidden = $('screen-reply').hidden = true;
   controls();
   try {
-    const result = await bridge.askScreen(question, captureCloudFrame());
+    const result = await bridge.askScreen(question, captureCloudFrame(), studyTopic);
     if (generation !== cloudGeneration) return;
     if (!result.reply) {
       $('cloud-message').textContent = result.error || 'Could not complete your question. Try again.';
       return;
     }
+    showStudyTopic('');
     tutorStyle.record(submittedGuide);
     $('screen-reply').textContent = result.reply;
     lastTutorTurn = { question: topic.slice(0, 1500).replace(/[\uD800-\uDBFF]$/, ''), reply: result.reply };
