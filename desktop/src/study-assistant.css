@@ -106,7 +106,7 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
   gap: 7px;
 }
 .session-heading { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
-#review-due {
+#review-due, #review-goal {
   display: inline-flex;
   align-items: center;
   min-height: 25px;
@@ -117,8 +117,8 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
   background: var(--tint);
   color: var(--accent);
 }
-#review-due:enabled:hover { box-shadow: inset 0 0 0 1px currentColor; }
-#review-due svg { width: 13px; height: 13px; }
+:is(#review-due, #review-goal):enabled:hover { box-shadow: inset 0 0 0 1px currentColor; }
+:is(#review-due, #review-goal) svg { width: 13px; height: 13px; }
 .session h2 { color: var(--muted); font-size: .86rem; }
 .session[data-state="running"] h2 { color: var(--active); }
 .session[data-state="paused"] h2 { color: var(--paused); }

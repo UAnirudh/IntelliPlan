@@ -98,6 +98,7 @@ function updateControls() {
   $('send').disabled = busy || choosingAssignment || Boolean(recording || crop) || !question.value.trim();
   const reviewBusy = busy || choosingAssignment || Boolean(recording || crop || screenshot || clip);
   $('review-notes').disabled = $('review-due').disabled = reviewBusy;
+  $('review-goal').disabled = reviewBusy || sessionBusy;
   $('resume-chat').disabled = busy || Boolean(recording || assignment);
   $('mic').disabled = !recordingNow && (busy || Boolean(recording || crop || clip) ||
     !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder);
@@ -295,6 +296,7 @@ function moveShortcut(action) {
 }
 
 function updateStudyControls() {
+  $('review-goal').disabled = sessionBusy || $('review-notes').disabled;
   $('offer-canvas').disabled = sessionBusy;
   $('quiz-match').disabled = $('assignment-match').disabled = busy || sessionBusy;
   studySection.setAttribute('aria-busy', String(sessionBusy));
@@ -690,13 +692,19 @@ function showSession(plan) {
   const timer = $('session-timer');
   timer.hidden = !active;
   clearInterval(sessionClock);
+  $('review-goal').hidden = true;
   if (!active) return;
   const anchor = performance.now();
   timer.title = plan.managed ? 'Desktop study timer' : 'Last saved study time from your account';
   const tick = () => {
     const elapsed = plan.kind === 'running' && plan.managed
       ? Math.floor((performance.now() - anchor) / 1000) : 0;
-    timer.textContent = displayTime((plan.seconds || 0) + elapsed);
+    const total = (plan.seconds || 0) + elapsed;
+    timer.textContent = displayTime(total);
+    if ($('review-goal').hidden && goalReached(plan, total)) {
+      $('session-label').textContent = plan.kind === 'paused' ? 'Goal reached · Paused' : 'Goal reached';
+      $('review-goal').hidden = false;
+    }
     if (!plan.managed) {
       const saved = document.createElement('span');
       saved.textContent = ' saved';
@@ -1785,9 +1793,12 @@ function setupRecall() {
   }
 
   $('review-notes').addEventListener('click', event => openReview(event, false));
+  $('review-goal').addEventListener('click', event => {
+    if (!$('review-goal').hidden && !$('review-goal').disabled) openReview(event, false, sessionView);
+  });
   $('review-due').addEventListener('click', event => openReview(event, true));
 
-  async function openReview(event, dueOnly) {
+  async function openReview(event, dueOnly, goalPlan = null) {
     if (!event.isTrusted || dialog.open || (dueOnly && $('review-due').hidden)) return;
     dueRequest++;
     const currentGen = ++generation;
@@ -1795,6 +1806,24 @@ function setupRecall() {
     dialog.showModal();
     const result = await assistant.reviewNotes().catch(() => null);
     if (currentGen !== generation || !dialog.open) return;
+    if (goalPlan) {
+      if (goalPlan.sessionId !== sessionView?.sessionId || $('review-goal').hidden) {
+        message('Session changed', 'Close review and check the current timer.');
+        return;
+      }
+      const cards = result?.enabled && !result.error && !result.cancelled && Array.isArray(result.items)
+        ? goalReview(result.items, goalPlan) : [];
+      if (!cards.length) {
+        message('Recall without notes', 'What was the main idea from this session? Explain it in your own words, then give an example without looking back.');
+        scratch.hidden = false;
+        attempt.focus();
+        return;
+      }
+      canSchedule = result.canSchedule === true;
+      round = makeReviewRound(cards, []);
+      renderNote();
+      return;
+    }
     if (!result || result.error || result.cancelled) {
       message('Review unavailable', result?.error || 'Close review and try again.');
     } else if (!result.enabled) {

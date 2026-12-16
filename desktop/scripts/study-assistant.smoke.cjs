@@ -48,6 +48,7 @@ const guard = [
   '    print(cross_site_violation() or "")',
 ].join('\n');
 
+let omitGoalMatch = false;
 let active;
 let concurrentStart = false;
 let supportsAtomicStart = true;
@@ -149,7 +150,7 @@ const server = http.createServer(async (req, res) => {
   if (req.url === '/api/active/scheduled-start' && req.method === 'POST') {
     if (studyOfferCandidate || process.argv.includes('--shared-clock-only') || process.argv.includes('--shared-panel-only')) return send(200, { started: false });
     active = { id: 823, state: 'running', title: 'Synthetic automatic session' + (splitSession ? ' (part 2 of 3)' : ''),
-      active_seconds: process.argv.includes('--bar-clock-only') ? 750 : 0,
+      active_seconds: process.argv.includes('--goal-review-only') ? 1500 : process.argv.includes('--bar-clock-only') ? 750 : 0,
       planned_minutes: 25, due_date: splitSession ? '2026-12-18' : null,
       course: 'Synthetic Algebra' };
     return send(201, { started: true, session: active });
@@ -220,6 +221,9 @@ const server = http.createServer(async (req, res) => {
       schedule_proof: process.argv.includes('--recall-only') ? 'schedule-token' : undefined, items: [
       { id: 'a'.repeat(32), title: 'Gravity', kind: 'concept' },
       { id: 'b'.repeat(32), title: 'Orbits', kind: 'topic' },
+      ...(process.argv.includes('--goal-review-only') && !omitGoalMatch ? [
+        { id: 'd'.repeat(32), title: 'Algebra equations', kind: 'concept' },
+      ] : []),
       ...(process.argv.includes('--focused-review-only') ? [
         { id: 'c'.repeat(32), title: 'Geometry · area of a triangle', kind: 'concept' },
       ] : []),
@@ -1351,6 +1355,47 @@ async function main() {
     console.log('PASS compact bar displays saved companion time without taking over');
     return;
   }
+  if (process.argv.includes('--goal-review-only')) {
+    assistant.setBar(true);
+    const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'bar');
+    await assistant.checkScheduled();
+
+    await until(() => script(panel, 'document.querySelector("#bar-toggle[data-complete]") !== null'), 'goal');
+    await click(panel, '#expand');
+    await until(() => script(panel, 'document.querySelector("#review-goal:enabled:not([hidden])") !== null'), 'review-goal');
+    await captureForReview(panel, 'study-goal.png');
+    await click(panel, '#review-goal');
+    await until(() => shownControl(panel, 'recall-reveal'), 'recall-reveal');
+
+    const title = await readText(panel, '#recall-title');
+    const count = await readText(panel, '#recall-count');
+    assert.equal(title, 'Algebra equations');
+    assert.equal(count, '0 of 1 recalled');
+
+    await click(panel, '#recall-reveal');
+    await until(() => shownControl(panel, 'recall-actions'), 'recall-actions');
+    await click(panel, '#recall-got');
+    await until(async () => (await readText(panel, '#recall-title')) === 'Review complete', 'complete');
+    await click(panel, '#recall-close');
+    omitGoalMatch = true;
+    await click(panel, '#review-goal');
+    await until(async () => (await readText(panel, '#recall-title')) === 'Recall without notes', 'fallback prompt');
+    assert.equal(await shownControl(panel, 'recall-reveal'), false);
+    await click(panel, '#recall-attempt');
+    panel.webContents.insertText('Synthetic reflection');
+    const attempt = () => script(panel, 'document.getElementById("recall-attempt").value');
+    await until(async () => (await attempt()) === 'Synthetic reflection', 'local reflection');
+    await click(panel, '#recall-close');
+    await until(async () => (await attempt()) === '', 'reflection cleared');
+    assert.equal(active.state, 'running');
+    assert.deepEqual(received, []);
+    assert.deepEqual(studyWrites, []);
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS scheduled goal opens only relevant notes and leaves timer running');
+    return;
+  }
+
   if (process.argv.includes('--bar-clock-only')) {
     assistant.setBar(true);
     const bar = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'bar');

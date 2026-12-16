@@ -1,7 +1,87 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { chooseReview, relatedNotes, makeReviewRound, makeClozeCards } = require('../src/study-assistant-recall.js');
+const { goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards } = require('../src/study-assistant-recall.js');
+
+test('goalReached returns false when plan is invalid', () => {
+  assert(!goalReached(null, 100));
+  assert(!goalReached({}, 100));
+  assert(!goalReached({ kind: 'invalid' }, 100));
+});
+
+test('goalReached returns false when managed is not true', () => {
+  assert(!goalReached({ kind: 'running', sessionId: 1, minutes: 10, managed: false }, 600));
+});
+
+test('goalReached returns false when sessionId is invalid', () => {
+  assert(!goalReached({ kind: 'running', sessionId: -1, minutes: 10, managed: true }, 600));
+  assert(!goalReached({ kind: 'running', sessionId: 1.5, minutes: 10, managed: true }, 600));
+});
+
+test('goalReached returns false when minutes is invalid', () => {
+  assert(!goalReached({ kind: 'running', sessionId: 1, minutes: -1, managed: true }, 600));
+  assert(!goalReached({ kind: 'running', sessionId: 1, minutes: 301, managed: true }, 600));
+});
+
+test('goalReached returns false when total is invalid', () => {
+  assert(!goalReached({ kind: 'running', sessionId: 1, minutes: 10, managed: true }, -1));
+  assert(!goalReached({ kind: 'running', sessionId: 1, minutes: 10, managed: true }, Infinity));
+});
+
+test('goalReached returns true when all conditions are met', () => {
+  assert(goalReached({ kind: 'running', sessionId: 1, minutes: 10, managed: true }, 600));
+  assert(goalReached({ kind: 'paused', sessionId: 5, minutes: 30, managed: true }, 1800));
+});
+
+test('goalReview returns empty array when plan is invalid', () => {
+  assert.deepStrictEqual(goalReview([], null), []);
+  assert.deepStrictEqual(goalReview([], {}), []);
+  assert.deepStrictEqual(goalReview([], { kind: 'invalid' }), []);
+});
+
+test('goalReview returns matching notes sorted by daysUntilReview', () => {
+  const items = [
+    { title: 'Math Review', daysUntilReview: -2 },
+    { title: 'Science Quiz', daysUntilReview: 1 },
+    { title: 'History Notes', daysUntilReview: -5 },
+    { title: 'English Essay', daysUntilReview: 0 }
+  ];
+
+  const plan = {
+    kind: 'running',
+    title: 'Math Review',
+    course: 'Mathematics'
+  };
+
+  const result = goalReview(items, plan);
+  assert.deepEqual(result, [items[0]]);
+});
+
+test('goalReview excludes future reviews', () => {
+  const items = [
+    { title: 'Past Topic for tomorrow', daysUntilReview: 5 },
+    { title: 'Past Topic', daysUntilReview: -3 }
+  ];
+
+  const plan = {
+    kind: 'running',
+    title: 'Past Topic',
+    course: 'Science'
+  };
+
+  const result = goalReview(items, plan);
+  assert.strictEqual(result.length, 1);
+  assert.strictEqual(result[0].title, 'Past Topic');
+});
+
+test('goal review caps matching cards, preserving note identity and prioritizing due cards', () => {
+  const items = ['Cells', 'Nuclei', 'Genes', 'RNA'].map(title => ({ title: 'Biology ' + title }));
+  items[2].daysUntilReview = 0;
+  items[3].daysUntilReview = -1;
+  const cards = goalReview(items, { kind: 'paused', course: 'Biology' });
+  assert.deepEqual(cards, [items[3], items[2], items[0]]);
+  assert.equal(cards[0], items[3]);
+});
 
 test('relatedNotes matches exact title first', () => {
   const items = [

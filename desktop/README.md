@@ -57,6 +57,12 @@ Use the button beside the timer to pause or resume without expanding Plani.
 The ring fills as you study and freezes during breaks. Hover over the time
 to check how many minutes remain. At the planned duration the button fills
 with mint and the timer keeps running until you decide to finish.
+Open the bar and choose **Quick review** to recall up to three matching
+Learning notes. Overdue cards come first, followed by cards due today and
+unscheduled cards. Future cards wait for their review date. When no cards
+are available, write a short explanation from memory. This answer stays
+in the window and clears when you close the review.
+
 Shared timers remain read-only. The bar receives the clock state, elapsed
 seconds, planned minutes and a temporary control token for a local timer. Its microphone shortcut
 focuses **Record** and its screen shortcut opens the source picker. Neither

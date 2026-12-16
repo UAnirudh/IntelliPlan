@@ -32,6 +32,25 @@ function relatedNotes(items, plan) {
     .map(row => row.item);
 }
 
+function goalReached(plan, total) {
+  if (!plan || plan.kind !== 'running' && plan.kind !== 'paused' || plan.error || plan.signIn) return false;
+  if (!Number.isSafeInteger(plan.sessionId) || plan.sessionId < 1) return false;
+  if (!Number.isInteger(plan.minutes) || plan.minutes < 1 || plan.minutes > 300) return false;
+  if (!Number.isFinite(total) || total < 0) return false;
+  const requiredSeconds = plan.minutes * 60;
+  return total >= requiredSeconds && plan.managed === true;
+}
+
+function goalReview(items, plan) {
+  if (!plan || plan.kind !== 'running' && plan.kind !== 'paused' || plan.error || plan.signIn) return [];
+  const matches = relatedNotes(items, plan);
+  if (matches.length === 0) return [];
+  return matches
+    .filter(item => item.daysUntilReview == null || item.daysUntilReview <= 0)
+    .sort((a, b) => (a.daysUntilReview ?? 1) - (b.daysUntilReview ?? 1))
+    .slice(0, 3);
+}
+
 function chooseReview(items, matches, dueOnly) {
   // Unscheduled cards follow due cards, ahead of future reviews.
   const priority = item => item.daysUntilReview ?? 0.5;
@@ -122,4 +141,4 @@ function makeClozeCards(text) {
   return cards;
 }
 
-if (typeof module !== 'undefined') module.exports = { chooseReview, relatedNotes, makeReviewRound, makeClozeCards };
+if (typeof module !== 'undefined') module.exports = { goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards };
