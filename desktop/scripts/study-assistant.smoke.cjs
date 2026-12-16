@@ -333,7 +333,7 @@ const server = http.createServer(async (req, res) => {
       plan_revision: currentAgendaRevision, timezone_label: 'America/Los_Angeles', marker: 'server-owned-review-payload' };
     const expanded = body.destination_date !== undefined || body.duration_minutes !== undefined;
     if (expanded) {
-      const duration = body.find_opening && moveOutcome.startsWith('fit-')
+      const duration = body.find_opening && (body.allow_shorter || moveOutcome === 'fit-forced') && moveOutcome.startsWith('fit-')
         ? 12 : body.duration_minutes ?? selectedStudy.planned_minutes;
       const [hour, minute] = block.start.split(':').map(Number);
       const endMinute = hour * 60 + minute + duration;
@@ -347,7 +347,7 @@ const server = http.createServer(async (req, res) => {
       const allowed = moveOutcome !== 'denied';
       return send(200, { preview: true, saved: false, allowed, reviewed, block,
         found_opening: body.find_opening, warnings: [], conflicts: [],
-        ...(moveOutcome === 'fit-shorter' ? { shortened: true } : {}),
+        ...(moveOutcome === 'fit-forced' || (moveOutcome === 'fit-shorter' && body.allow_shorter) ? { shortened: true } : {}),
         summary: allowed ? 'Moves to ' + block.label + (expanded ? ' on ' + block.date : '') +
           (body.find_opening ? '.' : '. It overlaps a busy time on your calendar.') :
           'That would overlap another study block.' });
@@ -1320,6 +1320,38 @@ async function main() {
     assert.ok(moveRequests.every(request => request.preview === true));
     assert.equal(await script(panel, 'document.querySelector("#study-move-time").value'), '15:00');
     await captureForReview(panel, shorter ? 'study-fit.png' : 'study-opening.png');
+    assert.equal(await shownControl(panel, 'find-full-next'), shorter);
+    if (shorter && process.argv.includes('--forced-short')) {
+      moveOutcome = 'fit-forced';
+      await click(panel, '#find-full-next');
+      await until(async () => (await readText(panel, '#study-move-status')).includes('Could not verify'), 'reject second shortening');
+      assert.equal(await shownControl(panel, 'confirm-study-move'), false);
+      assert.equal(await shownControl(panel, 'find-full-next'), false);
+      assert.equal(await script(panel, 'document.querySelector("#study-move-date").value'), '2026-12-06');
+      assert.equal(await script(panel, 'document.querySelector("#study-move-duration").value'), '12');
+      assert.ok(moveRequests.every(request => request.preview === true));
+      assistant.suspend();
+      tray.destroy();
+      console.log('PASS full-length search rejects a forced cut and clears stale confirmation');
+      return;
+    }
+    const fullNext = shorter && process.argv.includes('--full-next');
+    if (fullNext) {
+      await click(panel, '#find-full-next');
+      await until(async () => {
+        const req = moveRequests.at(-1);
+        return req && req.destination_date === '2026-12-07' && await shownControl(panel, 'confirm-study-move');
+      }, 'confirm visible and correct date');
+      assert.equal(moveRequests.at(-1).allow_shorter, undefined);
+      assert.equal(moveRequests.at(-1).find_opening, true);
+      assert.equal(moveRequests.at(-1).start, '14:00');
+      assert.equal(moveRequests.at(-1).duration_minutes, 15);
+      assert.equal(moveRequests.at(-1).preview, true);
+      assert.equal(await shownControl(panel, 'find-full-next'), false);
+      assert.equal(await script(panel, 'document.querySelector("#study-move-date").value'), '2026-12-07');
+      assert.equal(await script(panel, 'document.querySelector("#study-move-duration").value'), '15');
+      await captureForReview(panel, 'study-full-next.png');
+    }
     await click(panel, '#confirm-study-move');
 
     await until(() => moveRequests.at(-1)?.preview === false, 'move-confirmed');
@@ -1328,15 +1360,17 @@ async function main() {
     assert.equal(moveRequests.at(-1).allow_shorter, undefined);
     assert.equal(moveRequests.at(-1).start, '15:00');
     assert.equal(moveRequests.at(-1).date, '2026-12-07');
-    assert.equal(moveRequests.at(-1).destination_date, '2026-12-06');
-    assert.equal(moveRequests.at(-1).duration_minutes, shorter ? 12 : 15);
+    assert.equal(moveRequests.at(-1).destination_date, fullNext ? '2026-12-07' : '2026-12-06');
+    assert.equal(moveRequests.at(-1).duration_minutes, shorter && !fullNext ? 12 : 15);
+    assert.equal(moveRequests.at(-1).reviewed.duration_minutes, moveRequests.at(-1).duration_minutes);
     assert.equal(studyWrites.length, 0);
     await click(panel, '#agenda-today');
     await until(() => script(panel, 'document.querySelector("#agenda-day").value === "2026-12-06"'), 'agenda-today-loaded');
 
     assistant.suspend();
     tray.destroy();
-    console.log('PASS future agenda moves tomorrow’s session to today and shortens it after review');
+    console.log(fullNext ? 'PASS next-day search restores the requested length and confirms the reviewed time' :
+      'PASS future agenda moves tomorrow’s session to today and shortens it after review');
     return;
   }
   if (process.argv.includes('--external-pause-only')) {

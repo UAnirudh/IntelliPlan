@@ -36,6 +36,10 @@ confirmation so you can check the updated time before committing.
 If the selected length cannot fit, supported planners suggest the longest
 shorter gap of at least five minutes before midnight and the deadline.
 Review the duration and time, then select **Move session** to save.
+If the proposed session is too short, **Find … min next day** repeats the
+search on the following date with the full requested length and original
+search time. If that search fails, the shorter draft remains editable.
+Review it again before saving.
 For a busy slot, **Find event to edit** opens the connected calendar editor.
 Opening that editor or Planner closes the overlay. If you have an unsent
 question, recording, screenshot or selected assignment, choose **Return to

@@ -861,7 +861,9 @@ function makeStudyAssistant({
     offer.moveLookup = lookup;
     const { signal } = state.lifecycle;
     const result = await postMove(state, {
-      ...payload, preview: true, ...(findOpening ? { find_opening: true, allow_shorter: true } : {}),
+      ...payload, preview: true,
+      ...(findOpening ? { find_opening: true } : {}),
+      ...(findOpening && input.fullLength !== true ? { allow_shorter: true } : {}),
     });
     if (signal.aborted || state.reviewedOffer !== offer || offer.moveLookup !== lookup) return {};
     if (result.error) return { ...result, refreshAgenda: result.stale === true };
@@ -873,7 +875,8 @@ function makeStudyAssistant({
     if (findOpening) {
       const minutes = result.block?.duration_minutes;
       if (minutes !== durationMinutes || result.shortened === true) {
-        if (result.shortened !== true || !Number.isInteger(minutes) || minutes < 5 || minutes >= durationMinutes) {
+        if (input.fullLength === true || result.shortened !== true ||
+            !Number.isInteger(minutes) || minutes < 5 || minutes >= durationMinutes) {
           return { error: 'Could not verify this shorter session.' };
         }
         payload.duration_minutes = minutes;

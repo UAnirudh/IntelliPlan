@@ -50,6 +50,7 @@ let agendaDay = '';
 let requestedDay = '';
 let reviewSelection;
 let moveReady = false;
+let fullNext = null;
 
 function feedback(message = '', error = false, signIn = false) {
   $('status').textContent = message;
@@ -323,7 +324,9 @@ function updateStudyControls() {
   const invalid = sessionBusy || !startTime.validity.valid ||
     (extendedMove && (!date.validity.valid || !duration.validity.valid));
   $('preview-study-move').disabled = invalid || !changed;
-  $('find-study-opening').hidden = !reviewSelection?.canFindOpening;
+  $('find-study-opening').hidden = !reviewSelection?.canFindOpening || Boolean(fullNext);
+  $('find-full-next').hidden = !fullNext;
+  $('find-full-next').disabled = !fullNext || sessionBusy || !moveReady;
   $('find-study-opening').disabled = invalid || !reviewSelection?.canFindOpening;
   $('confirm-study-move').disabled = sessionBusy || !moveReady;
   $('preview-study-move').hidden = moveReady;
@@ -414,6 +417,7 @@ function cancelStudyReview() {
 }
 
 function moveStatus(message = '', confirmable = false) {
+  fullNext = null;
   moveReady = confirmable;
   $('study-move-status').textContent = message;
   $('study-move-status').hidden = !message;
@@ -1477,23 +1481,43 @@ $('study-move').addEventListener('submit', event => {
 $('find-study-opening').addEventListener('click', event => {
   if (event.isTrusted && !$('find-study-opening').disabled) previewStudyMove(true);
 });
-async function previewStudyMove(findOpening) {
+$('find-full-next').addEventListener('click', event => {
+  if (event.isTrusted && fullNext && moveReady && !sessionBusy) previewStudyMove(true, fullNext);
+});
+async function previewStudyMove(findOpening, nextDraft = null) {
   const selection = reviewSelection;
-  moveStatus(findOpening ? 'Looking for a later opening…' : 'Checking this time…');
+  if (!selection || sessionBusy) return;
+  const date = $('study-move-date');
+  const draft = nextDraft || {
+    date: date.value, time: $('study-move-time').value, minutes: Number($('study-move-duration').value),
+  };
+  moveStatus(nextDraft ? 'Checking the next day for the full session…' :
+    findOpening ? 'Looking for a later opening…' : 'Checking this time…');
   const options = selection.canChangeDateDuration ? {
     findOpening,
-    destinationDate: $('study-move-date').value,
-    durationMinutes: Number($('study-move-duration').value),
+    destinationDate: draft.date,
+    durationMinutes: draft.minutes,
+    fullLength: Boolean(nextDraft),
   } : undefined;
-  const result = await studyAction(() => assistant.previewMove(selection.token, $('study-move-time').value, options));
+  const result = await studyAction(() => assistant.previewMove(selection.token, draft.time, options));
   if (result?.refreshAgenda && !agenda.hidden) $('agenda-date').focus();
   if (selection !== reviewSelection) return;
   if (result?.suggestedStart) {
+    date.value = result.destinationDate;
     $('study-move-time').value = result.suggestedStart;
     $('study-move-duration').value = result.durationMinutes;
   }
   moveStatus(result?.summary || result?.denied || result?.error || 'Could not check this time.',
     Boolean(result?.summary));
+  if (result?.suggestedStart && result.durationMinutes < draft.minutes) {
+    fullNext = studyMoveShortcut('next', draft, { extended: true, minDate: date.min, maxDate: date.max });
+    if (fullNext) {
+      $('find-full-next').textContent = 'Find ' + fullNext.minutes + ' min next day';
+      $('find-full-next').title = 'Search ' + agendaDate.format(new Date(fullNext.date)) +
+        ' at least 15 minutes after ' + fullNext.time + ' in the planner time zone';
+      updateStudyControls();
+    }
+  }
   (result?.summary ? $('confirm-study-move') : $('study-move-time')).focus();
 }
 $('confirm-study-move').addEventListener('click', async event => {
