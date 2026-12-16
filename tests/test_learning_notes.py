@@ -293,6 +293,60 @@ def test_review_intervals_reward_spaced_recall_only():
     assert items[0]['review']['days'] == 1
 
 
+def test_due_count_with_retry_flag(account_app, monkeypatch):
+    from datetime import datetime
+    _, _, _, (browser, _), _ = clients(account_app, monkeypatch)
+    path = '/api/learning-notes/review'
+    due = path + '/due'
+
+    monkeypatch.setattr(learning_notes, 'utcnow', lambda: datetime(2026, 12, 31, 23))
+    post(browser, 'enable')
+    post(browser, 'create', kind='topic', text='secret1', title='test1')
+    post(browser, 'create', kind='topic', text='secret2', title='test2')
+
+    deck = browser.get(path).json
+    assert len(deck['items']) == 2
+
+    response = browser.post(path + '/schedule', json={
+        'proof': deck['schedule_proof'],
+        'grades': [{'id': card['id'], 'again': i == 0} for i, card in enumerate(deck['items'])]
+    })
+    assert response.status_code == 200
+    assert all('retry_due' not in card for card in browser.get(path).json['items'])
+    monkeypatch.setattr(learning_notes, 'utcnow', lambda: datetime(2027, 1, 1))
+    assert browser.get(due).json == {'due': 1}
+    assert browser.get(path).json['items'][0]['retry_due'] is True
+
+    monkeypatch.setattr(learning_notes, 'utcnow', lambda: datetime(2027, 1, 4))
+
+    assert browser.get(due).json == {'due': 2}
+
+    deck_with_days = browser.get(path).json
+    assert len(deck_with_days['items']) == 2
+
+    first_item, second_item = deck_with_days['items']
+    assert first_item['days_until_review'] == -3
+    assert first_item['retry_due'] is True
+    assert second_item['days_until_review'] == -1
+    assert 'retry_due' not in second_item
+
+    monkeypatch.setattr(learning_notes, 'utcnow', lambda: datetime(2027, 1, 5))
+    deck = browser.get(path).json
+    response = browser.post(path + '/schedule', json={
+        'proof': deck['schedule_proof'],
+        'grades': [{'id': first_item['id'], 'again': False}]
+    })
+    assert response.status_code == 200
+
+    assert browser.get(due).json == {'due': 1}
+
+    deck_with_days = browser.get(path).json
+    assert len(deck_with_days['items']) == 2
+
+    for item in deck_with_days['items']:
+        assert 'retry_due' not in item
+
+
 def test_due_count(account_app, monkeypatch):
     from datetime import datetime
     app, _, _, (browser, other), permitted = clients(account_app, monkeypatch)

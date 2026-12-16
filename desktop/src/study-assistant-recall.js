@@ -41,20 +41,26 @@ function goalReached(plan, total) {
   return total >= requiredSeconds && plan.managed === true;
 }
 
+function byDue(a, b) {
+  const retry = item => item.retryDue === true && Number.isInteger(item.daysUntilReview) && item.daysUntilReview <= 0;
+  const aRetry = retry(a) ? 0 : 1;
+  const bRetry = retry(b) ? 0 : 1;
+  if (aRetry !== bRetry) return aRetry - bRetry;
+  // Unscheduled cards follow due cards, ahead of future reviews.
+  return (a.daysUntilReview ?? 0.5) - (b.daysUntilReview ?? 0.5);
+}
+
 function goalReview(items, plan) {
   if (!plan || plan.kind !== 'running' && plan.kind !== 'paused' || plan.error || plan.signIn) return [];
   const matches = relatedNotes(items, plan);
   if (matches.length === 0) return [];
   return matches
     .filter(item => item.daysUntilReview == null || item.daysUntilReview <= 0)
-    .sort((a, b) => (a.daysUntilReview ?? 1) - (b.daysUntilReview ?? 1))
+    .sort(byDue)
     .slice(0, 3);
 }
 
 function chooseReview(items, matches, dueOnly) {
-  // Unscheduled cards follow due cards, ahead of future reviews.
-  const priority = item => item.daysUntilReview ?? 0.5;
-  const byDue = (a, b) => priority(a) - priority(b);
   const ordered = [...items].sort(byDue);
   const focused = !dueOnly && matches.length > 0;
   const pool = focused ? [...matches].sort(byDue) : ordered;

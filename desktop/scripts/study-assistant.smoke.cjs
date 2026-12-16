@@ -210,7 +210,8 @@ const server = http.createServer(async (req, res) => {
     });
     if (process.argv.includes('--due-only')) return send(200, { enabled: true, proof: 'synthetic-proof', items: [
       { id: 'a'.repeat(32), title: 'Gravity', kind: 'concept', days_until_review: -2 },
-      { id: 'b'.repeat(32), title: 'Orbits', kind: 'topic', days_until_review: 0 },
+      { id: 'b'.repeat(32), title: 'Orbits', kind: 'topic', days_until_review: 0,
+        ...(process.argv.includes('--retry-practice') ? { retry_due: true } : {}) },
       { id: 'c'.repeat(32), title: 'Geometry', kind: 'topic', days_until_review: 3 },
     ] });
     if (scheduledReviews.length) return send(200, { enabled: true, proof: 'synthetic-proof', items: [
@@ -974,6 +975,22 @@ async function main() {
     await captureForReview(panel, 'study-due.png');
     await click(panel, '#review-due');
     await until(() => shownControl(panel, 'recall-reveal'), 'recall reveal');
+    if (process.argv.includes('--retry-practice')) {
+      assert.equal(await readText(panel, '#recall-title'), 'Orbits');
+      assert.ok((await readText(panel, '#recall-count')).includes('Retry due'));
+      assert.ok((await readText(panel, '#recall-body')).includes('example'));
+      await captureForReview(panel, 'study-retry.png');
+      await click(panel, '#recall-reveal');
+      await until(() => shownControl(panel, 'recall-actions'), 'reveal retry');
+      await click(panel, '#recall-got');
+      await until(async () => (await readText(panel, '#recall-title')) === 'Gravity', 'Gravity');
+      assert.equal(received.length, 0);
+      assert.equal(scheduledReviews.length, 0);
+      assistant.suspend();
+      tray.destroy();
+      console.log('PASS previously retried card precedes older due cards without saving or calling tutor');
+      return;
+    }
     assert.equal(await readText(panel, '#recall-title'), 'Gravity');
     assert.ok((await readText(panel, '#recall-count')).includes('0 of 2 recalled'));
     const reads = dueReads;

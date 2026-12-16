@@ -1778,7 +1778,8 @@ function setupRecall() {
     const item = round.current();
     if (Number.isInteger(item.daysUntilReview)) {
       const days = item.daysUntilReview;
-      countEl.textContent += days <= 0 ? ' · Due now' : days === 1 ? ' · Due tomorrow' : ' · Due in ' + days + ' days';
+      countEl.textContent += item.retryDue ? ' · Retry due' : days <= 0 ? ' · Due now' :
+        days === 1 ? ' · Due tomorrow' : ' · Due in ' + days + ' days';
     }
     const prompts = {
       recap: 'What do you remember from this session?',
@@ -1786,7 +1787,10 @@ function setupRecall() {
       topic: 'What are the key ideas?',
     };
     const missingWord = item.kind === 'practice' && item.title.includes('_____');
-    message(item.title, missingWord ? 'Which word completes this sentence?' :
+    message(item.title, item.retryDue ? (missingWord
+      ? 'Fill in the blank from memory. What clue helped you choose that word?'
+      : 'Explain this from memory, then give a new example.') :
+      missingWord ? 'Which word completes this sentence?' :
       prompts[item.kind] || 'Explain it in your own words before looking.');
     scratch.hidden = revealBtn.disabled = revealBtn.hidden = false;
     revealBtn.focus({ preventScroll: true });

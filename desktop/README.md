@@ -58,7 +58,7 @@ The ring fills as you study and freezes during breaks. Hover over the time
 to check how many minutes remain. At the planned duration the button fills
 with mint and the timer keeps running until you decide to finish.
 Open the bar and choose **Quick review** to recall up to three matching
-Learning notes. Overdue cards come first, followed by cards due today and
+Learning notes. Due retries come first, followed by other due cards and
 unscheduled cards. Future cards wait for their review date. When no cards
 are available, write a short explanation from memory. This answer stays
 in the window and clears when you close the review.
@@ -241,7 +241,12 @@ then thirty days. Early practice never lengthens the interval.
 
 The expanded assistant shows a **cards due** shortcut beside your study
 status. Its check requests only the count. Click the shortcut to review
-due cards across subjects, starting with the most overdue. The deck is
+due cards across subjects. Cards marked **Retry due** come first within
+each review, with the most overdue first in each group. This uses the
+one-day interval saved when you chose **Try again** and scheduled the
+next review. Plani asks you to give a new example or explain the clue
+behind a missing word. Older servers keep the original due-date order.
+The deck is
 checked again on opening in case you already reviewed on another device.
 
 When you choose **Review notes**, Plani starts with due notes in your current topic,

@@ -274,6 +274,9 @@ def review_notes(count_only=False):
         for item, note in zip(items, saved['items']):
             if 'review' in note:
                 item['days_until_review'] = (date.fromisoformat(note['review']['due']) - today).days
+                # Only a saved retry schedules the one-day interval.
+                if item['days_until_review'] <= 0 and note['review']['days'] == 1:
+                    item['retry_due'] = True
         return reply({'enabled': True, 'proof': signer.dumps(expected), 'items': items,
                       'schedule_proof': _schedule_signer().dumps(expected)})
 

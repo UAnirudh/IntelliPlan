@@ -3,6 +3,32 @@ const assert = require('node:assert/strict');
 
 const { goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards } = require('../src/study-assistant-recall.js');
 
+test('goalReview with retryDue cards prioritized', () => {
+  const items = [
+    { title: 'Algebra', id: 1, daysUntilReview: -1, retryDue: true },
+    { title: 'Algebra', id: 2, daysUntilReview: -8, retryDue: false },
+    { title: 'Algebra', id: 3, daysUntilReview: -2, retryDue: true }
+  ];
+  const plan = { kind: 'running', title: 'Algebra' };
+
+  const result = goalReview(items, plan);
+  assert.deepEqual(result, [items[2], items[0], items[1]]);
+  assert.deepEqual(chooseReview(items, [], true).selection, result);
+  assert.deepEqual(chooseReview(items, items.slice(0, 2), false).selection, [items[0], items[1]]);
+});
+
+test('retry priority requires a due date and a boolean signal', () => {
+  const items = [
+    { daysUntilReview: 1, retryDue: true },
+    { daysUntilReview: -1, retryDue: false },
+    { daysUntilReview: 0, retryDue: 'invalid' },
+    { retryDue: true },
+  ];
+  const result = chooseReview(items, [], false);
+  assert.deepEqual(result.selection, [items[1], items[2]]);
+  assert.deepEqual(result.ordered, [items[1], items[2], items[3], items[0]]);
+});
+
 test('goalReached returns false when plan is invalid', () => {
   assert(!goalReached(null, 100));
   assert(!goalReached({}, 100));

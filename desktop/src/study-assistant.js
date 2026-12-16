@@ -1015,6 +1015,7 @@ function makeStudyAssistant({
         selection: id,
         title: text(item.title, 240),
         daysUntilReview: Number.isInteger(item.days_until_review) ? item.days_until_review : null,
+        retryDue: item.retry_due === true && Number.isInteger(item.days_until_review) && item.days_until_review <= 0,
         kind: text(item.kind, 16)
       });
     }
