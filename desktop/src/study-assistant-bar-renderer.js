@@ -39,10 +39,59 @@ document.getElementById('open-app').addEventListener('click', event => {
   if (event.isTrusted) window.studyAssistant.openApp();
 });
 
+let clockControl = null;
+let pending = false;
+
+function syncBarToggle(clock) {
+  const btn = document.getElementById('bar-toggle');
+  const pauseSvg = document.getElementById('bar-pause');
+  const resumeSvg = document.getElementById('bar-resume');
+  const feedback = document.getElementById('bar-feedback');
+
+  clockControl = clock?.shared ? null : clock?.control;
+  btn.hidden = !clockControl;
+  btn.disabled = false;
+  btn.toggleAttribute('data-error', false);
+  feedback.textContent = '';
+  if (btn.hidden) return;
+  pending = false;
+
+  btn.title = clock.state === 'running' ? 'Pause timer' : 'Resume timer';
+  btn.setAttribute('aria-label', clock.state === 'running' ? 'Pause timer' : 'Resume timer');
+  btn.setAttribute('data-state', clock.state);
+
+  pauseSvg.toggleAttribute('hidden', clock.state !== 'running');
+  resumeSvg.toggleAttribute('hidden', clock.state === 'running');
+}
+
+document.getElementById('bar-toggle').addEventListener('click', async event => {
+  if (!event.isTrusted || pending || document.hidden || !document.hasFocus()) return;
+
+  const token = clockControl;
+  if (!token) return;
+
+  pending = true;
+  const btn = document.getElementById('bar-toggle');
+  const feedback = document.getElementById('bar-feedback');
+
+  btn.disabled = true;
+  const result = await assistant.toggleClock(token).catch(() => null);
+  if (clockControl !== token) return;
+  btn.disabled = false;
+  if (!result?.ok) {
+    btn.title = 'Could not update timer. Click to retry.';
+    btn.setAttribute('data-error', '');
+    feedback.textContent = btn.title;
+  }
+
+  pending = false;
+});
+
 let timer;
 let clockTimeout;
 const label = expand.querySelector('span');
 function setClock(clock) {
+  syncBarToggle(clock);
   clearInterval(timer);
   clearTimeout(clockTimeout);
   expand.toggleAttribute('data-shared', Boolean(clock?.shared));

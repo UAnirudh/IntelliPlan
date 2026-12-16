@@ -98,6 +98,13 @@ button:focus-visible {
   button:focus-visible { outline-color: Highlight; }
   #expand .mark { stroke: currentColor; }
 }
+#bar-toggle { color: #79f5d4; background: #79f5d41a; }
+#bar-toggle[data-state="paused"] { color: #f3c782; background: #f3c7821a; }
+#bar-toggle[data-error] { color: #ff9994; }
+#bar-toggle svg { stroke-width: 2.6; }
+#bar-resume { fill: currentColor; }
+#bar-toggle[hidden], #bar-toggle svg[hidden], #bar-toggle:not([hidden]) ~ #expand .mark { display: none; }
+#bar-feedback { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 #expand span { font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
 #expand:is([data-clock="running"], [data-clock="paused"]) .chevron { display: none; }
 #expand[data-clock="paused"] .mark { stroke: #f3c782; }

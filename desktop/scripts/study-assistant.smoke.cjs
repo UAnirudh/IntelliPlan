@@ -20,6 +20,7 @@ const syntheticSource = 'Synthetic Coordinate Geometry Test Window';
 const pause = duration => new Promise(resolve => setTimeout(resolve, duration));
 const received = [];
 const studyWrites = [];
+let rejectBarUpdate = false;
 const reminderReads = [];
 const agendaReads = [];
 const moveRequests = [];
@@ -375,6 +376,7 @@ const server = http.createServer(async (req, res) => {
     return send(201, { session: active });
   }
   if (active && req.url === '/api/active/' + active.id + '/heartbeat') {
+    if (rejectBarUpdate) return send(503, { error: 'Synthetic failure' });
     studyWrites.push({ route: 'heartbeat', body });
     active = { ...active, ...body };
     return send(200, { session: active });
@@ -1331,6 +1333,7 @@ async function main() {
     assert.match(title, /running.*saved/);
     await pause(1100);
     assert.equal(await label(), '12:34', 'saved time does not tick locally');
+    assert.equal(await shownControl(bar, 'bar-toggle'), false);
     await captureForReview(bar, 'study-shared.png');
     sharedClock = { state: 'paused', seconds: 900 };
     await assistant.checkScheduled();
@@ -1352,6 +1355,25 @@ async function main() {
     const bar = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'bar');
     await assistant.checkScheduled();
     await until(async () => (await readText(bar, '#expand span')) === '00:01', 'compact running timer');
+    const oldToken = await script(bar, 'clockControl');
+    rejectBarUpdate = true;
+    await click(bar, '#bar-toggle');
+    await until(() => script(bar, 'document.querySelector("#bar-toggle[data-error]:enabled") !== null'), 'retry available');
+    assert.equal(active.state, 'running');
+    assert.equal(await script(bar, 'document.getElementById("expand").dataset.clock'), 'running');
+    rejectBarUpdate = false;
+    await script(bar, 'document.getElementById("bar-toggle").click()');
+    assert.equal(studyWrites.length, 0);
+    await click(bar, '#bar-toggle');
+    await until(() => script(bar, 'document.getElementById("expand").dataset.clock === "paused"'), 'paused');
+    assert((await script(bar, 'window.studyAssistant.toggleClock(' + JSON.stringify(oldToken) + ')')).ok === false);
+    assert(studyWrites.length === 1);
+    await captureForReview(bar, 'study-bar-paused.png');
+    await click(bar, '#bar-toggle');
+    await until(() => script(bar, 'document.getElementById("expand").dataset.clock === "running"'), 'running');
+    assert(studyWrites.length === 2);
+    assert(await script(bar, 'window.innerHeight <= 45'));
+    assert(await script(bar, 'document.body.scrollWidth <= document.body.clientWidth'));
     assert.equal(await script(bar, 'document.body.innerText.includes("Synthetic")'), false);
     await click(bar, '#expand');
     await until(async () => bar.getBounds().height > 140 && await shownControl(bar, 'pause-study'), 'pause ready');

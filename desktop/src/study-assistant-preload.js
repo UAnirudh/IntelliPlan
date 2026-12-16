@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('studyAssistant', {
   studyOfferStatus: () => call('study-offer-status'),
   reviewStudyOffer: () => call('review-study-offer'),
   dismissStudyOffer: () => call('dismiss-study-offer'),
+  toggleClock: token => call('toggle-clock', token),
   onBarClock(callback) {
     const listener = (_event, clock) => callback(clock);
     ipcRenderer.on('study-assistant:bar-clock', listener);

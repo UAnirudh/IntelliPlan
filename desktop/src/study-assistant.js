@@ -394,8 +394,10 @@ function makeStudyAssistant({
 
   function publishBarClock() {
     if (!barVisible()) return;
-    // The compact surface receives only elapsed time, never the session ID or title.
+    // Rotate the opaque control after every transition and bar reload.
+    panel.clockControl = managed ? { token: randomUUID(), clock: managed } : null;
     panel.window.webContents.send('study-assistant:bar-clock', managed ? {
+      control: panel.clockControl.token,
       state: managed.state, seconds: studyCounters(managed).active_seconds,
     } : null);
   }
@@ -1445,6 +1447,14 @@ function makeStudyAssistant({
   localHandler('planner', () => { dismiss(); openPlanner(); });
   localHandler('login', () => { dismiss(); openLogin(); });
   localHandler('expand', (state, tool) => show('panel', state.displayId, tool), 'bar');
+  localHandler('toggle-clock', async (state, token) => {
+    const control = state.clockControl;
+    if (!barVisible() || !state.window.isFocused() || !managed || !control ||
+        control.clock !== managed || control.token !== token || studyRequestPending) return { ok: false };
+    const expected = managed.state === 'running' ? 'paused' : 'running';
+    const result = await updateManaged(expected === 'paused' ? 'pause' : 'resume');
+    return { ok: !result.error && managed?.id === control.clock.id && managed.state === expected };
+  }, 'bar');
   localHandler('open-app', openApp, 'bar');
   localHandler('hide-bar', hideBar, 'bar');
   localHandler('study-offer-status', () => ({ visible: proactive.showingInBar() }), 'bar');

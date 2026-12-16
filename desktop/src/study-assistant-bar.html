@@ -11,6 +11,11 @@
 </head>
 <body>
   <span class="drag-handle" title="Drag Study Bar" aria-hidden="true"></span>
+  <button id="bar-toggle" type="button" hidden aria-label="Pause timer">
+    <svg id="bar-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10m6-10v10"/></svg>
+    <svg id="bar-resume" viewBox="0 0 16 16" aria-hidden="true" hidden><path d="M4 3l9 5-9 5z"/></svg>
+  </button>
+  <span id="bar-feedback" role="status"></span>
   <button id="expand" type="button" aria-label="Open Study Assistant from Study Bar">
     <svg class="mark" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4" />

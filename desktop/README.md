@@ -53,7 +53,9 @@ Choose **Read Canvas materials** to open the match, **Choose another** to
 browse, or **Cancel** to keep studying without attaching anything.
 
 The compact bar shows elapsed time for sessions managed by this desktop.
-It receives only the clock state and elapsed seconds. Its microphone shortcut
+Use the button beside the timer to pause or resume without expanding Plani.
+Shared timers remain read-only. The bar receives the clock state, elapsed
+seconds and a temporary control token for a local timer. Its microphone shortcut
 focuses **Record** and its screen shortcut opens the source picker. Neither
 shortcut starts a recording or captures an image.
 
