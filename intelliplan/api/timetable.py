@@ -799,6 +799,8 @@ def today_timeline_move():
         return _fail("start must be a time like 16:30.")
     preview = bool(body.get("preview"))
     find_opening = body.get("find_opening") is True
+    if "allow_shorter" in body and (not find_opening or body["allow_shorter"] is not True):
+        return _fail("Shorter alternatives require an opening preview.", 400, saved=False)
     if "find_opening" in body and (not find_opening or body.get("preview") is not True
                                    or "destination_date" not in body or "duration_minutes" not in body):
         return _fail("Find an opening from a reviewed session before saving.", 400, saved=False)
@@ -885,11 +887,29 @@ def today_timeline_move():
         earliest = start + 15
         if destination == now.date():
             earliest = max(earliest, now.hour * 60 + now.minute + 1)
-        start = timeline_service.next_open_start(
-            day, block_id, earliest, duration, destination=destination, schedule_data=data,
-            meetings=meetings, rotation=rotation, bell=bell, busy=busy,
-        )
-        if start is None or _deadline_warning(matches[0][2], destination, start + duration, clock_timezone):
+
+        def opening(minutes):
+            candidate = timeline_service.next_open_start(
+                day, block_id, earliest, minutes, destination=destination, schedule_data=data,
+                meetings=meetings, rotation=rotation, bell=bell, busy=busy,
+            )
+            if candidate is None or _deadline_warning(matches[0][2], destination, candidate + minutes, clock_timezone):
+                return None
+            return candidate
+
+        start = opening(duration)
+        if start is None and body.get("allow_shorter") is True:
+            # Every shorter duration also fits a valid gap. Reuse the same busy snapshot.
+            left, right = 5, duration - 1
+            while left <= right:
+                mid = (left + right) // 2
+                candidate = opening(mid)
+                if candidate is not None:
+                    start, duration = candidate, mid
+                    left = mid + 1
+                else:
+                    right = mid - 1
+        if start is None:
             return _fail("No later opening fits before midnight and the deadline. Shorten the session or choose another day.",
                          422, saved=False)
     check = timeline_service.check_move(
@@ -925,6 +945,8 @@ def today_timeline_move():
     result = {"status": "ok", "preview": preview, **details}
     if find_opening:
         result["found_opening"] = True
+        if duration < body["duration_minutes"]:
+            result["shortened"] = True
     source = {key: str(original.get(key) or "") for key in
               ("task_id", "assignment", "start_iso", "end_iso", "time_slot", "duration_minutes")}
     source["unplaced"] = bool(original.get("unplaced"))

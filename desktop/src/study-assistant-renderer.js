@@ -388,7 +388,7 @@ async function reviewAgenda(item, trigger) {
   $('study-move-date-field').hidden = $('study-move-duration-field').hidden = !extendedMove;
   $('preview-study-move').textContent = extendedMove ? 'Review changes' : 'Check time';
   $('study-move-scope').textContent = reviewSelection.canFindOpening ?
-    'Find a time at least 15 minutes later on the selected day.' : extendedMove ?
+    'Search at least 15 minutes later. If the full session won’t fit, review a shorter option.' : extendedMove ?
     'Choose a day and a length from 5 to 300 minutes. Check the time before saving.' :
     'Keeps the session length. Open Planner to choose another day.';
   if (extendedMove) {
@@ -1488,7 +1488,10 @@ async function previewStudyMove(findOpening) {
   const result = await studyAction(() => assistant.previewMove(selection.token, $('study-move-time').value, options));
   if (result?.refreshAgenda && !agenda.hidden) $('agenda-date').focus();
   if (selection !== reviewSelection) return;
-  if (result?.suggestedStart) $('study-move-time').value = result.suggestedStart;
+  if (result?.suggestedStart) {
+    $('study-move-time').value = result.suggestedStart;
+    $('study-move-duration').value = result.durationMinutes;
+  }
   moveStatus(result?.summary || result?.denied || result?.error || 'Could not check this time.',
     Boolean(result?.summary));
   (result?.summary ? $('confirm-study-move') : $('study-move-time')).focus();

@@ -860,16 +860,26 @@ function makeStudyAssistant({
     const lookup = {};
     offer.moveLookup = lookup;
     const { signal } = state.lifecycle;
-    const result = await postMove(state, { ...payload, preview: true, ...(findOpening ? { find_opening: true } : {}) });
+    const result = await postMove(state, {
+      ...payload, preview: true, ...(findOpening ? { find_opening: true, allow_shorter: true } : {}),
+    });
     if (signal.aborted || state.reviewedOffer !== offer || offer.moveLookup !== lookup) return {};
     if (result.error) return { ...result, refreshAgenda: result.stale === true };
-    const summary = text(result.summary, 450);
+    let summary = text(result.summary, 450);
     if (result.preview !== true || result.saved !== false || !summary) {
       return { error: 'IntelliPlan could not check this time.' };
     }
     if (result.allowed !== true) return { denied: summary };
     if (findOpening) {
-      if (!validOpening(result, input.start, durationMinutes)) return { error: 'Could not verify this opening.' };
+      const minutes = result.block?.duration_minutes;
+      if (minutes !== durationMinutes || result.shortened === true) {
+        if (result.shortened !== true || !Number.isInteger(minutes) || minutes < 5 || minutes >= durationMinutes) {
+          return { error: 'Could not verify this shorter session.' };
+        }
+        payload.duration_minutes = minutes;
+        summary = minutes + ' min available of ' + durationMinutes + ' requested. ' + summary;
+      }
+      if (!validOpening(result, input.start, minutes)) return { error: 'Could not verify this opening.' };
       payload.start = result.block.start;
     }
     const range = reviewedRange(payload, offer);

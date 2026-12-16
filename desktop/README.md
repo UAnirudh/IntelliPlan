@@ -32,6 +32,10 @@ time or length. Review the proposed change and any conflicts before saving.
 **Next day** keeps the same local time and **Shorten** trims up to ten
 minutes, with a five-minute minimum. Each shortcut clears any previous
 confirmation so you can check the updated time before committing.
+**Find later time** searches at least 15 minutes after the proposed start.
+If the selected length cannot fit, supported planners suggest the longest
+shorter gap of at least five minutes before midnight and the deadline.
+Review the duration and time, then select **Move session** to save.
 For a busy slot, **Find event to edit** opens the connected calendar editor.
 Opening that editor or Planner closes the overlay. If you have an unsent
 question, recording, screenshot or selected assignment, choose **Return to

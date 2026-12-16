@@ -432,6 +432,52 @@ def test_find_later_time(client, monkeypatch):
     assert _minute(next(b for b in saved_blocks(uid) if b["block_id"] == "b1")["start_iso"]) == 1000
 
 
+def test_opening_search_finds_shorter_duration_with_allow_shorter(client, monkeypatch):
+    uid = make_user()
+    work = block("b1", "Essay", 900, 930)
+    work["deadline_at"] = f"{MONDAY}T15:39:00"
+    save_plan(uid, [work])
+    move = {**reviewed_move(client, monkeypatch, uid), "destination_date": MONDAY.isoformat(),
+            "duration_minutes": 25}
+    url = "/api/today/timeline/move"
+    search = {**move, "preview": True, "find_opening": True, "allow_shorter": True}
+    assert client.post(url, json={**search, "allow_shorter": 1}).status_code == 400
+    assert client.post(url, json={**search, "start": "15:20"}).status_code == 422
+    full = client.post(url, json={**search, "duration_minutes": 20}).get_json()
+    assert full["block"]["duration_minutes"] == 20 and "shortened" not in full
+    result = client.post(url, json=search)
+    assert result.status_code == 200
+    preview = result.get_json()
+    assert preview["shortened"] and not preview["saved"]
+    assert preview["block"]["duration_minutes"] == 24
+    assert preview["block"]["start"] == "15:15"
+    assert _minute(saved_blocks(uid)[0]["start_iso"]) == 900
+    commit = {**move, "start": "15:15", "duration_minutes": 24, "reviewed": preview["reviewed"]}
+    assert client.post(url, json={**commit, "allow_shorter": True}).status_code == 400
+    assert client.post(url, json=commit).status_code == 200
+    assert _minute(saved_blocks(uid)[0]["end_iso"]) == 939
+
+
+def test_shorter_opening_prefers_longest_gap_then_earliest(client, monkeypatch):
+    uid = make_user()
+    save_plan(uid, [block("b1", "Essay", 900, 930), block("b2", "Reading", 970, 990)])
+    move = {**reviewed_move(client, monkeypatch, uid), "destination_date": MONDAY.isoformat(),
+            "duration_minutes": 25, "find_opening": True, "allow_shorter": True, "preview": True}
+    # Windows after 15:15 are 10, 20 and 20 minutes, interrupted by busy time and Reading.
+    busy = [(925, 950), (1010, 1440)]
+    monkeypatch.setattr(App, "_calendar_busy_by_date", lambda *a, **k: {MONDAY: busy})
+    url = "/api/today/timeline/move"
+    preview = client.post(url, json=move).get_json()
+    assert preview["block"]["start"] == "15:50"
+    assert preview["block"]["duration_minutes"] == 20
+    assert preview["shortened"] and not preview["saved"]
+    busy.append((955, 960))
+    commit = {k: v for k, v in move.items() if k not in {"preview", "find_opening", "allow_shorter"}}
+    commit.update(start="15:50", duration_minutes=20, reviewed=preview["reviewed"])
+    assert client.post(url, json=commit).status_code == 409
+    assert _minute(saved_blocks(uid)[0]["start_iso"]) == 900
+
+
 def test_opening_search_requires_preview_and_respects_deadline(client, monkeypatch):
     uid = make_user()
     work = block("b1", "Essay", 900, 930)
