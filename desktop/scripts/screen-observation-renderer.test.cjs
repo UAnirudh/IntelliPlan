@@ -92,7 +92,7 @@ async function fixture(overrides) {
   };
 }
 
-test('practice keeps the generated exercise through successive reasoning checks', async () => {
+for (const revoke of [false, true]) test('practice reference clears on ' + (revoke ? 'revocation' : 'context removal'), async () => {
   const questions = [];
   const app = await fixture({
     cloudConsent: async () => ({ allowed: true }),
@@ -118,6 +118,9 @@ test('practice keeps the generated exercise through successive reasoning checks'
   askScreen.dispatch('click');
   await settle();
 
+  const reference = app.element('practice-reference');
+  const problem = app.element('practice-problem');
+  assert.equal(reference.hidden, true);
   const attempt = app.element('screen-attempt');
   attempt.value = 'Subtract four';
   attempt.dispatch('input');
@@ -132,6 +135,18 @@ test('practice keeps the generated exercise through successive reasoning checks'
   askScreen.dispatch('click');
   await settle();
 
+  assert.equal(reference.hidden, false);
+  assert.equal(reference.open, true);
+  assert.equal(problem.textContent, 'Solve 2x + 4 = 10');
+  if (revoke) {
+    consent.checked = false;
+    consent.dispatch('change');
+    await settle();
+    assert.equal(reference.hidden, true);
+    assert.equal(reference.open, false);
+    assert.equal(problem.textContent, '');
+    return;
+  }
   attempt.value = '2x = 6';
   attempt.dispatch('input');
   await settle();
@@ -152,6 +167,8 @@ test('practice keeps the generated exercise through successive reasoning checks'
   await settle();
   app.element('quick-hint').dispatch('click');
   assert.doesNotMatch(questions[3], /Solve 2x/);
+  assert.equal(reference.hidden, true);
+  assert.equal(problem.textContent, '');
   assert.doesNotMatch(app.element('screen-context').value, /Solve 2x/);
   assert.match(app.element('screen-context').value, /Divide by two/);
 });

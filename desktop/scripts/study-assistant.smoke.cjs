@@ -2114,6 +2114,9 @@ async function main() {
       await until(async () => /sharing is on/i.test(await readText(monitor, '#cloud-status')), 'explicit cloud consent');
     };
     const simulateReversals = (delay, monitor = indicator) => script(monitor, `(() => {
+      // A live sample can land between enabling tips and this synthetic sequence.
+      // Start with a clean frame baseline, preserving the real cooldown and tip count.
+      retries.reset();
       const context = frame.getContext('2d');
       const start = performance.now() + ${delay};
       [0, .12, 0, .19, 0].forEach((size, index) => {
@@ -2421,6 +2424,7 @@ async function main() {
     await until(() => script(secondIndicator, 'savedStyle === "practice"'), 'practice default saved');
     await click(secondIndicator, '#retry-enabled');
     await simulateReversals(0, secondIndicator);
+    assert.equal(await shownControl(secondIndicator, 'retry-hint'), true, 'practice suggestion visible');
     assert.match(await readText(secondIndicator, '#retry-hint'), /practice/);
     const beforeReview = monitoringFrames.length;
     await click(secondIndicator, '#retry-hint');

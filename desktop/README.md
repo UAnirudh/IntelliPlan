@@ -187,7 +187,9 @@ When you send the Practice prompt unchanged, the new exercise becomes the
 question for subsequent hints and reasoning checks. After your first attempt,
 the next check includes the exercise and the latest feedback. You can edit
 or remove this context before sending. Plani keeps up to 1,500 characters
-of the exercise for later steps.
+of the exercise for later steps. Expand or collapse **Practice problem**
+above Plani’s feedback to check the question while you work. Pausing or
+turning off screen sharing clears the reference.
 
 After a reply, type your approach in **Your next step**. **Draft a reasoning
 check** prepares a question asking for feedback on the first issue and one

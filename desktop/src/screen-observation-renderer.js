@@ -446,7 +446,23 @@ function controls() {
   if ($('cloud-status').textContent !== cloudStatus) $('cloud-status').textContent = cloudStatus;
 }
 
+function renderPracticeReference(turn) {
+  const details = $('practice-reference');
+  const problem = $('practice-problem');
+
+  if (turn?.practice && !turn.freshPractice) {
+    problem.textContent = turn.question;
+    if (details.hidden) details.open = true;
+    details.hidden = false;
+  } else {
+    problem.textContent = '';
+    details.hidden = true;
+    details.open = false;
+  }
+}
+
 function clearCloudReply() {
+  renderPracticeReference();
   reader.stop();
   $('screen-turn').hidden = true;
   $('screen-attempt').value = '';
@@ -681,8 +697,8 @@ async function askAboutScreen(event) {
   if (!submittedDraft.trim() || question.length > screenTutorQuestionLimit) return;
   // A student can edit or remove context before sending. Never restore the
   // discarded topic in the next reasoning check.
-  const topic = insertedTutorPrompt?.text === submittedDraft && insertedTutorPrompt.context === submittedContext
-    ? insertedTutorPrompt.topic || submittedDraft : submittedDraft;
+  const continued = insertedTutorPrompt?.text === submittedDraft && insertedTutorPrompt.context === submittedContext;
+  const topic = continued ? insertedTutorPrompt.topic || submittedDraft : submittedDraft;
   const generation = cloudGeneration;
   asking = true;
   reader.stop();
@@ -699,7 +715,8 @@ async function askAboutScreen(event) {
     showStudyTopic('');
     tutorStyle.record(submittedGuide);
     $('screen-reply').textContent = result.reply;
-    lastTutorTurn = buildScreenTutorTurn(topic, result.reply, submittedGuide);
+    lastTutorTurn = buildScreenTutorTurn(topic, result.reply, submittedGuide, lastTutorTurn, continued);
+    renderPracticeReference(lastTutorTurn);
     if (draft.value === submittedDraft && $('screen-context').value === submittedContext) {
       draft.value = '';
       insertedTutorPrompt = undefined;

@@ -21,6 +21,30 @@ test('practice keeps Unicode intact and fits the reasoning check budget', () => 
   assert.ok(reasoningCheck.context.endsWith('…'), 'Context should end with ellipsis');
 });
 
+test('buildScreenTutorTurn - fresh practice', () => {
+  const result = buildScreenTutorTurn('topic1', 'reply1', 'practice');
+  assert.strictEqual(result.practice, true);
+});
+
+test('buildScreenTutorTurn - continued with matching topic', () => {
+  const previous = { question: 'topic1', practice: true };
+  const result = buildScreenTutorTurn('topic1', 'reply1', 'hint', previous, true);
+  assert.strictEqual(result.practice, true);
+  assert.strictEqual(result.freshPractice, false);
+});
+
+test('buildScreenTutorTurn - continued with different topic', () => {
+  const previous = { question: 'topic1', practice: true };
+  const result = buildScreenTutorTurn('topic2', 'reply1', 'hint', previous, true);
+  assert.strictEqual(result.practice, false);
+});
+
+test('buildScreenTutorTurn - not continued with matching topic', () => {
+  const previous = { question: 'topic1', practice: true };
+  const result = buildScreenTutorTurn('topic1', 'reply1', 'hint', previous, false);
+  assert.strictEqual(result.practice, false);
+});
+
 test('buildReasoningCheck returns null for empty attempt', () => {
   const result = buildReasoningCheck('', { question: 'Why?', reply: 'Try again.' }, 4000);
   assert.strictEqual(result, null);

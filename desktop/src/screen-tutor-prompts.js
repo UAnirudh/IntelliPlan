@@ -16,10 +16,14 @@ function composeScreenTutorQuestion(draft, context, instruction = '') {
   return [draft.trim(), context.trim(), instruction].filter(Boolean).join('\n\n');
 }
 
-function buildScreenTutorTurn(topic, reply, guide) {
+function buildScreenTutorTurn(topic, reply, guide, previous, continued = false) {
+  const practice = guide === 'practice' ||
+    (continued && previous?.practice === true && topic === previous.question);
+
   return {
     question: (guide === 'practice' ? reply : topic).slice(0, 1500).replace(/[\uD800-\uDBFF]$/, ''),
     reply,
+    practice,
     freshPractice: guide === 'practice'
   };
 }
