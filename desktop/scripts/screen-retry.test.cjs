@@ -245,3 +245,28 @@ test('equation hints target the operation still needed and do not advance early'
   assert.match(p.check('0').message, /Subtract 1/);
   assert.match(p.check('0').message, /2x = 6/);
 });
+
+test('practice initialization and progression', () => {
+  // Verify invalid starts default to 1
+  const gameInvalid = makeEquationPractice(() => 0.3, 0);
+  assert.equal(gameInvalid.current().level, 1);
+
+  // Verify valid starts
+  [1, 2, 3].forEach(lvl => {
+    const game = makeEquationPractice(() => 0.5, lvl);
+    assert.equal(game.current().level, lvl);
+  });
+
+  // Verify recommendedLevel equals current().level before solving
+  const gameInit = makeEquationPractice(() => 0.5, 1);
+  assert.equal(gameInit.recommendedLevel(), gameInit.current().level);
+  for (const [level, answer] of [[1, '2'], [2, '1'], [3, '-1']]) {
+    const game = makeEquationPractice(() => 0, level);
+    assert.ok(game.check(answer).correct);
+    const recommended = game.recommendedLevel();
+    assert.equal(recommended, Math.min(level + 1, 3));
+    assert.equal(game.current().level, level);
+    game.next();
+    assert.equal(game.current().level, recommended);
+  }
+});

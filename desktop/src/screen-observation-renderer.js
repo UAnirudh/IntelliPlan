@@ -236,6 +236,74 @@ function setupEquationPractice() {
   const result = $('equation-result');
   const checkBtn = $('equation-check');
   const levelEl = $('equation-level');
+  const saveBtn = $('save-level');
+  const forgetBtn = $('forget-level');
+  const statusEl = $('level-status');
+  const resumeBtn = $('resume-level');
+  let savedLevel = '', busy = false, touched = false, ready = false;
+
+  function refreshControls() {
+    const recommended = game.recommendedLevel();
+    saveBtn.textContent = `Save level ${recommended}`;
+    saveBtn.hidden = !ready || recommended === savedLevel;
+    resumeBtn.hidden = !savedLevel || touched || game.current().level === savedLevel;
+    resumeBtn.textContent = `Start level ${savedLevel}`;
+    forgetBtn.hidden = !savedLevel;
+    saveBtn.disabled = busy;
+    forgetBtn.disabled = busy;
+    resumeBtn.disabled = busy;
+  }
+
+  async function syncLevel(value) {
+    busy = true;
+    refreshControls();
+    const snapshot = game;
+    try {
+      const result = await bridge.level(value);
+      if (game !== snapshot) return;
+      if (result?.error || result?.level === undefined) {
+        statusEl.textContent = result?.error || 'Level unavailable.';
+        return;
+      }
+      savedLevel = result.level;
+      statusEl.textContent = savedLevel ? `Level ${savedLevel} saved on this device` :
+        value === '' ? 'Saved level removed.' : '';
+      ready = true;
+    } catch {
+      if (game === snapshot) statusEl.textContent = 'Could not access saved level.';
+    } finally {
+      if (game === snapshot) {
+        busy = false;
+        refreshControls();
+      }
+    }
+  }
+
+  saveBtn.onclick = event => {
+    if (game && !panel.hidden && canCoach(event) && !busy && ready && !saveBtn.hidden) {
+      syncLevel(game.recommendedLevel());
+    }
+  };
+
+  forgetBtn.onclick = event => {
+    if (game && !panel.hidden && canCoach(event) && !busy && ready && !forgetBtn.hidden) {
+      syncLevel('');
+    }
+  };
+
+  resumeBtn.onclick = event => {
+    if (game && !panel.hidden && canCoach(event) && !busy && ready && !resumeBtn.hidden) {
+      game = makeEquationPractice(Math.random, savedLevel);
+      render();
+      input.focus();
+    }
+  };
+
+  input.oninput = () => {
+    if (!game) return;
+    touched = true;
+    refreshControls();
+  };
 
   function render() {
     if (!game) return;
@@ -248,12 +316,14 @@ function setupEquationPractice() {
     input.value = '';
     input.readOnly = false;
     checkBtn.textContent = 'Check';
+    refreshControls();
   }
 
   function act(event) {
     if (!game || panel.hidden || !canCoach(event)) return;
 
     guideReader.stop();
+    touched = true;
     const current = game.current();
 
     if (current.solved) {
@@ -265,6 +335,7 @@ function setupEquationPractice() {
 
     const { correct, message } = game.check(input.value);
     result.textContent = message;
+    refreshControls();
 
     if (correct) {
       input.readOnly = true;
@@ -292,6 +363,7 @@ function setupEquationPractice() {
       if (!game) {
         game = makeEquationPractice();
         render();
+        if (bridge.level) syncLevel();
       }
       panel.hidden = false;
     },
@@ -301,6 +373,8 @@ function setupEquationPractice() {
     clear() {
       panel.hidden = true;
       game = null;
+      busy = touched = ready = false;
+      savedLevel = statusEl.textContent = "";
       input.value = '';
       result.textContent = '';
       promptEl.textContent = '';

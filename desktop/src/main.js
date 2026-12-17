@@ -79,6 +79,8 @@ const studyAssistant = makeStudyAssistant({
   readTextSize: () => readSetting('studyAssistantTextSize'),
   readStyles: () => readSetting('screenTutorStyles')?.[targetOrigin()],
   writeStyles: records => writeSetting('screenTutorStyles', { ...readSetting('screenTutorStyles'), [targetOrigin()]: records }),
+  readLevels: () => readSetting('equationLevels')?.[targetOrigin()],
+  writeLevels: records => writeSetting('equationLevels', { ...readSetting('equationLevels'), [targetOrigin()]: records }),
   writeTextSize: value => writeSetting('studyAssistantTextSize', value),
 });
 const reminderWorker = makeReminderWorker({ BrowserWindow, origin: targetOrigin, userAgent,

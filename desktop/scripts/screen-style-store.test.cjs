@@ -4,7 +4,7 @@ const other = 'b'.repeat(64);
 const makeState = () => ({ signal: new AbortController().signal });
 const { test } = require('node:test');
 const assert = require('assert/strict');
-const { makeStyleStore } = require('../src/screen-style-store');
+const { makeStyleStore, makeLevelStore } = require('../src/screen-style-store');
 
 test('read style', async () => {
   const read = () => ({ [scope]: 'hint' });
@@ -142,4 +142,42 @@ test('write failure', async () => {
   await store(state);
   const result = await store(state, 'hint');
   assert.ok(result.error);
+});
+
+test('save integer 3 and verify data preservation', async () => {
+  let data = { [other]: 2 };
+  const account = scope;
+  const store = makeLevelStore({
+    getScope: async () => account,
+    read: () => data,
+    write: next => { data = next; return true; }
+  });
+  const state = makeState();
+
+  assert.deepEqual(await store(state), { level: '' });
+
+  await store(state, 3);
+  assert.deepEqual(await store(state), { level: 3 });
+
+  await store(state, '');
+  assert.deepEqual(await store(state), { level: '' });
+  assert.deepEqual(data, { [other]: 2 });
+});
+
+test('invalid types and scope mismatch', async () => {
+  let data = { [other]: 2 };
+  let account = scope;
+  const store = makeLevelStore({
+    getScope: async () => account,
+    read: () => data,
+    write: next => { data = next; return true; }
+  });
+  const state = makeState();
+
+  data[scope] = '2';
+  assert.deepEqual(await store(state), { level: '' });
+  for (const invalid of ['2', null, 4, 0]) assert.ok((await store(state, invalid)).error);
+  account = other;
+  assert.ok((await store(state, 3)).error);
+  assert.deepEqual(data, { [other]: 2, [scope]: '2' });
 });

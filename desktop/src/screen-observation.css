@@ -127,6 +127,12 @@ main:has(#retry-offer:not([hidden])) #guide-open { display: none; }
   background: var(--inset); border: 1px solid var(--border); border-radius: 8px; color: var(--ink);
 }
 #equation-input:focus-visible { outline: 2px solid var(--accent); }
+#level-controls {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+}
+#level-controls:has(button:not([hidden])) { border-top: 1px solid var(--border); padding-top: 8px; }
+#level-controls button { font-size: .92rem; min-height: 30px; padding: 4px 10px; }
+#level-status:empty { display: none; }
 #equation-result { grid-column: 1 / -1; }
 #equation-result:empty { display: none; }
 #retry-offer:has(#equation-panel:not([hidden])) #retry-coach {

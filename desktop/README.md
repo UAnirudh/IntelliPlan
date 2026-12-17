@@ -292,7 +292,12 @@ Enter an integer and choose **Check**. Hints guide you through undoing
 the constant and isolating x. A correct answer shows the substitution.
 **Next problem** increases difficulty after a first-try solution and eases
 it after two or more misses. The three levels include subtraction and
-negative solutions. Difficulty resets when the walkthrough closes.
+negative solutions. Choose **Save level** to keep the suggested difficulty
+for your account on this device. The next walkthrough starts at level 1
+and offers **Start level 2** or **Start level 3** before you type if you saved
+a higher level. **Forget level** removes it without changing the current
+problem. Only the level is saved. Practice works without a verified
+account, but saving and resuming require an account check.
 Freeform writing and reading responses are ungraded.
 Use **Back** and **Next** to revisit your optional scratch answers. Switching
 guides or closing the walkthrough clears them. Opening a guide leaves

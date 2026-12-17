@@ -37,7 +37,7 @@ async function availableSources() {
   return sources.filter(source => !localIds.has(source.id));
 }
 
-function makeScreenObservation({ origin, checkPermission, preference, currentSession }) {
+function makeScreenObservation({ origin, checkPermission, preference, levelPreference, currentSession }) {
   let current;
 
   function stop() {
@@ -232,12 +232,16 @@ function makeScreenObservation({ origin, checkPermission, preference, currentSes
   handler('pause', endCapture);
   handler('refresh-permission', async state => ({ allowed: (await refreshPermission(state)).allowed === true }));
   handler('stop', stop);
-  handler('style', (state, value) => {
-    if (new URL(origin()).origin !== state.target.origin || (value !== undefined && !state.window.isFocused())) {
-      return { error: 'Reopen the monitor to check your account.' };
-    }
-    return preference(state, value);
-  });
+  function accountPreference(store) {
+    return (state, value) => {
+      if (new URL(origin()).origin !== state.target.origin || (value !== undefined && !state.window.isFocused())) {
+        return { error: 'Reopen the monitor to check your account.' };
+      }
+      return store(state, value);
+    };
+  }
+  handler('style', accountPreference(preference));
+  handler('level', accountPreference(levelPreference));
   handler('cloud-status', async state => {
     const capture = state.activeSource;
     if (!capture || !state.window.isVisible()) return {};

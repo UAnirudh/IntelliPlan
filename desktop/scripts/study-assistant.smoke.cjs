@@ -913,9 +913,12 @@ async function main() {
   let scheduledClick;
   let proactiveSetting;
   let styleRecords = {};
+  let levelRecords = {};
   const assistant = makeStudyAssistant({
     readStyles: () => styleRecords,
     writeStyles: value => { styleRecords = value; return true; },
+    readLevels: () => levelRecords,
+    writeLevels: value => { levelRecords = value; return true; },
     origin: () => origin,
     userAgent: () => 'IntelliPlanSyntheticDesktopTest',
     openActive: (_reload, selection) => opened.push(selection || 'active'),
@@ -2257,14 +2260,17 @@ async function main() {
       'server policy denies capture before source listing');
     assert.equal(await script(indicator, 'Boolean(stream)'), false);
     if (process.argv.includes('--local-coach')) {
-      await click(indicator, '#guide-open');
-      await until(() => shownControl(indicator, 'guide-subject'), 'local walkthrough before capture');
-      await click(indicator, '#guide-subject');
-      indicator.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' });
-      indicator.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Down' });
-      indicator.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
-      indicator.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
-      await until(async () => (await readText(indicator, '#retry-title')) === 'Identify the goal', 'equation guide');
+      async function openMath() {
+        await click(indicator, '#guide-open');
+        await until(() => shownControl(indicator, 'guide-subject'), 'local walkthrough before capture');
+        await click(indicator, '#guide-subject');
+        indicator.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' });
+        indicator.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Down' });
+        indicator.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+        indicator.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+        await until(async () => (await readText(indicator, '#retry-title')) === 'Identify the goal', 'equation guide');
+      }
+      await openMath();
       await click(indicator, '#retry-coach');
       await click(indicator, '#guide-scratch');
       await indicator.webContents.insertText('Subtract four');
@@ -2303,6 +2309,34 @@ async function main() {
       assert.notEqual(await readText(indicator, '#equation-prompt'), equation);
       assert.equal(await readText(indicator, '#equation-level'), 'Level 1');
       assert.equal(await script(indicator, '$("equation-input").value'), '');
+      const second = await readText(indicator, '#equation-prompt');
+      const [, a, b, c] = second.match(/^(\d+)x \+ (\d+) = (\d+)$/);
+      const x = (c - b) / a;
+
+      await click(indicator, '#equation-input');
+      await indicator.webContents.insertText(String(x));
+      await click(indicator, '#equation-check');
+
+      assert.equal(await readText(indicator, '#save-level'), 'Save level 2');
+      assert.deepEqual(levelRecords, {});
+
+      await script(indicator, '$("save-level").click()');
+      assert.deepEqual(levelRecords, {});
+      await click(indicator, '#save-level');
+      await until(() => levelRecords[studyOfferScope] === 2, 'saved');
+      await click(indicator, '#retry-dismiss');
+
+      await openMath();
+      for (let i = 0; i < 2; i++) {
+        await click(indicator, '#retry-coach');
+      }
+
+      await until(() => shownControl(indicator, 'resume-level'), 'resume available');
+      await click(indicator, '#resume-level');
+      assert.equal(await readText(indicator, '#equation-level'), 'Level 2');
+
+      await click(indicator, '#forget-level');
+      await until(() => levelRecords[studyOfferScope] === undefined, 'forgot');
       await click(indicator, '#retry-dismiss');
       assert.equal(await script(indicator, '$("guide-scratch").value'), '');
       assert.equal(await readText(indicator, '#equation-prompt'), '');

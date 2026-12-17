@@ -52,6 +52,12 @@
         <label>x = <input id="equation-input" type="text" autocomplete="off" maxlength="12" aria-label="Value of x" aria-describedby="equation-prompt equation-result"></label>
         <button type="button" id="equation-check">Check</button>
         <p id="equation-result" role="status"></p>
+        <div id="level-controls">
+          <button type="button" id="resume-level" hidden></button>
+          <button type="button" id="save-level" title="Save only the level for this account on this device" hidden></button>
+          <button type="button" id="forget-level" hidden>Forget level</button>
+          <small class="muted" id="level-status" role="status"></small>
+        </div>
       </section>
       <textarea id="guide-scratch" rows="2" maxlength="500" autocomplete="off" spellcheck="false" aria-label="Optional reasoning for this step" aria-describedby="guide-count" hidden></textarea>
       <small id="guide-count" class="muted" hidden></small>

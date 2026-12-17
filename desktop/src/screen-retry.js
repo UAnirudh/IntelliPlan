@@ -254,8 +254,8 @@ function makeGuideScratch(field, counter, stepCount = () => 3) {
   };
 }
 
-function makeEquationPractice(random = Math.random) {
-  let level = 1;
+function makeEquationPractice(random = Math.random, start = 1) {
+  let level = [1, 2, 3].includes(start) ? start : 1;
   let attempts = 0;
   let lastX = null;
 
@@ -287,8 +287,13 @@ function makeEquationPractice(random = Math.random) {
   };
 
   let state = generate();
+  function recommendedLevel() {
+    if (!state.solved) return level;
+    return Math.min(3, Math.max(1, level + (attempts === 0 ? 1 : attempts >= 2 ? -1 : 0)));
+  }
 
   return {
+    recommendedLevel,
     current: () => ({
       equation: state.eq,
       level,
@@ -322,7 +327,7 @@ function makeEquationPractice(random = Math.random) {
     next() {
       if (!state.solved) return;
 
-      level = Math.min(3, Math.max(1, level + (attempts === 0 ? 1 : attempts >= 2 ? -1 : 0)));
+      level = recommendedLevel();
       attempts = 0;
       state = generate();
     }
