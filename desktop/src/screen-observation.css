@@ -54,7 +54,7 @@ select { max-width: 100%; min-width: 0; }
 #start:enabled { color: var(--on-accent); background: var(--accent); font-weight: 600; }
 #source { width: 100%; }
 #source, #screen-draft, #screen-context { padding: 8px 10px; }
-#screen-tutor, #screen-question { display: grid; gap: .5rem; }
+#problem-tools, #screen-tutor, #screen-question { display: grid; gap: .5rem; }
 #screen-tutor { padding-top: .8rem; border-top: 1px solid var(--border); }
 #screen-tutor h2 { margin: 0; font-size: 1rem; }
 .consent { display: flex; align-items: start; gap: .4rem; }
@@ -176,4 +176,4 @@ body:has(#retry-settings:not([hidden])) :is(#scope, #scope + p, label[for="sourc
 #selection-help { color: var(--muted); }
 #confirm-selection:enabled { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 #select-problem { color: var(--accent); background: var(--tint); font-weight: 600; }
-#screen-tutor, #screen-question { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+#problem-tools, #screen-tutor, #screen-question { min-width: 0; grid-template-columns: minmax(0, 1fr); }

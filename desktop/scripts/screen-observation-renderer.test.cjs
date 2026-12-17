@@ -484,3 +484,35 @@ test('similar practice stays local, preserves the draft and clears on expiry', a
   $('crop-similar').dispatch('click');
   assert.equal($('crop-equation').value, '');
 });
+
+test('local-only selection hides sharing and resets on pause', async () => {
+  const app = await fixture({
+    cloudStatus: async () => ({ localEquation: true, error: 'Cloud unavailable' }),
+    compact: async value => ({ compact: value })
+  });
+  await app.start();
+  const $ = app.element;
+  assert.equal($('problem-tools').hidden, false);
+  assert.equal($('screen-tutor').hidden, true);
+  assert.equal($('select-problem').textContent, 'Circle an equation');
+  assert.equal($('screen-draft').value, '');
+  await $('compact').dispatch('click');
+  assert.equal($('strip-circle').hidden, false);
+  await $('pause').dispatch('click');
+  assert.equal($('problem-tools').hidden, true);
+});
+
+test('missing or restricted capabilities keep both selection and sharing hidden', async () => {
+  for (const result of [{}, { error: 'Restricted' }, { localEquation: 'yes' }]) {
+    const app = await fixture({
+      cloudStatus: async () => result,
+      compact: async value => ({ compact: value })
+    });
+    await app.start();
+    const $ = app.element;
+    assert.equal($('problem-tools').hidden, true);
+    assert.equal($('screen-tutor').hidden, true);
+    await $('compact').dispatch('click');
+    assert.equal($('strip-circle').hidden, true);
+  }
+});

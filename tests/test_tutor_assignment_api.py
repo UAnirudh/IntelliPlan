@@ -819,6 +819,35 @@ def test_monitoring_frame_requires_activation_origin_and_consent(client, monkeyp
     assert response.status_code == 503 and response.json['error'] == 'provider_unavailable'
 
 
+@pytest.mark.parametrize('consent', [True, False])
+def test_monitoring_frame_local_equation(client, monkeypatch, monitoring_frame, consent):
+    _sign_in(client, consent=consent)
+    monkeypatch.delenv('PLANI_MONITORED_FRAME_VISION')
+    response = client.get(_MONITORING_FRAME, headers=_MONITORING_ORIGIN)
+    assert response.status_code == 404
+    assert response.json.get('local_equation', False) is consent
+
+
+def test_monitoring_frame_no_origin_and_post(client, monkeypatch, monitoring_frame):
+    _sign_in(client, consent=True)
+    monkeypatch.delenv('PLANI_MONITORED_FRAME_VISION')
+    response_get = client.get(_MONITORING_FRAME)
+    assert 'local_equation' not in response_get.json
+
+    response_post = client.post(_MONITORING_FRAME, json=monitoring_frame, headers=_MONITORING_ORIGIN)
+    assert 'local_equation' not in response_post.json
+
+
+def test_monitoring_frame_local_policy_block(client, monkeypatch, monitoring_frame):
+    _sign_in(client, consent=True)
+    monkeypatch.delenv('PLANI_MONITORED_FRAME_GROQ_RETENTION_APPROVED')
+    monkeypatch.setattr(chatbot_api, '_monitored_frame_access',
+                        lambda: chatbot_api._monitored_frame_response(403, error='school_policy_block'))
+    response = client.get(_MONITORING_FRAME, headers=_MONITORING_ORIGIN)
+    assert response.status_code == 503
+    assert 'local_equation' not in response.json
+
+
 def test_monitoring_frame_capability_checks_policy_without_provider(client, monkeypatch, monitoring_frame):
     monkeypatch.setattr(chatbot_api, 'ai_vision', lambda **kwargs: pytest.fail('Provider was reached'))
     monkeypatch.setattr(chatbot_api, '_monitored_frame_moderate', lambda *args: pytest.fail('Moderation was reached'))

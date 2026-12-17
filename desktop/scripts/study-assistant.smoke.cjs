@@ -167,7 +167,7 @@ const server = http.createServer(async (req, res) => {
   if (req.url === '/api/tutor/monitoring-frame' && req.method === 'GET') {
     if (req.headers.origin !== 'http://' + req.headers.host) return send(403, { error: 'same_origin_required' });
     return monitoringFrameAvailable ? send(200, { available: true, provider: 'groq' }) :
-      send(404, { error: 'feature_unavailable' });
+      send(404, { error: 'feature_unavailable', local_equation: true });
   }
   if (req.url === '/api/active/next' && (planState === 'empty' || planState === 'done')) {
     return send(200, { all_done: planState === 'done' });
@@ -2383,7 +2383,17 @@ async function main() {
       assert.equal(await script(indicator, '["compact","pause","stop"].every(id => { const r = document.getElementById(id).getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })'), true);
     };
     await compactMonitor();
-    assert.equal(await shownControl(indicator, 'strip-circle'), false);
+    assert.equal(await shownControl(indicator, 'strip-circle'), true);
+    await click(indicator, '#strip-circle');
+    await until(() => script(indicator, 'selectionMode === "editing" && !compact'), 'local crop from compact bar');
+    await click(indicator, '#confirm-selection');
+    assert.equal(await shownControl(indicator, 'crop-read'), true);
+    assert.equal(await shownControl(indicator, 'screen-tutor'), false);
+    assert.equal(await script(indicator, '$("screen-draft").value'), '');
+    if (process.argv.includes('--test-local-ocr')) await exerciseCropCoach();
+    await click(indicator, '#clear-selection');
+    assert.equal(monitoringFrames.length, 0, 'local practice never shares a crop');
+    await compactMonitor();
     assert.equal(await readText(indicator, '#compact-status'), 'On device');
     fixture.focus();
     await script(fixture, `const patch = document.createElement('div');
@@ -2400,7 +2410,7 @@ async function main() {
         'return (red > frame.width * frame.height * .006) === ' + Boolean(width) + '; })()'), 'sample synthetic change ' + width);
     }
     assert.equal(await shownControl(indicator, 'retry-offer'), true);
-    assert.equal(await shownControl(indicator, 'retry-hint'), false);
+    assert.equal(await readText(indicator, '#retry-hint'), 'Review equation area');
     assert.equal(indicator.isFocused(), false, 'local tip did not steal focus');
     assert.equal(monitoringFrames.length, 0);
     assert.equal(await readText(indicator, '#compact'), 'View tip');
@@ -2491,7 +2501,8 @@ async function main() {
     await captureForReview(indicator, 'study-suggested-area.png');
     await click(indicator, '#confirm-selection');
     assert.equal(await script(indicator, 'selectionMode'), 'selected');
-    if (process.argv.includes('--test-local-ocr')) {
+    if (process.argv.includes('--test-local-ocr')) await exerciseCropCoach();
+    async function exerciseCropCoach() {
       await script(indicator, `
         (() => {
           const canvas = preview;

@@ -76,7 +76,12 @@ function makeScreenObservation({ origin, checkPermission, preference, levelPrefe
       });
       const result = await response.json();
       if (lifecycle.aborted) return {};
-      if (!response.ok) return { error: CLOUD_ERRORS.get(result?.error) || 'Screen tutoring is temporarily unavailable.' };
+      if (!response.ok) return {
+        error: CLOUD_ERRORS.get(result?.error) || 'Screen tutoring is temporarily unavailable.',
+        localEquation: !body && result?.local_equation === true &&
+          ((response.status === 404 && result.error === 'feature_unavailable') ||
+           (response.status === 503 && result.error === 'provider_unavailable')),
+      };
       return {
         available: result?.available === true && result.provider === 'groq',
         reply: typeof result?.reply === 'string' && result.reply.length <= 6000 ? result.reply.trim() : '',
@@ -246,7 +251,7 @@ function makeScreenObservation({ origin, checkPermission, preference, levelPrefe
   handler('level', accountPreference(levelPreference));
   handler('read-equation', async (state, image) => {
     const capture = state.activeSource;
-    if (!capture || capture.reading || !state.window.isFocused() || Date.now() - state.checkedAt > 30_000) return '';
+    if (!capture?.equationsAllowed || capture.reading || !state.window.isFocused() || Date.now() - state.checkedAt > 30_000) return '';
     capture.reading = true;
     try {
       const text = await readEquation(image, AbortSignal.any([state.signal, capture.controller.signal]));
@@ -260,7 +265,9 @@ function makeScreenObservation({ origin, checkPermission, preference, levelPrefe
     if (!capture || !state.window.isVisible()) return {};
     if (!capture.id.startsWith('window:')) return { error: 'Choose a window to use screen tutoring. Display monitoring stays on this device.' };
     const result = await cloudRequest(state, capture, capture.controller.signal);
-    return state.activeSource === capture ? result : {};
+    if (state.activeSource !== capture) return {};
+    capture.equationsAllowed = result.available === true || result.localEquation === true;
+    return result;
   });
   handler('cloud-consent', async (state, allowed) => {
     const capture = state.activeSource;

@@ -2380,12 +2380,20 @@ def _monitored_frame_moderate(messages, output=None):
     return classify(messages, output=output, allowed_terms=_approved_safety_terms(), groq_only=True)
 
 
+def _vision_unavailable(status, error):
+    if (request.method == 'GET' and
+            request.headers.get('Origin') == request.host_url.rstrip('/') and
+            _monitored_frame_access() is None):
+        return _monitored_frame_response(status, error=error, local_equation=True)
+    return _monitored_frame_response(status, error=error)
+
+
 def _monitored_frame_gate():
     if os.getenv('PLANI_MONITORED_FRAME_VISION') != '1':
-        return _monitored_frame_response(404, error='feature_unavailable')
+        return _vision_unavailable(404, 'feature_unavailable')
     if (os.getenv('PLANI_MONITORED_FRAME_PROVIDER') != 'groq'
             or os.getenv('PLANI_MONITORED_FRAME_GROQ_RETENTION_APPROVED') != '1'):
-        return _monitored_frame_response(503, error='provider_unavailable')
+        return _vision_unavailable(503, 'provider_unavailable')
     if request.headers.get('Origin') != request.host_url.rstrip('/'):
         return _monitored_frame_response(403, error='same_origin_required')
     return _monitored_frame_access()

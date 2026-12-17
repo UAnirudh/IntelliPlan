@@ -177,6 +177,13 @@ rectangle. Drag a corner or use Shift and an arrow to resize it. **Use this area
 snapshot and shows the exact crop. An empty question gets a step-by-step
 prompt that you can edit. Existing drafts stay intact.
 
+When cloud vision is disabled or its provider is unavailable, eligible
+accounts can still choose **Circle an equation** in a monitored window.
+The server must explicitly confirm eligibility. Unverified accounts, missing
+permission checks and display captures do not get this option. In this mode
+the overlay hides sharing controls and leaves the question draft empty.
+**Review equation area** on a study tip opens an adjustable crop.
+
 For a printed two-step equation like **3x + 12 = 27**, choose **Read equation
 on device**. Windows tries to recognize just the crop in memory. Check the
 numbers and signs, or type the equation if recognition misses it. Choose
@@ -282,7 +289,7 @@ never enables capture or sharing.
 
 While monitoring is active, choose **Compact** to keep a movable strip
 above your work. Drag its status area to reposition it. **Open** restores
-the panel where you moved it. When screen tutoring is available, the
+the panel where you moved it. With local or cloud tutoring available, the
 **Circle a problem** icon opens a local snapshot of the selected window.
 Your draft stays in place and sharing settings stay unchanged. The shortcut
 is hidden while you edit or use a selection. **View tip** appears when a local study tip

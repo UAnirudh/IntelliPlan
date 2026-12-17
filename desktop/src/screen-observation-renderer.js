@@ -178,7 +178,7 @@ function clearSelection(mode = 'live') {
   selectionMode = mode;
   $('selection').hidden = mode === 'live';
   preview.hidden = $('confirm-selection').hidden = mode !== 'editing';
-  $('selection-help').textContent = mode === 'expired' ? 'Snapshot expired. Circle again or choose the live window.' : '';
+  $('selection-help').textContent = mode === 'expired' ? 'Snapshot expired. Circle again or clear the selection.' : '';
 }
 
 function redraw() {
@@ -188,11 +188,11 @@ function redraw() {
   // Keep the canvas stationary while retrying after an incomplete circle.
   if (stroke) return;
   $('selection-help').textContent = bounds && !rect ? 'Choose a smaller area at least 16 pixels wide and high.' :
-    'Circle one problem. Drag corners to refine the shared area. Arrows move it, Shift + arrows resize it.';
+    'Circle one problem. Drag corners to refine the area. Arrows move it, Shift + arrows resize it.';
 }
 
 function beginSelection(initialBounds) {
-  if (!stream || pending || asking || compact || cloudCapability !== 'available') return false;
+  if (!stream || pending || asking || compact || !canSelectProblem()) return false;
   clearSelection('editing');
   clearTip();
 
@@ -277,6 +277,14 @@ $('confirm-selection').addEventListener('click', event => {
   selectionMode = 'selected';
   $('crop-overlay').hidden = false;
   $('confirm-selection').hidden = true;
+
+  if (cloudCapability === 'local') {
+    $('selection-help').textContent = 'Check this crop, then read the equation on this device. It expires two minutes after capture.';
+    controls();
+    $('crop-read').focus();
+    return;
+  }
+
   $('selection-help').textContent = 'Only this frozen area will accompany your question. Expires two minutes after capture.';
   if (!$('screen-draft').value.trim() && !$('screen-context').value.trim()) {
     $('screen-draft').value = 'Guide me through this problem one step at a time. Ask what I have tried, then wait for my answer.';
@@ -303,13 +311,12 @@ const reader = attachLocalReader($('read-reply'), () => $('screen-reply').textCo
   () => !compact && !asking && cloudAllowed && !$('screen-turn').hidden);
 let layoutRequest = 0;
 
-function canCircleFromStrip() {
-  return stream && !pending && !asking && !checkingCloudConsent && cloudCapability === 'available' &&
-    (selectionMode === 'live' || selectionMode === 'expired');
+function canSelectProblem() {
+  return cloudCapability === 'available' || cloudCapability === 'local';
 }
 
 function updateStrip() {
-  $('strip-circle').hidden = !compact || cloudCapability !== 'available' ||
+  $('strip-circle').hidden = !compact || !canSelectProblem() ||
     (selectionMode !== 'live' && selectionMode !== 'expired');
   $('strip-circle').disabled = !canCircleFromStrip() || $('compact').disabled;
   const label = !compact ? 'Compact' : !$('screen-turn').hidden ? 'Reply' : offer.hidden ? 'Open' : 'View tip';
@@ -317,6 +324,11 @@ function updateStrip() {
   const status = asking ? 'Groq request…' :
     checkingCloudConsent ? 'Checking sharing…' : cloudAllowed ? 'Sharing enabled' : 'On device';
   if ($('compact-status').textContent !== status) $('compact-status').textContent = status;
+}
+
+function canCircleFromStrip() {
+  return stream && !pending && !asking && !checkingCloudConsent && canSelectProblem() &&
+    (selectionMode === 'live' || selectionMode === 'expired');
 }
 
 function showLayout(value) {
@@ -647,10 +659,10 @@ function checkForTip(context, now) {
   const plan = retryPlan(cloudAllowed ? tutorStyle.activeGuide() : savedStyle);
   retrySuggestion = { bounds: area, guide: plan.guide, expires: performance.now() + 45_000 };
   $('retry-advice').textContent = plan.tip;
-  $('retry-hint').textContent = plan.label;
+  $('retry-hint').textContent = cloudCapability === 'local' ? 'Review equation area' : plan.label;
   tipCount++;
   nextTipAt = now + 10 * 60_000;
-  $('retry-hint').hidden = cloudCapability !== 'available';
+  $('retry-hint').hidden = !canSelectProblem();
   offer.hidden = false;
   updateStrip();
   tipExpiry = setTimeout(() => {
@@ -670,12 +682,14 @@ $('retry-hint').addEventListener('click', event => {
   const suggestion = retrySuggestion;
   if (!event.isTrusted || !suggestion || offer.hidden || !stream || !tips.checked || asking || document.hidden ||
       compact || pending || checkingCloudConsent || !document.hasFocus() || selectionMode !== 'live' ||
-      cloudCapability !== 'available' || $('screen-draft').value.trim() || $('screen-context').value.trim()) return;
+      !canSelectProblem() || $('screen-draft').value.trim() || $('screen-context').value.trim()) return;
   if (performance.now() >= suggestion.expires) return clearTip();
   if (beginSelection(suggestion.bounds)) {
-    $('screen-guide').value = suggestion.guide;
+    if (cloudCapability === 'available') {
+      $('screen-guide').value = suggestion.guide;
+    }
     controls();
-    insertTutorGuide(event);
+    if (cloudCapability === 'available') insertTutorGuide(event);
     preview.focus();
     preview.scrollIntoView({ block: 'center' });
   }
@@ -801,7 +815,7 @@ function controls() {
     checkingCloudConsent ? 'Checking permission to share…' :
     cloudAllowed ? 'Cloud sharing is on for questions you send.' :
     cloudCapability === 'checking' ? 'Checking screen tutoring availability…' :
-    cloudCapability === 'unavailable' ? 'Monitoring stays on this device.' :
+    cloudCapability === 'unavailable' || cloudCapability === 'local' ? 'Monitoring stays on this device.' :
     'Cloud sharing is off.';
   if ($('cloud-status').textContent !== cloudStatus) $('cloud-status').textContent = cloudStatus;
 }
@@ -889,6 +903,7 @@ function release() {
   cloudAllowed = checkingCloudConsent = asking = false;
   $('cloud-consent').checked = false;
   $('cloud-consent').disabled = false;
+  $('problem-tools').hidden = true;
   $('screen-tutor').hidden = true;
   $('cloud-unavailable').textContent = '';
   $('cloud-unavailable').hidden = true;
@@ -944,8 +959,20 @@ async function showCloudCapability(generation) {
   }
   if (generation !== captureGeneration) return;
   const available = result?.available === true;
-  cloudCapability = available ? 'available' : 'unavailable';
-  $('screen-tutor').hidden = !available;
+
+  if (available) {
+    cloudCapability = 'available';
+  } else if (result?.localEquation === true) {
+    cloudCapability = 'local';
+  } else {
+    cloudCapability = 'unavailable';
+  }
+
+  $('problem-tools').hidden = !canSelectProblem();
+  $('screen-tutor').hidden = cloudCapability !== 'available';
+  $('select-problem').textContent = cloudCapability === 'local' ? 'Circle an equation' : 'Circle a problem';
+  $('clear-selection').textContent = cloudCapability === 'local' ? 'Clear area' : 'Use live window';
+
   $('cloud-unavailable').textContent = available ? '' : result?.error || 'Pause and resume monitoring to check again.';
   $('cloud-unavailable').hidden = available;
   controls();
