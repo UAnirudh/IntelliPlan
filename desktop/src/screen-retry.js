@@ -171,8 +171,8 @@ function subjectCoachingStep(subject, index) {
         prompt: "For 2x + 4 = 10, subtract 4 from both sides to get 2x = 6. Divide both sides by 2 to get x = 3. Which operation would you undo first?"
       },
       {
-        title: "Check your solution",
-        prompt: "Replace the variable with your value. Does the math work out on both sides? Check your final answer."
+        title: "Try one yourself",
+        prompt: "Solve for x, then check that your value makes both sides equal."
       }
     ],
     writing: [
@@ -208,13 +208,13 @@ function subjectCoachingStep(subject, index) {
   return data[subject][index];
 }
 
-function makeGuideScratch(field, counter) {
+function makeGuideScratch(field, counter, stepCount = () => 3) {
   let answers = ["", "", ""];
   let currentIndex = -1;
 
   const summary = () => {
     const count = answers.filter(a => a.trim().length > 0).length;
-    return `Clears on close · ${count} of 3 written`;
+    return `Clears on close · ${count} of ${stepCount()} written`;
   };
 
   const clear = () => {
@@ -254,4 +254,79 @@ function makeGuideScratch(field, counter) {
   };
 }
 
-if (typeof module === 'object') module.exports = { makeRetryDetector, retryBounds, retryPlan, localCoachingStep, subjectCoachingStep, makeGuideScratch };
+function makeEquationPractice(random = Math.random) {
+  let level = 1;
+  let attempts = 0;
+  let lastX = null;
+
+  const generate = () => {
+    let a, b, x;
+    if (level === 1) {
+      a = Math.floor(random() * 3) + 2;
+      b = Math.floor(random() * 8) + 1;
+      x = Math.floor(random() * 7) + 2;
+    } else if (level === 2) {
+      a = Math.floor(random() * 5) + 3;
+      b = -(Math.floor(random() * 10) + 1);
+      x = Math.floor(random() * 10) + 1;
+    } else {
+      a = Math.floor(random() * 7) + 3;
+      b = Math.floor(random() * 21) - 10;
+      if (b === 0) b = 1;
+      x = -(Math.floor(random() * 10) + 1);
+    }
+
+    if (x === lastX) {
+      x = level === 3 ? (x === -1 ? -2 : -1) : (x === 2 ? 3 : 2);
+    }
+    lastX = x;
+
+    const c = a * x + b;
+    const eq = `${a}x ${b >= 0 ? '+' : '-'} ${Math.abs(b)} = ${c}`;
+    return { a, b, x, c, eq };
+  };
+
+  let state = generate();
+
+  return {
+    current: () => ({
+      equation: state.eq,
+      level,
+      solved: Boolean(state.solved)
+    }),
+
+    check: (raw) => {
+      const cleaned = typeof raw === 'string' ? raw.trim().replace(/[\u2013\u2212]/g, '-') : '';
+      if (!/^[+-]?[0-9]+$/.test(cleaned)) {
+        return { correct: false, message: 'Enter a whole number, including a minus sign if needed.' };
+      }
+
+      const val = Number(cleaned);
+      if (val === state.x) {
+        state.solved = true;
+        return {
+          correct: true,
+          message: 'Correct. ' + state.eq.replace('x', ' × (' + state.x + ')')
+        };
+      }
+
+      attempts++;
+      const { a, b, c } = state;
+      if (attempts === 1 && val !== c - b) {
+        const undo = b > 0 ? 'Subtract ' + b + ' from' : 'Add ' + Math.abs(b) + ' to';
+        return { correct: false, message: undo + ' both sides. What does that leave on the right?' };
+      }
+      return { correct: false, message: 'You need ' + a + 'x = ' + (c - b) + '. Divide both sides by ' + a + '.' };
+    },
+
+    next() {
+      if (!state.solved) return;
+
+      level = Math.min(3, Math.max(1, level + (attempts === 0 ? 1 : attempts >= 2 ? -1 : 0)));
+      attempts = 0;
+      state = generate();
+    }
+  };
+}
+
+if (typeof module === 'object') module.exports = { makeRetryDetector, retryBounds, retryPlan, localCoachingStep, subjectCoachingStep, makeGuideScratch, makeEquationPractice };

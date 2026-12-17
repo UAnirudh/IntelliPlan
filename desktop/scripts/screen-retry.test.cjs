@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { makeRetryDetector, retryBounds, retryPlan, localCoachingStep, subjectCoachingStep, makeGuideScratch } = require('../src/screen-retry.js');
+const { makeRetryDetector, retryBounds, retryPlan, localCoachingStep, subjectCoachingStep, makeGuideScratch, makeEquationPractice } = require('../src/screen-retry.js');
 
 test('localCoachingStep returns correct steps for simpler style', () => {
   const step0 = localCoachingStep('simpler', 0);
@@ -197,4 +197,51 @@ test('walkthrough scratch answers follow their step and clear together', () => {
   assert.equal(field.value, '');
   guide.show(1.5);
   assert.equal(field.hidden, true);
+});
+
+test('equation practice basic flow and invalid input handling', () => {
+  const p = makeEquationPractice(() => 0);
+  p.next();
+  assert.deepEqual(p.current(), { equation: '2x + 1 = 5', level: 1, solved: false });
+  assert.strictEqual(p.check('2abc').correct, false);
+  assert.strictEqual(p.check('2.0').correct, false);
+  assert.strictEqual(p.check('2').correct, true);
+  p.next();
+  assert.strictEqual(p.current().level, 2);
+});
+
+test('equation practice unicode handling and progression', () => {
+  const p = makeEquationPractice(() => 0);
+  assert.strictEqual(p.check('2').correct, true);
+  p.next();
+  assert.strictEqual(p.check('1').correct, true);
+  p.next();
+  const previous = p.current().equation;
+  assert.strictEqual(p.check('−1').correct, true); // Unicode minus
+  p.next();
+  assert.strictEqual(p.current().level, 3);
+  assert.notEqual(p.current().equation, previous);
+});
+
+test('equation practice incorrect attempts and level regression', () => {
+  const p = makeEquationPractice(() => 0);
+  assert.strictEqual(p.check('2').correct, true);
+  p.next();
+  assert.strictEqual(p.check('99').correct, false);
+  assert.strictEqual(p.check('88').correct, false);
+  assert.strictEqual(p.check('1').correct, true);
+  p.next();
+  assert.strictEqual(p.current().level, 1);
+});
+
+test('equation hints target the operation still needed and do not advance early', () => {
+  const p = makeEquationPractice(() => 0);
+  assert.match(p.check('4').message, /Divide both sides by 2/);
+  p.next();
+  assert.equal(p.current().solved, false);
+  assert.match(p.check('2').message, /2 × .2. \+ 1 = 5/);
+  p.next();
+  assert.equal(p.current().level, 1);
+  assert.match(p.check('0').message, /Subtract 1/);
+  assert.match(p.check('0').message, /2x = 6/);
 });

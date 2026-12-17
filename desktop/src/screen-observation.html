@@ -46,6 +46,13 @@
       <p id="retry-progress" class="muted" hidden></p>
       <h2 id="retry-title" role="status">Want to check that step?</h2>
       <p id="retry-advice" aria-live="polite"></p>
+      <section id="equation-panel" aria-label="Equation practice" hidden>
+        <strong id="equation-prompt"></strong>
+        <small class="muted" id="equation-level"></small>
+        <label>x = <input id="equation-input" type="text" autocomplete="off" maxlength="12" aria-label="Value of x" aria-describedby="equation-prompt equation-result"></label>
+        <button type="button" id="equation-check">Check</button>
+        <p id="equation-result" role="status"></p>
+      </section>
       <textarea id="guide-scratch" rows="2" maxlength="500" autocomplete="off" spellcheck="false" aria-label="Optional reasoning for this step" aria-describedby="guide-count" hidden></textarea>
       <small id="guide-count" class="muted" hidden></small>
       <div class="actions">

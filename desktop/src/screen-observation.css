@@ -115,6 +115,24 @@ select { max-width: 100%; min-width: 0; }
 #guide-open { justify-self: start; background: var(--tint); color: var(--accent); font-weight: 600; }
 main:has(#retry-offer:not([hidden])) #guide-open { display: none; }
 #guide-subject { width: 100%; margin-bottom: 4px; }
+#equation-panel {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px; align-items: center; padding: 12px;
+  border-radius: 12px; background: var(--surface);
+}
+#equation-prompt { font-size: 1.32rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+#equation-panel label { display: flex; align-items: center; gap: 8px; }
+#equation-input {
+  width: 5em; min-width: 0; padding: 6px; font: inherit; text-align: center;
+  background: var(--inset); border: 1px solid var(--border); border-radius: 8px; color: var(--ink);
+}
+#equation-input:focus-visible { outline: 2px solid var(--accent); }
+#equation-result { grid-column: 1 / -1; }
+#equation-result:empty { display: none; }
+#retry-offer:has(#equation-panel:not([hidden])) #retry-coach {
+  background: var(--surface); color: var(--ink);
+}
+#retry-offer #equation-check { background: var(--accent); color: var(--on-accent); }
 #guide-scratch { min-width: 0; resize: vertical; line-height: 1.4; }
 #guide-read { margin-left: auto; }
 #retry-title { font-size: 1.06rem; color: var(--accent); margin: 0; }

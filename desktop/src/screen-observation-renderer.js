@@ -228,13 +228,96 @@ async function changeLayout(event, circle) {
   if (document.hasFocus() && stream) $('compact').focus({ preventScroll: true });
 }
 
+function setupEquationPractice() {
+  let game = null;
+  const panel = $('equation-panel');
+  const input = $('equation-input');
+  const promptEl = $('equation-prompt');
+  const result = $('equation-result');
+  const checkBtn = $('equation-check');
+  const levelEl = $('equation-level');
+
+  function render() {
+    if (!game) return;
+    const { equation, level } = game.current();
+
+    promptEl.textContent = equation;
+    levelEl.textContent = `Level ${level}`;
+    result.textContent = '';
+
+    input.value = '';
+    input.readOnly = false;
+    checkBtn.textContent = 'Check';
+  }
+
+  function act(event) {
+    if (!game || panel.hidden || !canCoach(event)) return;
+
+    guideReader.stop();
+    const current = game.current();
+
+    if (current.solved) {
+      game.next();
+      render();
+      input.focus();
+      return;
+    }
+
+    const { correct, message } = game.check(input.value);
+    result.textContent = message;
+
+    if (correct) {
+      input.readOnly = true;
+      checkBtn.textContent = 'Next problem';
+      checkBtn.focus();
+    } else {
+      input.focus();
+      input.select();
+    }
+  }
+
+  checkBtn.addEventListener('click', act);
+
+  input.addEventListener('keydown', event => {
+    if (event.repeat || event.isComposing) return;
+
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      act(event);
+    }
+  });
+
+  return {
+    show() {
+      if (!game) {
+        game = makeEquationPractice();
+        render();
+      }
+      panel.hidden = false;
+    },
+    hide() {
+      panel.hidden = true;
+    },
+    clear() {
+      panel.hidden = true;
+      game = null;
+      input.value = '';
+      result.textContent = '';
+      promptEl.textContent = '';
+      levelEl.textContent = '';
+    }
+  };
+}
+
+const equations = setupEquationPractice();
 let coachIndex = -1;
 let coachGuide;
 let manualGuide = false;
 const subject = $('guide-subject');
-const guideScratch = makeGuideScratch($('guide-scratch'), $('guide-count'));
+const guideScratch = makeGuideScratch($('guide-scratch'), $('guide-count'), () => subject.value === 'math' ? 2 : 3);
 const guideReader = attachLocalReader($('guide-read'),
-  () => coachIndex < 0 ? '' : $('retry-title').textContent + '. ' + $('retry-advice').textContent,
+  () => coachIndex < 0 ? '' : $('retry-title').textContent + '. ' + $('retry-advice').textContent +
+    ($('equation-panel').hidden ? '' : ' ' + $('equation-prompt').textContent + '. ' + $('equation-result').textContent),
   () => coachIndex >= 0 && !compact && !offer.hidden && !pending && !asking);
 
 $('guide-open').addEventListener('click', event => {
@@ -254,6 +337,7 @@ $('guide-open').addEventListener('click', event => {
 
 subject.addEventListener('change', event => {
   if (coachIndex < 0 || !canCoach(event)) return;
+  equations.clear();
   guideScratch.clear();
   coachIndex = 0;
   renderCoachingStep();
@@ -262,6 +346,7 @@ subject.addEventListener('change', event => {
 
 function resetCoaching() {
   coachIndex = -1;
+  equations.clear();
   guideScratch.clear();
   guideReader.stop();
   guideReader.update();
@@ -278,7 +363,14 @@ function resetCoaching() {
 function renderCoachingStep() {
   guideReader.stop();
   subject.hidden = false;
-  guideScratch.show(coachIndex);
+  const practice = coachIndex === 2 && subject.value === 'math';
+  if (practice) {
+    equations.show();
+    $('guide-scratch').hidden = $('guide-count').hidden = true;
+  } else {
+    equations.hide();
+    guideScratch.show(coachIndex);
+  }
   const stepData = subjectCoachingStep(subject.value, coachIndex) || localCoachingStep(coachGuide, coachIndex);
   $('retry-title').textContent = stepData.title;
   $('retry-advice').textContent = stepData.prompt;
@@ -287,7 +379,7 @@ function renderCoachingStep() {
   $('retry-back').hidden = coachIndex === 0;
   $('retry-coach').textContent = coachIndex === 2 ? 'Done' : 'Next';
   guideReader.update();
-  $('retry-coach').focus({ preventScroll: true });
+  $(practice ? 'equation-input' : 'retry-coach').focus({ preventScroll: true });
 }
 
 function canCoach(event) {

@@ -283,9 +283,17 @@ or submit your draft. **Pause** releases the source and restores the panel.
 
 In Screen Monitoring, choose **Walk me through a problem** even when
 monitoring is off. Pick a general self-check, an equation, a writing claim
-or a reading exercise. These three-step guides use built-in examples.
-They do not inspect your screen or grade your responses. **Read aloud**
-uses an installed local voice when available and reads only the prompt.
+or a reading exercise. These three-step guides use built-in examples
+and work without reading your screen. **Read aloud** uses an installed
+local voice when available. It skips your private scratch answers.
+
+The final equation step generates a two-step equation on this device.
+Enter an integer and choose **Check**. Hints guide you through undoing
+the constant and isolating x. A correct answer shows the substitution.
+**Next problem** increases difficulty after a first-try solution and eases
+it after two or more misses. The three levels include subtraction and
+negative solutions. Difficulty resets when the walkthrough closes.
+Freeform writing and reading responses are ungraded.
 Use **Back** and **Next** to revisit your optional scratch answers. Switching
 guides or closing the walkthrough clears them. Opening a guide leaves
 screen capture, tips and cloud sharing settings unchanged.
