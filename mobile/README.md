@@ -310,8 +310,12 @@ themselves; Expo packages are dependency parents/tooling and may contribute
 unrelated safe runtime helpers to the app bundle. A pass
 means those package source paths were not present in the exported Metro
 JavaScript; it does not replace native artifact review, dependency auditing,
-or the store preflights. Re-run the dependency audit and review/remove the
-temporary allowlist when Expo publishes SDK-compatible fixes.
+or the store preflights.
+
+The mobile dependency audit requires a review date when the allowlist contains
+exceptions. The `react-native-svg` override selects a `css-select` release whose
+dependency range includes patched `css-what` 8.1.0. Revisit the override when an
+Expo-compatible `react-native-svg` release depends on the patched chain.
 
 The production Android submit profile selects the Play production track but
 leaves the release in draft. After upload, complete the store listing and

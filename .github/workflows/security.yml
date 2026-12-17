@@ -29,9 +29,8 @@ jobs:
           cache-dependency-path: |
             mobile/package-lock.json
             desktop/package-lock.json
-      # The exact temporary Expo SDK 58 toolchain findings are documented in
-      # mobile/security-audit-allowlist.json. Unknown advisories and any
-      # non-moderate findings fail this gate.
+      # Each dependency exception requires a review date. Unknown advisories
+      # and findings outside the reviewed moderate entries fail this gate.
       - name: Audit mobile dependencies against the reviewed allowlist
         working-directory: mobile
         run: node scripts/audit-mobile-dependencies.mjs

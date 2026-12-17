@@ -1,8 +1,5 @@
 {
-  "reviewedAt": "2026-11-05",
-  "reviewBy": "2026-12-05",
-  "upstreamAssessment": "The Expo build-tool dependency overrides now resolve glob and minimatch to patched versions, and npm audit reports no current findings. Keep the dependency audit in CI and re-check the store-bound native artifact during EAS release preflight.",
-  "upstreamIssue": "https://github.com/expo/expo/issues/52735",
+  "upstreamAssessment": "The scoped react-native-svg override resolves css-select 7 and patched css-what 8.1.0. The mobile lockfile audit reports no findings.",
   "packages": {},
   "acceptedAdvisories": {}
 }
