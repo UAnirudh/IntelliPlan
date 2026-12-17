@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { makeRetryDetector, retryBounds, retryPlan, localCoachingStep } = require('../src/screen-retry.js');
+const { makeRetryDetector, retryBounds, retryPlan, localCoachingStep, subjectCoachingStep, makeGuideScratch } = require('../src/screen-retry.js');
 
 test('localCoachingStep returns correct steps for simpler style', () => {
   const step0 = localCoachingStep('simpler', 0);
@@ -143,4 +143,58 @@ test('unrelated screen changes, repeated blinking, and stale comparisons do not 
     feed(second, now);
     feed(base, now + 2000);
   }
+});
+
+test('subject guides have nine distinct steps and reject invalid selections', () => {
+  const prompts = new Set();
+  for (const sub of ['math', 'writing', 'reading']) {
+    for (const i of [0, 1, 2]) {
+      const result = subjectCoachingStep(sub, i);
+      assert.ok(result !== null, `Failed for ${sub} at ${i}`);
+      assert.strictEqual(typeof result.title, 'string');
+      assert.strictEqual(typeof result.prompt, 'string');
+      assert.ok(result.title.length > 0, 'Title should not be empty');
+      assert.ok(result.prompt.length > 0, 'Prompt should not be empty');
+      assert.ok(result.prompt.length < 160, 'Prompt too long');
+      prompts.add(result.prompt);
+    }
+  }
+  assert.equal(prompts.size, 9);
+  assert.strictEqual(subjectCoachingStep('science', 0), null);
+  assert.strictEqual(subjectCoachingStep('', 0), null);
+  assert.strictEqual(subjectCoachingStep(null, 0), null);
+  assert.strictEqual(subjectCoachingStep('math', -1), null);
+  assert.strictEqual(subjectCoachingStep('math', 3), null);
+  assert.strictEqual(subjectCoachingStep('math', 1.5), null);
+  assert.strictEqual(subjectCoachingStep('__proto__', 0), null);
+  assert.strictEqual(subjectCoachingStep('constructor', 0), null);
+});
+
+test('walkthrough scratch answers follow their step and clear together', () => {
+  const field = { value: '', hidden: true, addEventListener(name, fn) { this[name] = fn; } };
+  const counter = {};
+  const guide = makeGuideScratch(field, counter);
+  guide.show(0);
+  field.value = '  Answer 1  ';
+  field.input();
+  assert.strictEqual(guide.summary(), 'Clears on close · 1 of 3 written');
+
+  guide.show(1);
+  field.value = 'Answer 2';
+  field.input();
+  assert.strictEqual(guide.summary(), 'Clears on close · 2 of 3 written');
+
+  guide.show(2);
+  field.value = '   '; // Empty/Whitespace
+  field.input();
+  assert.strictEqual(guide.summary(), 'Clears on close · 2 of 3 written');
+  guide.show(0);
+  assert.equal(field.value, '  Answer 1  ');
+  guide.clear();
+  assert.equal(field.hidden, true);
+  assert.equal(counter.hidden, true);
+  guide.show(1);
+  assert.equal(field.value, '');
+  guide.show(1.5);
+  assert.equal(field.hidden, true);
 });

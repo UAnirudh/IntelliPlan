@@ -112,6 +112,11 @@ select { max-width: 100%; min-width: 0; }
   border: 1px solid var(--line);
   border-radius: 14px;
 }
+#guide-open { justify-self: start; background: var(--tint); color: var(--accent); font-weight: 600; }
+main:has(#retry-offer:not([hidden])) #guide-open { display: none; }
+#guide-subject { width: 100%; margin-bottom: 4px; }
+#guide-scratch { min-width: 0; resize: vertical; line-height: 1.4; }
+#guide-read { margin-left: auto; }
 #retry-title { font-size: 1.06rem; color: var(--accent); margin: 0; }
 #retry-offer button { border-radius: 10px; font-weight: 600; }
 #retry-coach { color: var(--on-accent); background: var(--accent); }

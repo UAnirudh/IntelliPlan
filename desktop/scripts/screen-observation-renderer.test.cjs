@@ -60,7 +60,7 @@ async function fixture(overrides) {
       },
     },
     Option: class {},
-    makeRetryDetector: require('../src/screen-retry').makeRetryDetector,
+    ...require('../src/screen-retry'),
     attachLocalReader: () => ({ update() {}, stop() {} }),
     clearTimeout, setTimeout,
     composeScreenTutorQuestion,

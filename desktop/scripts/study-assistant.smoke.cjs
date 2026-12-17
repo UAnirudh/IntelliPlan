@@ -471,25 +471,26 @@ function shownControl(window, id) {
   return script(window, '!document.getElementById(' + JSON.stringify(id) + ').hidden');
 }
 
-async function checkLocalReader(panel, expected) {
+async function checkLocalReader(panel, expected, id = 'read-reply') {
   if (!process.argv.includes('--test-local-speech')) return;
-  await until(() => shownControl(panel, 'read-reply'), 'installed local voice');
+  await until(() => shownControl(panel, id), 'installed local voice');
   await script(panel, `(() => {
-    const speak = speechSynthesis.speak.bind(speechSynthesis);
+    const speak = window.nativeSpeak ??= speechSynthesis.speak.bind(speechSynthesis);
     window.played = [];
     speechSynthesis.speak = utterance => {
       window.played.push({ local: utterance.voice?.localService, text: utterance.text });
       utterance.volume = 0;
       speak(utterance);
     };
-    document.querySelector('#read-reply').click();
+    document.getElementById('${id}').click();
   })()`);
   assert.deepEqual(await script(panel, 'window.played'), []);
-  await click(panel, '#read-reply');
-  await until(() => script(panel, 'document.querySelector("#read-reply").dataset.playback === "speaking"'), 'local speech started');
+  await click(panel, '#' + id);
+  await until(() => script(panel, 'document.getElementById("' + id + '").dataset.playback === "speaking"'), 'local speech started');
   assert.deepEqual(await script(panel, 'window.played'), [{ local: true, text: expected }]);
-  await click(panel, '#read-reply');
-  await until(() => script(panel, 'document.querySelector("#read-reply").dataset.playback === "idle"'), 'local speech stopped');
+  await click(panel, '#' + id);
+  await until(() => script(panel, 'document.getElementById("' + id + '").dataset.playback === "idle"'), 'local speech stopped');
+  await script(panel, 'speechSynthesis.speak = window.nativeSpeak; true');
   console.log('PASS installed local speech start and stop on synthetic reply at zero volume');
 }
 
@@ -2255,6 +2256,32 @@ async function main() {
     await until(async () => /unavailable for this account/.test(await readText(indicator, '#message')),
       'server policy denies capture before source listing');
     assert.equal(await script(indicator, 'Boolean(stream)'), false);
+    if (process.argv.includes('--local-coach')) {
+      await click(indicator, '#guide-open');
+      await until(() => shownControl(indicator, 'guide-subject'), 'local walkthrough before capture');
+      await click(indicator, '#guide-subject');
+      indicator.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' });
+      indicator.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Down' });
+      indicator.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+      indicator.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+      await until(async () => (await readText(indicator, '#retry-title')) === 'Identify the goal', 'equation guide');
+      await click(indicator, '#retry-coach');
+      await click(indicator, '#guide-scratch');
+      await indicator.webContents.insertText('Subtract four');
+      await click(indicator, '#retry-back');
+      assert.equal(await script(indicator, '$("guide-scratch").value'), '');
+      await click(indicator, '#retry-coach');
+      assert.equal(await script(indicator, '$("guide-scratch").value'), 'Subtract four');
+      const example = await readText(indicator, '#retry-advice');
+      assert.match(example, /2x/);
+      await checkLocalReader(indicator, (await readText(indicator, '#retry-title')) + '. ' + example, 'guide-read');
+      await script(indicator, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await captureForReview(indicator, 'guide-math.png');
+      await click(indicator, '#retry-dismiss');
+      assert.equal(await script(indicator, '$("guide-scratch").value'), '');
+      assert.equal(await script(indicator, '!stream && !tips.checked && !cloudAllowed && offer.hidden'), true);
+      assert.equal(monitoringFrames.length, 0);
+    }
     monitoringAllowed = true;
     await click(indicator, '#refresh');
     const selectFixture = monitor => until(() => script(monitor, '(() => {' +

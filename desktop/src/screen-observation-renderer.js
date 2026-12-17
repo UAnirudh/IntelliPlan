@@ -184,7 +184,9 @@ function updateStrip() {
 
 function showLayout(value) {
   reader.stop();
+  guideReader.stop();
   compact = value;
+  guideReader.update();
   reader.update();
   document.body.classList.toggle('strip', value);
   $('monitor-body').hidden = value;
@@ -228,9 +230,45 @@ async function changeLayout(event, circle) {
 
 let coachIndex = -1;
 let coachGuide;
+let manualGuide = false;
+const subject = $('guide-subject');
+const guideScratch = makeGuideScratch($('guide-scratch'), $('guide-count'));
+const guideReader = attachLocalReader($('guide-read'),
+  () => coachIndex < 0 ? '' : $('retry-title').textContent + '. ' + $('retry-advice').textContent,
+  () => coachIndex >= 0 && !compact && !offer.hidden && !pending && !asking);
+
+$('guide-open').addEventListener('click', event => {
+  if (!event.isTrusted || compact || pending || asking || !offer.hidden ||
+      document.hidden || !document.hasFocus() || $('guide-open').disabled) return;
+  clearTip();
+  manualGuide = true;
+  coachGuide = retryPlan(cloudAllowed ? tutorStyle.activeGuide() : savedStyle).guide;
+  coachIndex = 0;
+  $('retry-hint').hidden = true;
+  $('retry-dismiss').textContent = 'Close guide';
+  offer.hidden = false;
+  renderCoachingStep();
+  subject.focus();
+  updateStrip();
+});
+
+subject.addEventListener('change', event => {
+  if (coachIndex < 0 || !canCoach(event)) return;
+  guideScratch.clear();
+  coachIndex = 0;
+  renderCoachingStep();
+  subject.focus();
+});
 
 function resetCoaching() {
   coachIndex = -1;
+  guideScratch.clear();
+  guideReader.stop();
+  guideReader.update();
+  manualGuide = false;
+  subject.hidden = true;
+  subject.value = '';
+  $('retry-dismiss').textContent = 'Turn tips off';
   coachGuide = null;
   $('retry-title').textContent = 'Want to check that step?';
   $('retry-coach').textContent = 'Walk me through it';
@@ -238,18 +276,22 @@ function resetCoaching() {
 }
 
 function renderCoachingStep() {
-  const stepData = localCoachingStep(coachGuide, coachIndex);
+  guideReader.stop();
+  subject.hidden = false;
+  guideScratch.show(coachIndex);
+  const stepData = subjectCoachingStep(subject.value, coachIndex) || localCoachingStep(coachGuide, coachIndex);
   $('retry-title').textContent = stepData.title;
   $('retry-advice').textContent = stepData.prompt;
   $('retry-progress').textContent = 'Step ' + (coachIndex + 1) + ' of 3 · On device';
   $('retry-progress').hidden = false;
   $('retry-back').hidden = coachIndex === 0;
   $('retry-coach').textContent = coachIndex === 2 ? 'Done' : 'Next';
+  guideReader.update();
   $('retry-coach').focus({ preventScroll: true });
 }
 
 function canCoach(event) {
-  return event.isTrusted && !offer.hidden && !compact && tips.checked && stream && !pending &&
+  return event.isTrusted && !offer.hidden && !compact && (manualGuide || (tips.checked && stream)) && !pending &&
     !asking && !document.hidden && document.hasFocus() && selectionMode === 'live';
 }
 
@@ -263,8 +305,9 @@ $('retry-coach').addEventListener('click', event => {
     $('retry-hint').hidden = true;
   }
   if (coachIndex === 2) {
+    const target = manualGuide ? $('guide-open') : tips;
     clearTip();
-    tips.focus();
+    target.focus();
     return;
   }
   coachIndex++;
@@ -287,6 +330,7 @@ function clearTip() {
 }
 
 function checkForTip(context, now) {
+  if (manualGuide) return;
   if (selectionMode !== 'live' || !tips.checked || !stream || pending || document.hidden || asking || checkingCloudConsent ||
       $('screen-draft').value.trim() || $('screen-context').value.trim() || !$('screen-reply').hidden) {
     clearTip();
@@ -314,9 +358,10 @@ function checkForTip(context, now) {
 tips.addEventListener('change', () => clearTip());
 $('retry-dismiss').addEventListener('click', event => {
   if (!event.isTrusted || offer.hidden) return;
-  tips.checked = false;
+  const target = manualGuide ? $('guide-open') : tips;
+  if (!manualGuide) tips.checked = false;
   clearTip();
-  tips.focus();
+  target.focus();
 });
 $('retry-hint').addEventListener('click', event => {
   const suggestion = retrySuggestion;
@@ -423,7 +468,8 @@ function controls() {
     'Review your step and the earlier explanation before sending.';
   $('compact').hidden = $('retry-settings').hidden = pending || !capturing;
   updateStrip();
-  if (asking || $('screen-draft').value.trim() || $('screen-context').value.trim()) clearTip();
+  $('guide-open').disabled = pending || asking || occupied || !$('screen-reply').hidden || selectionMode !== 'live';
+  if (asking || occupied) clearTip();
   const draft = $('screen-draft').value;
   $('topic-tools').hidden = !cloudAllowed;
   $('add-topic').disabled = asking || loadingTopic || !cloudAllowed;
@@ -773,6 +819,7 @@ async function loadSources() {
 
 async function start() {
   if ($('start').disabled || document.hidden) return;
+  clearTip();
   const generation = ++captureGeneration;
   pending = true;
   title('Starting screen monitoring…');

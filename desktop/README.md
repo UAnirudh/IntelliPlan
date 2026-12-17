@@ -279,6 +279,17 @@ or a frame request is in progress. Switching layouts does not grant consent
 or submit your draft. **Pause** releases the source and restores the panel.
 **Stop** closes monitoring.
 
+### Guided practice on Windows
+
+In Screen Monitoring, choose **Walk me through a problem** even when
+monitoring is off. Pick a general self-check, an equation, a writing claim
+or a reading exercise. These three-step guides use built-in examples.
+They do not inspect your screen or grade your responses. **Read aloud**
+uses an installed local voice when available and reads only the prompt.
+Use **Back** and **Next** to revisit your optional scratch answers. Switching
+guides or closing the walkthrough clears them. Opening a guide leaves
+screen capture, tips and cloud sharing settings unchanged.
+
 ### Local screen tips on Windows
 
 Open screen monitoring, choose one window or display, then start monitoring.

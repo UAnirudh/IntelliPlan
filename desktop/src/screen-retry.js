@@ -158,4 +158,100 @@ function localCoachingStep(style, index) {
   return (style === 'simpler' || style === 'practice' ? steps[style] : steps.hint)[index];
 }
 
-if (typeof module === 'object') module.exports = { makeRetryDetector, retryBounds, retryPlan, localCoachingStep };
+function subjectCoachingStep(subject, index) {
+  if (!Number.isInteger(index) || index < 0 || index > 2 || !['math', 'writing', 'reading'].includes(subject)) return null;
+  const data = {
+    math: [
+      {
+        title: "Identify the goal",
+        prompt: "Which variable are you solving for? Trace the operations applied to it, in order."
+      },
+      {
+        title: "Undo one step",
+        prompt: "For 2x + 4 = 10, subtract 4 from both sides to get 2x = 6. Divide both sides by 2 to get x = 3. Which operation would you undo first?"
+      },
+      {
+        title: "Check your solution",
+        prompt: "Replace the variable with your value. Does the math work out on both sides? Check your final answer."
+      }
+    ],
+    writing: [
+      {
+        title: "State your claim",
+        prompt: "What is the main point you want to prove? Write one clear sentence that tells the reader your big idea."
+      },
+      {
+        title: "Find your evidence",
+        prompt: "To argue that a character is brave, quote the moment they act despite feeling afraid. Which line supports your claim?"
+      },
+      {
+        title: "Explain the link",
+        prompt: "How does your evidence prove your claim? Explain the connection in your own words to help the reader understand."
+      }
+    ],
+    reading: [
+      {
+        title: "Find the main idea",
+        prompt: "What is the big picture of this passage? Try to summarize the whole thing in just a few words."
+      },
+      {
+        title: "Spot a detail",
+        prompt: "If the author argues that trees cool cities, a lower temperature on shaded streets supports that idea. What detail supports yours?"
+      },
+      {
+        title: "Explain the connection",
+        prompt: "How does that specific detail help explain the main idea? Tell me why that piece of information matters."
+      }
+    ]
+  };
+
+  return data[subject][index];
+}
+
+function makeGuideScratch(field, counter) {
+  let answers = ["", "", ""];
+  let currentIndex = -1;
+
+  const summary = () => {
+    const count = answers.filter(a => a.trim().length > 0).length;
+    return `Clears on close · ${count} of 3 written`;
+  };
+
+  const clear = () => {
+    answers = ["", "", ""];
+    field.value = "";
+    field.hidden = true;
+    counter.hidden = true;
+    counter.textContent = '';
+    currentIndex = -1;
+  };
+
+  const show = (index) => {
+    if (!Number.isInteger(index) || index < 0 || index > 2) {
+      clear();
+      return;
+    }
+
+    currentIndex = index;
+    field.hidden = false;
+    field.placeholder = `Your thinking for step ${index + 1} (optional)`;
+    field.value = answers[index];
+    counter.hidden = false;
+    counter.textContent = summary();
+  };
+
+  field.addEventListener('input', () => {
+    if (currentIndex >= 0 && currentIndex <= 2) {
+      answers[currentIndex] = field.value.slice(0, 500);
+      counter.textContent = summary();
+    }
+  });
+
+  return {
+    show,
+    clear,
+    summary
+  };
+}
+
+if (typeof module === 'object') module.exports = { makeRetryDetector, retryBounds, retryPlan, localCoachingStep, subjectCoachingStep, makeGuideScratch };

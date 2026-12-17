@@ -35,13 +35,23 @@
     <span id="cloud-status" role="status">Cloud sharing is off.</span>
   </header>
   <main id="monitor-body">
+    <button type="button" id="guide-open" aria-controls="retry-offer">Walk me through a problem</button>
     <section id="retry-offer" aria-labelledby="retry-title" hidden>
+      <select id="guide-subject" aria-label="Choose a walkthrough" hidden>
+        <option value="">General self-check</option>
+        <option value="math">Solve an equation</option>
+        <option value="writing">Support a claim</option>
+        <option value="reading">Find the main idea</option>
+      </select>
       <p id="retry-progress" class="muted" hidden></p>
       <h2 id="retry-title" role="status">Want to check that step?</h2>
       <p id="retry-advice" aria-live="polite"></p>
+      <textarea id="guide-scratch" rows="2" maxlength="500" autocomplete="off" spellcheck="false" aria-label="Optional reasoning for this step" aria-describedby="guide-count" hidden></textarea>
+      <small id="guide-count" class="muted" hidden></small>
       <div class="actions">
         <button type="button" id="retry-back" hidden>Back</button>
         <button type="button" id="retry-coach">Walk me through it</button>
+        <button type="button" id="guide-read" hidden>Read aloud</button>
         <button type="button" id="retry-hint" hidden>Draft a hint request</button>
         <button type="button" id="retry-dismiss">Turn tips off</button>
       </div>
