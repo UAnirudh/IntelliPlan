@@ -481,17 +481,19 @@ def test_all_day_edit_preserves_calendar_zone_across_dst(monkeypatch):
     assert writes[0]["headers"]["If-Match"] == 'W/"v1"'
 
 
+# Use past transitions so updates to Cuba's future clock rules cannot
+# move the gap or fold away from the dates the fixture exercises.
 @pytest.mark.parametrize("start,end", [
-    ("2027-03-13", "2027-03-14"),
-    ("2027-03-14", "2027-03-15"),
-    ("2027-11-06", "2027-11-07"),
-    ("2027-11-07", "2027-11-08"),
+    ("2024-03-09", "2024-03-10"),
+    ("2024-03-10", "2024-03-11"),
+    ("2024-11-02", "2024-11-03"),
+    ("2024-11-03", "2024-11-04"),
 ])
 def test_all_day_edit_rejects_missing_or_ambiguous_midnight(monkeypatch, start, end):
     event = {"id": "e", "@odata.etag": "v", "type": "occurrence", "isAllDay": True,
              "originalStartTimeZone": "America/Havana", "originalEndTimeZone": "America/Havana",
-             "start": {"dateTime": "2027-03-11T05:00:00", "timeZone": "UTC"},
-             "end": {"dateTime": "2027-03-12T05:00:00", "timeZone": "UTC"}}
+             "start": {"dateTime": "2024-03-07T05:00:00", "timeZone": "UTC"},
+             "end": {"dateTime": "2024-03-08T05:00:00", "timeZone": "UTC"}}
     monkeypatch.setattr(editor.graph, "graph_get", lambda *args: event)
     monkeypatch.setattr(editor.requests, "patch", lambda *args, **kwargs: pytest.fail("unexpected write"))
 

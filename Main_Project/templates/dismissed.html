@@ -39,6 +39,7 @@ fetch('/dismissed/data')
       empty.classList.add('visible');
       return;
     }
+    empty.classList.remove('visible');
     data.forEach((a, i) => {
       const priority = (a.priority || 'low').toLowerCase();
       const card = document.createElement('div');
@@ -56,20 +57,25 @@ fetch('/dismissed/data')
         </div>
         <span class="priority-badge ${priority}">${a.priority || '-'}</span>
         <button class="dismiss-btn" style="border-color:var(--accent);background:var(--accent-soft);color:var(--accent);"
-          onclick="restore('${a.title.replace(/'/g, "\\'")}', this)">↩ Restore</button>
+          type="button">↩ Restore</button>
       `;
+      const restoreButton = card.querySelector('.dismiss-btn');
+      restoreButton.addEventListener('click', () => restore(a.title, restoreButton));
       list.appendChild(card);
     });
   });
 
-function restore(title, btn) {
-  fetch('/restore', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ title })
-  }).then(() => {
-    btn.closest('.assignment-card').style.opacity = '0';
-    setTimeout(() => btn.closest('.assignment-card').remove(), 300);
-  });
+async function restore(title, button) {
+  button.disabled = true;
+  try {
+    await IP.request('/restore', { method: 'POST', body: { title } });
+  } catch (error) {
+    button.disabled = false;
+    IP.alert(error.message || 'Could not restore the assignment. Try again.');
+    return;
+  }
+  const list = document.getElementById('dismissedList');
+  button.closest('.assignment-card').remove();
+  document.getElementById('emptyState').classList.toggle('visible', !list.childElementCount);
 }
 {% endblock %}

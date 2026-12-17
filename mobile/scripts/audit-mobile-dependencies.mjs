@@ -56,13 +56,17 @@ export function evaluateMobileAudit({ audit, lock, allowlist, now = new Date() }
     return { ok: false, errors: ["npm audit returned an incomplete report."], advisoryIds: [] };
   }
 
-  if (!allowlist?.packages || !allowlist?.acceptedAdvisories || !allowlist?.reviewBy) {
+  if (!allowlist?.packages || !allowlist?.acceptedAdvisories) {
     return { ok: false, errors: ["The mobile dependency allowlist is incomplete."], advisoryIds: [] };
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(allowlist.reviewBy)) {
-    errors.push("The allowlist reviewBy date is invalid.");
-  } else if (now.toISOString().slice(0, 10) > allowlist.reviewBy) {
-    errors.push(`The mobile dependency allowlist expired on ${allowlist.reviewBy}; review upstream status.`);
+  const hasExceptions = Object.keys(allowlist.packages).length > 0
+    || Object.keys(allowlist.acceptedAdvisories).length > 0;
+  if (hasExceptions) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(allowlist.reviewBy)) {
+      errors.push("The allowlist reviewBy date is missing or invalid.");
+    } else if (now.toISOString().slice(0, 10) > allowlist.reviewBy) {
+      errors.push(`The mobile dependency allowlist expired on ${allowlist.reviewBy}; review upstream status.`);
+    }
   }
 
   const packageEntries = Object.entries(vulnerabilities);
@@ -145,10 +149,7 @@ export function evaluateMobileAudit({ audit, lock, allowlist, now = new Date() }
 
 export function formatMobileAuditSuccess(verdict, reviewBy) {
   if (verdict.vulnerablePackages.length === 0) {
-    return [
-      "Mobile dependency audit passed: npm audit found no vulnerabilities.",
-      `Review by ${reviewBy}.`,
-    ];
+    return ["Mobile dependency audit passed: npm audit found no vulnerabilities."];
   }
   return [
     `Mobile audit passed with reviewed moderate advisories only: ${verdict.advisoryIds.join(", ")}.`,

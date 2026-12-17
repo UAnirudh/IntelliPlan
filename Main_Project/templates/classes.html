@@ -732,7 +732,7 @@ function renderCards(assignments) {
     card.className = `assignment-card ${priority}`;
     card.style.animationDelay = `${i * 0.07}s`;
     card.onclick = (e) => {
-      if (!e.target.classList.contains('dismiss-btn')) openAssignmentModal(a);
+      if (!e.target.closest('.dismiss-btn')) openAssignmentModal(a);
     };
     card.innerHTML = `
       <div class="rank-bubble">#${i + 1}</div>
@@ -746,8 +746,10 @@ function renderCards(assignments) {
       </div>
       <span class="time-pill"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-clock"/></svg> ${formatTime(a.estimated_time)}</span>
       <span class="priority-badge ${priority}">${a.priority}</span>
-      <button class="dismiss-btn" onclick="dismissAssignment('${a.title.replace(/'/g, "\\'")}', this)"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-done"/></svg> Done</button>
+      <button class="dismiss-btn" type="button"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-done"/></svg> Done</button>
     `;
+    const done = card.querySelector('.dismiss-btn');
+    done.addEventListener('click', () => dismissAssignment(a.title, done));
     list.appendChild(card);
   });
 }
@@ -803,26 +805,30 @@ function attachDropdownListeners() {
       dropMenu.classList.remove('open');
       updateNotesButtonState();
 
-      const filtered = currentCourse === 'all'
-        ? dedupeAssignments(allAssignments)
-        : dedupeAssignments(allAssignments.filter(a => a.course === currentCourse));
-
-      renderCards(filtered);
+      renderClassAssignments();
     });
   });
 }
 
-function dismissAssignment(title, btn) {
-  fetch('/dismiss', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title: title })
-  }).then(() => {
-    btn.closest('.assignment-card').style.opacity = '0';
-    setTimeout(() => {
-      btn.closest('.assignment-card').remove();
-    }, 300);
-  });
+function renderClassAssignments() {
+  const visible = currentCourse === 'all'
+    ? allAssignments
+    : allAssignments.filter(assignment => assignment.course === currentCourse);
+  renderCards(visible);
+}
+
+async function dismissAssignment(title, button) {
+  button.disabled = true;
+  try {
+    await IP.request('/dismiss', { method: 'POST', body: { title } });
+  } catch (error) {
+    button.disabled = false;
+    IP.alert(error.message || 'Could not mark the assignment done. Try again.');
+    return;
+  }
+  allAssignments = allAssignments.filter(assignment => assignment.title !== title);
+  updateStats(allAssignments);
+  renderClassAssignments();
 }
 
 const dropBtn = document.getElementById('classDropBtn');
@@ -1349,7 +1355,7 @@ fetch('/live')
     const clean = dedupeAssignments(Array.isArray(data) ? data : []);
     allAssignments = clean;
     updateStats(clean);
-    renderCards(clean);
+    renderClassAssignments();
   })
   .catch(() => {
     document.getElementById('assignmentsList').innerHTML =

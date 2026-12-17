@@ -12,14 +12,13 @@ function evaluate(audit = cleanAudit, policy = allowlist, now = new Date("2026-1
   return evaluateMobileAudit({ audit: structuredClone(audit), lock, allowlist: policy, now });
 }
 
-test("passes a clean npm audit after the Expo build-tool dependency overrides", () => {
-  const result = evaluate();
+test("a clean audit with no exceptions needs no review date", () => {
+  const result = evaluate(cleanAudit, allowlist, new Date("2026-12-17T00:00:00Z"));
   assert.equal(result.ok, true, result.errors.join("\n"));
   assert.deepEqual(result.advisoryIds, []);
   assert.deepEqual(result.vulnerablePackages, []);
-  assert.deepEqual(formatMobileAuditSuccess(result, allowlist.reviewBy), [
+  assert.deepEqual(formatMobileAuditSuccess(result), [
     "Mobile dependency audit passed: npm audit found no vulnerabilities.",
-    "Review by 2026-12-05.",
   ]);
 });
 
@@ -77,10 +76,31 @@ test("fails closed on high severity findings", () => {
   assert.ok(result.errors.some((message) => message.includes("only the exact moderate allowlist is permitted")));
 });
 
-test("fails when allowlist review date has expired", () => {
-  const result = evaluate(cleanAudit, allowlist, new Date("2026-12-06T00:00:00Z"));
-  assert.equal(result.ok, false);
-  assert.ok(result.errors.some((message) => message.includes("allowlist expired")));
+test("a moderate exception requires a review date and expires after it", () => {
+  const audit = structuredClone(cleanAudit);
+  const packageName = "css-what";
+  const node = "node_modules/css-what";
+  const advisory = "GHSA-AAAA-BBBB-CCCC";
+  audit.vulnerabilities[packageName] = {
+    severity: "moderate",
+    via: [{ url: "https://github.com/advisories/" + advisory }],
+    nodes: [node],
+  };
+  audit.metadata.vulnerabilities.moderate = 1;
+  audit.metadata.vulnerabilities.total = 1;
+  const policy = {
+    reviewBy: "2026-12-05",
+    packages: { [packageName]: { nodes: [node], versions: [lock.packages[node].version] } },
+    acceptedAdvisories: { [advisory]: { severity: "moderate", packages: [packageName] } },
+  };
+  const reviewDay = new Date("2026-12-05T00:00:00Z");
+  assert.equal(evaluate(audit, policy, reviewDay).ok, true);
+  const expired = evaluate(audit, policy, new Date("2026-12-06T00:00:00Z"));
+  assert.equal(expired.ok, false);
+  assert.ok(expired.errors.some((message) => message.includes("allowlist expired")));
+  const undated = evaluate(audit, { ...policy, reviewBy: undefined }, reviewDay);
+  assert.equal(undated.ok, false);
+  assert.ok(undated.errors.some((message) => message.includes("reviewBy date is missing")));
 });
 
 test("fails closed on malformed npm audit output", () => {

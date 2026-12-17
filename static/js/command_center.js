@@ -138,10 +138,13 @@
   async function showUpcomingCoverage() {
     var holder = document.getElementById('commandSavedCoverage');
     if (!holder || !window.IPPlanCoverage) return;
+    var coverageRequest = requestSerial;
+    holder.replaceChildren();
     try {
       var response = await fetch('/schedule/saved', { cache: 'no-store' });
       if (!response.ok) return;
       var saved = await response.json();
+      if (coverageRequest !== requestSerial) return;
       var deferred = saved.data && saved.data.deferred;
       if (saved.status !== 'ok' || !Array.isArray(deferred)) return;
       var now = new Date();
@@ -426,10 +429,22 @@
       document.getElementById('commandCapabilities').addEventListener('click', function () { guide.showModal(); });
       guide.addEventListener('click', promptClick);
     }
-    document.getElementById('newConversation').addEventListener('click', function () {
+    var newChat = document.getElementById('newConversation');
+    var intro = document.getElementById('chatIntro');
+    newChat.addEventListener('click', function () {
       ++requestSerial;
+      history = [];
+      log = [];
+      sending = false;
       try { sessionStorage.removeItem(STORE); } catch (e) {}
-      location.reload();
+      inner.replaceChildren();
+      if (intro) inner.appendChild(intro);
+      newChat.hidden = true;
+      input.value = '';
+      input.style.height = 'auto';
+      update();
+      showUpcomingCoverage();
+      input.focus({ preventScroll: true });
     });
 
     measurePhoneTop();
