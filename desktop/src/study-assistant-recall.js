@@ -1,5 +1,11 @@
 'use strict';
 
+function mayRefreshDueCount(checkedAt, now) {
+  if (!Number.isFinite(checkedAt) || now < checkedAt || now - checkedAt >= 15 * 60_000) return true;
+  // Learning notes become due at midnight UTC, even during a short session.
+  return Math.floor(now / 86_400_000) !== Math.floor(checkedAt / 86_400_000);
+}
+
 // Rank locally after the student opens review. Never inspect note bodies.
 function relatedNotes(items, plan) {
   if (!['next', 'running', 'paused'].includes(plan?.kind) || plan.error || plan.signIn) return [];
@@ -147,4 +153,4 @@ function makeClozeCards(text) {
   return cards;
 }
 
-if (typeof module !== 'undefined') module.exports = { goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards };
+if (typeof module !== 'undefined') module.exports = { goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, mayRefreshDueCount };

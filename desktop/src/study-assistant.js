@@ -455,6 +455,8 @@ function makeStudyAssistant({
   async function checkScheduled() {
     if (managed || studyRequestPending) {
       proactive.cancel();
+      // The visible panel still needs the UTC-day check during a local session.
+      if (managed && !studyRequestPending) notifySessionChanged('poll');
       return;
     }
     void proactive.check();
@@ -994,9 +996,9 @@ function makeStudyAssistant({
   });
 
   localHandler('due-count', async state => {
-    if (!state.window.isVisible()) return 0;
+    if (!state.window.isVisible()) return null;
     const { due } = await api(state, '/api/learning-notes/review/due');
-    return Number.isInteger(due) && due > 0 && due <= 24 ? due : 0;
+    return Number.isInteger(due) && due >= 0 && due <= 24 ? due : null;
   });
 
   localHandler('review-notes', async state => {

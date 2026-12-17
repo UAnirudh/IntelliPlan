@@ -657,8 +657,7 @@ function setAgendaOpen(open) {
 }
 
 let dueRequest = 0;
-let dueCheckedDay;
-const utcDay = () => new Date().toISOString().slice(0, 10);
+let dueCheckedAt;
 function clearDueCount() {
   dueRequest++;
   $('review-due').hidden = true;
@@ -667,11 +666,13 @@ function clearDueCount() {
 
 async function refreshDueCount() {
   if (!sessionView || sessionView.signIn || sessionView.error || document.hidden || $('recall').open) return;
-  dueCheckedDay = utcDay();
+  const startedAt = Date.now();
   const request = ++dueRequest;
-  const count = await assistant.dueCount().catch(() => 0);
+  const count = await assistant.dueCount().catch(() => null);
   if (request !== dueRequest) return;
-  if (!Number.isInteger(count) || count < 1 || count > 24) return clearDueCount();
+  const valid = Number.isInteger(count) && count >= 0 && count <= 24;
+  dueCheckedAt = valid ? startedAt : undefined;
+  if (!valid || count === 0) return clearDueCount();
   $('review-due-label').textContent = count === 1 ? '1 card due' : count + ' cards due';
   $('review-due').hidden = false;
 }
@@ -1802,7 +1803,7 @@ for (const starter of document.querySelectorAll('[data-starter]')) {
 updateControls();
 const unsubscribeSessionChanges = assistant.onSessionChanged(reason => {
   if (reason === 'poll') {
-    if (dueCheckedDay !== utcDay() && canRefreshSession()) void refreshDueCount();
+    if (canRefreshSession() && mayRefreshDueCount(dueCheckedAt, Date.now())) void refreshDueCount();
     return void refreshSharedSession();
   }
   sessionRefreshPending = true;

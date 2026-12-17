@@ -1,7 +1,16 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards } = require('../src/study-assistant-recall.js');
+const { goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, mayRefreshDueCount } = require('../src/study-assistant-recall.js');
+
+test('due badges refresh across UTC midnight, after 15 minutes or after clock rollback', () => {
+  const now = Date.UTC(2026, 10, 1);
+  assert.equal(mayRefreshDueCount(now - 1, now), true);
+  assert.equal(mayRefreshDueCount(now, now + 15 * 60_000 - 1), false);
+  assert.equal(mayRefreshDueCount(now, now + 15 * 60_000), true);
+  assert.equal(mayRefreshDueCount(now + 1, now), true);
+  assert.equal(mayRefreshDueCount(undefined, now), true);
+});
 
 test('goalReview with retryDue cards prioritized', () => {
   const items = [

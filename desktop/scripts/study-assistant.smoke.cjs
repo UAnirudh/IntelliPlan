@@ -194,6 +194,7 @@ const server = http.createServer(async (req, res) => {
   });
   if (req.url === '/api/learning-notes/review/due') {
     dueReads++;
+    if (process.argv.includes('--due-recovery-only') && dueReads === 1) return send(503, { error: 'offline' });
     return send(200, { due: dueCount });
   }
   if (req.url === '/api/learning-notes/review') {
@@ -969,6 +970,41 @@ async function main() {
     const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'assignment panel');
     await checkAssignmentTutor(panel, assistant, origin);
     tray.destroy();
+    return;
+  }
+  if (process.argv.includes('--due-recovery-only')) {
+    await assistant.checkScheduled();
+    await scheduledClick();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+
+    await until(() => dueReads === 1, 'dueReads');
+
+    await pause(100);
+    assert.equal(await shownControl(panel, 'review-due'), false);
+
+    dueCount = 2;
+
+    await assistant.checkScheduled();
+
+    await until(() => shownControl(panel, 'review-due'), 'badge');
+
+    assert.equal(await readText(panel, '#review-due-label'), '2 cards due');
+    assert.equal(deckReads, 0);
+
+    await assistant.checkScheduled();
+    await pause(100);
+    assert.equal(dueReads, 2, 'successful count cached');
+    await script(panel, 'dueCheckedAt = Date.now() - 15 * 60_000');
+    dueCount = 0;
+    await assistant.checkScheduled();
+    await until(async () => !await shownControl(panel, 'review-due'), 'reviewed on another device');
+    await assistant.checkScheduled();
+    await pause(100);
+    assert.equal(dueReads, 3, 'zero is a valid cached count');
+    assert.equal(deckReads, 0);
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS due badge recovers during running session');
     return;
   }
   if (process.argv.includes('--due-only')) {

@@ -310,8 +310,10 @@ each review, with the most overdue first in each group. This uses the
 one-day interval saved when you chose **Try again** and scheduled the
 next review. Plani asks you to give a new example or explain the clue
 behind a missing word. Older servers keep the original due-date order.
-The deck is
-checked again on opening in case you already reviewed on another device.
+The visible panel rechecks the count on the first eligible minute check
+after midnight UTC, after 15 minutes, or after a failed request. This
+works during a running desktop timer and skips active interactions.
+Opening the deck checks again in case you already reviewed on another device.
 
 When you choose **Review notes**, Plani starts with due notes in your current topic,
 or due notes across subjects if no topic matches. **Include all** opens
@@ -340,6 +342,7 @@ Run the focused Electron checks from this directory with synthetic data:
 
 ```bash
 npm run test:assistant -- --study-offers-only
+npm run test:assistant -- --due-recovery-only
 npm run test:assistant -- --scheduled-materials-deadline-only
 npm run test:assistant -- --scheduled-materials-deadline-quiz-only
 npm run test:assistant -- --stale-offer-only
