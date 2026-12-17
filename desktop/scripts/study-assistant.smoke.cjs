@@ -898,7 +898,7 @@ async function main() {
     selectedStudy.date = '2026-12-07';
     agendaItems.push(...agendaItems.splice(2, 1));
     studyOfferCandidate = { block: selectedStudy.block_id, date: selectedStudy.date, revision: agendaRevision,
-      seconds_until: 180, seconds_remaining: 270 };
+      occurrence: 'f'.repeat(64), seconds_until: 180, seconds_remaining: 270 };
     proactiveSetting = { scope: studyOfferScope, mode: 'gentle' };
     assistant.setBar(true);
     const bar = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'visible Study Bar');

@@ -79,6 +79,67 @@ test('dismissal and cooldown survive app restart without storing assignment deta
   restarted.cancel();
 });
 
+test('legacy history keeps its dismissal when occurrence IDs become available', async () => {
+  const { state, offers } = fixture();
+  await offers.check();
+  offers.dismiss();
+  state.now += 61 * 60_000;
+  state.live.offer.occurrence = 'f'.repeat(64);
+  await offers.check();
+  assert.equal(offers.showingInBar(), false);
+
+  state.live.offer.block = 'another-block';
+  state.live.offer.occurrence = 'invalid';
+  await offers.check();
+  assert.equal(offers.showingInBar(), false);
+  assert.equal(state.config.history.length, 1);
+  state.live.offer.occurrence = 'd'.repeat(64);
+  await offers.check();
+  assert.equal(offers.showingInBar(), true);
+  offers.cancel();
+});
+
+test('an old notification cannot review the rescheduled occurrence', async () => {
+  const active = fixture('active');
+  active.state.visible = false;
+  active.state.live.offer.occurrence = '1'.repeat(64);
+  await active.offers.check();
+  assert.strictEqual(active.state.native.length, 1);
+
+  active.state.now += 31 * 60000;
+  active.state.live.offer = { ...active.state.live.offer, occurrence: '2'.repeat(64) };
+  await active.offers.check();
+  assert.strictEqual(active.state.native.length, 2);
+
+  await active.state.native[0].review();
+  assert.strictEqual(active.state.reviews.length, 0);
+
+  await active.state.native[1].review();
+  assert.strictEqual(active.state.reviews.length, 1);
+});
+
+test('only a new start can resurface a dismissed session after cooldown', async () => {
+  const gentle = fixture('gentle');
+  gentle.state.live.offer.occurrence = '1'.repeat(64);
+  await gentle.offers.check();
+  assert.strictEqual(gentle.offers.showingInBar(), true);
+  gentle.offers.dismiss();
+
+  const restarted = gentle.start();
+  gentle.state.now += 61 * 60000;
+  gentle.state.live.offer.revision = 'c'.repeat(64);
+  await restarted.check();
+  assert.strictEqual(restarted.showingInBar(), false);
+
+  gentle.state.live.offer.occurrence = 'd'.repeat(64);
+  await restarted.check();
+  assert.strictEqual(restarted.showingInBar(), true);
+
+  gentle.state.live.offer.occurrence = 'e'.repeat(64);
+  await restarted.review();
+  assert.strictEqual(gentle.state.reviews.length, 0);
+});
+
 test('Active can deliver a background offer and only opens an exact reviewed block on click', async () => {
   const { state, offers } = fixture('active');
   state.visible = false;

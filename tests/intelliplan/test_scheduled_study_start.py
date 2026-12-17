@@ -130,6 +130,7 @@ def test_study_offer_is_read_only_and_requires_the_current_account_scope(api):
     assert second.get(OFFER, headers={OFFER_SCOPE: scope}).get_json()['offer'] is None
     assert second.get(OFFER).get_json()['scope'] != scope
     upcoming = first.get(OFFER, headers={OFFER_SCOPE: scope}).get_json()['offer']
+    assert len(bytes.fromhex(upcoming.pop('occurrence'))) == 32
     assert upcoming == {
         'block': 'synthetic-block', 'date': '2026-06-01', 'revision': 'a' * 64,
         'seconds_until': 380, 'seconds_remaining': 470,
@@ -139,6 +140,26 @@ def test_study_offer_is_read_only_and_requires_the_current_account_scope(api):
     assert first.get(OFFER, headers={OFFER_SCOPE: scope}).get_json()['offer'] is None
     state.allowed = False
     assert first.get(OFFER, headers={OFFER_SCOPE: scope}).get_json() == {'available': False}
+
+
+def test_offer_occurrence_tracks_rescheduling(api):
+    state, client_for, count = api
+    state.now = DUE - timedelta(minutes=7)
+
+    def occurrence(uid):
+        client = client_for(uid)
+        scope = client.get(OFFER).get_json()['scope']
+        return client.get(OFFER, headers={OFFER_SCOPE: scope}).get_json()['offer']['occurrence']
+
+    original = occurrence(1)
+    assert len(original) == 64
+    assert occurrence(2) != original
+    state.now += timedelta(minutes=1)
+    state.plan = schedule(assignment='Synthetic title')
+    assert occurrence(1) == original
+    state.plan = schedule(slot='9:35 AM - 10:05 AM')
+    assert occurrence(1) != original
+    assert count() == 0
 
 
 def test_study_offer_ignores_stale_ambiguous_and_active_sessions(api):

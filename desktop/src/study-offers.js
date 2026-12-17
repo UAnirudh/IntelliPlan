@@ -20,11 +20,23 @@ function setStudyOfferMode(read, write, scope, mode) {
 }
 
 function sameBlock(a, b) {
-  return a?.block === b.block && a.date === b.date && a.revision === b.revision;
+  return a?.block === b.block && a.date === b.date && a.revision === b.revision &&
+    a.occurrence === b.occurrence;
+}
+
+function shouldSuppressOffer(history, key, offer, time, cooldown) {
+  return history.some(entry => {
+    if (time - entry.time < cooldown) return true;
+    if (entry.key !== key) return false;
+    // Preserve dismissals from older clients and servers without a start identifier.
+    const bothValid = opaque(entry.occurrence) && opaque(offer.occurrence);
+    return !bothValid || entry.occurrence === offer.occurrence;
+  });
 }
 
 function validOffer(offer) {
   return offer && typeof offer.block === 'string' && offer.block.trim() &&
+    (offer.occurrence === undefined || opaque(offer.occurrence)) &&
     offer.block.length <= 64 && /^\d{4}-\d{2}-\d{2}$/.test(offer.date) && opaque(offer.revision) &&
     Number.isInteger(offer.seconds_until) && offer.seconds_until >= -90 &&
     Number.isInteger(offer.seconds_remaining) && offer.seconds_remaining > 0 && offer.seconds_remaining <= 990;
@@ -120,13 +132,18 @@ function makeStudyOffers({
       const history = Array.isArray(latest.history) ? latest.history.filter(entry =>
         opaque(entry?.key) && Number.isFinite(entry.time) && time - entry.time < day).slice(-48) : [];
       const key = createHash('sha256').update(JSON.stringify([setting.scope, offer.block, offer.date])).digest('hex');
-      if (history.some(entry => entry.key === key || time - entry.time < mode.cooldown)) return;
-      if (!write({ ...latest, history: [...history, { key, time }] })) return;
-      current = { offer, scope: setting.scope, expires, bar: offerInBar };
+      if (shouldSuppressOffer(history, key, offer, time, mode.cooldown)) return;
+      const entry = { key, time };
+      if (offer.occurrence) entry.occurrence = offer.occurrence;
+      if (!write({ ...latest, history: [...history, entry] })) return;
+      current = { offer: { ...offer }, scope: setting.scope, expires, bar: offerInBar };
       expire = setTimeout(clearOffer, expires - time);
       expire.unref?.();
       if (offerInBar) showInBar(true);
-      else closeNotification = notify(review);
+      else {
+        const selected = current;
+        closeNotification = notify(() => current === selected ? review() : undefined);
+      }
     } catch {
       if (!request.signal.aborted) clearOffer();
     } finally {

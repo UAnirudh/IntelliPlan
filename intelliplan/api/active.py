@@ -354,7 +354,10 @@ def create_active_blueprint(deps: ActiveDeps, *, companion: bool = False) -> Blu
                 if upcoming and not deps.get_repository().active(user_id=uid, guest_id=None):
                     block_id, day, start, expires = upcoming
                     if _reviewed_offer(plan, block_id, day, plan.revision):
+                        # A changed start can earn a new reminder. Unrelated plan edits cannot.
+                        payload = f'desktop-study-occurrence:{uid}:{block_id}:{start.isoformat()}'
                         result['offer'] = {'block': block_id, 'date': day, 'revision': plan.revision,
+                                           'occurrence': hmac.digest(secret, payload.encode(), 'sha256').hex(),
                                            'seconds_until': int((start - now).total_seconds()),
                                            'seconds_remaining': int((expires - now).total_seconds())}
             return jsonify(result), 200, no_store

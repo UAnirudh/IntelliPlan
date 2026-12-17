@@ -52,6 +52,11 @@ picker after the session starts. Plani suggests a unique course and title
 match. You choose whether to open its materials. Upcoming study offers in system
 notifications open the full Active Study view.
 
+If you move a study block later the same day, Plani can remind you again
+at the new time once the cooldown ends (60 minutes for Gentle, 30 for
+Active). Changing the title alone keeps a dismissed reminder dismissed.
+An old notification cannot open a replacement session.
+
 When Plani starts a session automatically, click its notification to
 open the timer in the overlay. In setup, enable **Find Canvas assignments
 after automatic starts** to look for one matching title and course when
