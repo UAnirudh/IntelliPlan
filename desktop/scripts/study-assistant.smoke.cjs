@@ -26,6 +26,8 @@ const agendaReads = [];
 const moveRequests = [];
 const assignmentReads = [];
 const splitSession = process.argv.includes('--scheduled-materials-split-only');
+const deadlineQuiz = process.argv.includes('--scheduled-materials-deadline-quiz-only');
+const deadlineSession = deadlineQuiz || process.argv.includes('--scheduled-materials-deadline-only');
 const syntheticAssignmentScope = 'signed-synthetic-assignment-scope';
 let assignmentExpired = false;
 let pendingAssignmentList;
@@ -246,7 +248,7 @@ const server = http.createServer(async (req, res) => {
         { id: '25', course_id: '98', title: selectedStudy.title, course: selectedStudy.course },
       ] : []),
       ...(process.argv.some(flag => flag.startsWith('--scheduled-materials')) ? [
-        ...(splitSession ? [{ id: '26', course_id: '98', title: 'Synthetic automatic session',
+        ...(splitSession || deadlineSession ? [{ id: '26', course_id: '98', title: 'Synthetic automatic session',
           course: 'Synthetic Algebra', due_date: '2026-12-11' }] : []),
         { id: '25', course_id: '98', title: 'Synthetic automatic session', course: 'Synthetic Algebra', due_date: '2026-12-18' },
       ] : []),
@@ -300,7 +302,7 @@ const server = http.createServer(async (req, res) => {
     return send(200, {
       title: 'Triangle area and height',
       supports_course_labels: true,
-      content: (splitSession || process.argv.includes('--scheduled-materials-quiz-only') ?
+      content: (splitSession || deadlineQuiz || process.argv.includes('--scheduled-materials-quiz-only') ?
         'A triangle is a polygon with three sides. ' : '') + 'Assignment directions: Draw a triangle and label its base.\n\nGeometry guide: The height is perpendicular to the base.\n\nCompare <b>two triangles</b> with the same area.',
       skipped_count: 1,
     });
@@ -1763,12 +1765,42 @@ async function main() {
   }
   const directQuiz = splitSession || process.argv.includes('--scheduled-materials-quiz-only');
   const labelled = process.argv.includes('--scheduled-materials-label-only');
-  if (process.argv.includes('--scheduled-materials-only') || directQuiz || labelled) {
+  if (process.argv.includes('--scheduled-materials-only') || directQuiz || labelled || deadlineSession) {
     proactiveSetting = { scope: studyOfferScope, mode: 'off', prepareCanvas: true };
     await assistant.checkScheduled();
     assert.equal(assignmentReads.length, 0);
     await scheduledClick();
     const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+    if (deadlineSession) {
+      await until(() => script(panel, 'document.querySelector("#deadline-choice")?.checkVisibility()'), 'picker');
+      const optionCount = await script(panel, 'document.querySelector("#deadline-choice").options.length');
+      assert.equal(optionCount, 3);
+      const placeholderOption = await script(panel, 'document.querySelector("#deadline-choice").options[0].text');
+      assert.equal(placeholderOption, 'Choose a due date');
+      const emptyValue = await script(panel, 'document.querySelector("#deadline-choice").value');
+      assert.equal(emptyValue, '');
+      const disabledButton = await script(panel, 'document.querySelector("#read-deadline").disabled');
+      assert.equal(disabledButton, true);
+      const hiddenMatch = await script(panel, 'document.querySelector("#assignment-match").hidden');
+      assert.equal(hiddenMatch, true);
+      assert.equal(await script(panel, 'document.querySelector("#quiz-deadline").disabled'), true);
+      await script(panel, 'document.querySelector("#deadline-choice").selectedIndex=2');
+      await script(panel, 'document.querySelector("#deadline-choice").dispatchEvent(new Event("change"))');
+      await captureForReview(panel, 'study-deadlines.png');
+      await click(panel, deadlineQuiz ? '#quiz-deadline' : '#read-deadline');
+      if (deadlineQuiz) {
+        await until(() => shownControl(panel, 'drill'), 'quiz for selected deadline');
+      } else {
+        await until(() => shownControl(panel, 'materials-text'), 'materials');
+        assert.match(await readText(panel, '#materials-text'), /perpendicular/);
+      }
+      assert.deepEqual(assignmentReads, ['GET']);
+      assert.deepEqual(received, []);
+      assistant.suspend();
+      tray.destroy();
+      console.log('PASS repeated Canvas assignment requires an explicit deadline before reading materials');
+      return;
+    }
     await until(() => shownControl(panel, 'assignment-match'), 'automatic Canvas match');
     assert.equal(await readText(panel, '#assignment-match-title'), 'Synthetic automatic session');
     if (splitSession) {

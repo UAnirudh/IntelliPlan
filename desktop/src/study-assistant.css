@@ -526,8 +526,35 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
 #drill-back { margin-right: auto; }
 #drill .primary { text-align: center; min-width: 84px; min-height: 36px; }
 
+#deadline-picker {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 8px;
+  align-items: center;
+}
+
+#deadline-picker :is(label, select) {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+#deadline-picker label {
+  font-weight: 600;
+}
+
+#read-deadline {
+  background-color: var(--accent);
+  color: var(--on-accent);
+  border: none;
+  padding: 6px 12px;
+  border-radius: 10px;
+}
+
+#quiz-deadline { background: var(--tint); color: var(--accent); border-color: transparent; }
+
 #assignment-picker:not(.suggested) #browse-assignments,
-#assignment-picker.suggested :is(label, select, #choose-assignment),
+#assignment-picker.suggested > :is(label, select),
+#assignment-picker.suggested #choose-assignment,
 #composer:has(#assignment-picker.suggested) > :is(textarea, .composer-actions) { display: none; }
 #assignment-picker.suggested { background: transparent; border: 0; }
 #assignment-picker.suggested .capture-actions { justify-content: space-between; }

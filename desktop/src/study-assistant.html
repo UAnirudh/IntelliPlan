@@ -179,6 +179,12 @@
       <label for="question" class="sr-only">Your question for Plani</label>
       <textarea id="question" rows="2" maxlength="4000" placeholder="Ask Plani anything…"></textarea>
       <div id="assignment-picker" hidden>
+        <div id="deadline-picker" hidden>
+          <label for="deadline-choice" id="deadline-label">Choose a Canvas assignment</label>
+          <select id="deadline-choice"></select>
+          <button type="button" id="read-deadline" aria-haspopup="dialog" disabled>Read materials</button>
+          <button type="button" id="quiz-deadline" aria-haspopup="dialog" disabled>Quick quiz</button>
+        </div>
         <button type="button" id="assignment-match" hidden>
           <span id="assignment-match-action">Read Canvas materials</span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>

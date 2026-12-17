@@ -59,11 +59,17 @@ An old notification cannot open a replacement session.
 
 When Plani starts a session automatically, click its notification to
 open the timer in the overlay. In setup, enable **Find Canvas assignments
-after automatic starts** to look for one matching title and course when
+after automatic starts** to look for a matching title and course when
 you open Plani during that session. This setting defaults to off and applies
 to the current account on this computer. Plani leaves your draft alone.
 Choose **Read Canvas materials** to open the match, **Choose another** to
 browse, or **Cancel** to keep studying without attaching anything.
+
+If multiple assignments match and Plani cannot identify a single one,
+it offers a date picker when every candidate has a different valid deadline.
+The dates are shown in UTC. Choose the date, then **Read materials** or
+**Quick quiz**. Neither action runs until you select it. If dates are
+missing or repeated, open the regular Canvas assignment list instead.
 
 The compact bar shows elapsed time for sessions managed by this desktop.
 Use the button beside the timer to pause or resume without expanding Plani.
@@ -326,6 +332,8 @@ Run the focused Electron checks from this directory with synthetic data:
 
 ```bash
 npm run test:assistant -- --study-offers-only
+npm run test:assistant -- --scheduled-materials-deadline-only
+npm run test:assistant -- --scheduled-materials-deadline-quiz-only
 npm run test:assistant -- --stale-offer-only
 npm run test:assistant -- --quick-tools-only
 npm run test:assistant -- --bar-clock-only

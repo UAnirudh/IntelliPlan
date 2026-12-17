@@ -110,6 +110,8 @@ function updateControls() {
     !$('source-picker').hidden;
   $('browse-assignments').disabled = busy;
   $('assignment-options').disabled = busy;
+  $('deadline-choice').disabled = busy || sessionBusy;
+  $('quiz-deadline').disabled = $('read-deadline').disabled = busy || sessionBusy || !$('deadline-choice').value;
   $('quiz-match').disabled = $('assignment-match').disabled = busy || sessionBusy;
   $('quiz-match').hidden = $('assignment-match').hidden = !assignmentMatch || Boolean($('assignment-options').value);
   $('choose-assignment').disabled = busy || !$('assignment-options').value;
@@ -229,10 +231,30 @@ function showAssignment(value) {
   $('empty-chat').hidden = false;
 }
 
-function fillAssignmentOptions(select, assignments, sessionView) {
+let deadlineChoices = [];
+
+function showDeadlinePicker(choices) {
+  const picker = $('deadline-picker');
+  const select = $('deadline-choice');
+
+  deadlineChoices = choices;
+  picker.hidden = choices.length === 0;
+  select.replaceChildren();
+  $('quiz-deadline').disabled = $('read-deadline').disabled = true;
+  if (picker.hidden) return;
+  $('deadline-label').textContent = choices.length + ' Canvas assignments share this title';
+  select.append(new Option('Choose a due date', ''));
+  choices.forEach(choice => {
+    const option = new Option(choice.label, choice.selection);
+    select.append(option);
+  });
+}
+
+function fillAssignmentOptions(select, assignments, sessionView, scheduledId) {
   const currentSelection = sessionView?.kind === 'next' ? 'Matches your next block' : 'Matches your session';
 
-  const { matches, others, match, part, byDate } = groupCanvasAssignments(assignments, sessionView);
+  const { matches, others, match, part, byDate, choices } = groupCanvasAssignments(assignments, sessionView);
+  showDeadlinePicker(scheduledId ? choices : []);
   assignmentMatch = match;
   $('assignment-match-title').textContent = match?.title || '';
   const due = byDate ? 'Due ' + new Date(match.dueDate).toLocaleDateString(undefined, {
@@ -266,6 +288,7 @@ function assignmentDetails(item) {
 }
 
 function clearAssignmentMatch() {
+  showDeadlinePicker([]);
   $('assignment-picker').classList.remove('suggested');
   assignmentMatch = null;
   $('assignment-match-title').textContent = '';
@@ -654,7 +677,7 @@ async function refreshDueCount() {
 }
 
 function showSession(plan) {
-  if (assignmentMatch && ['sessionId', 'title', 'course', 'kind', 'date', 'time', 'dueDate'].some(key =>
+  if ((assignmentMatch || deadlineChoices.length) && ['sessionId', 'title', 'course', 'kind', 'date', 'time', 'dueDate'].some(key =>
     plan[key] !== sessionView?.[key])) clearAssignmentMatch();
   if (suggestedQuestion &&
       (plan.sessionId !== suggestedQuestion.sessionId || plan.title !== suggestedQuestion.title)) {
@@ -1336,8 +1359,8 @@ async function openAssignments(scheduledId) {
       return;
     }
     const options = $('assignment-options');
-    const matches = fillAssignmentOptions(options, result.assignments, sessionView);
-    if (scheduledId && !assignmentMatch) {
+    const matches = fillAssignmentOptions(options, result.assignments, sessionView, scheduledId);
+    if (scheduledId && !assignmentMatch && !deadlineChoices.length) {
       closeAssignmentPicker();
       return;
     }
@@ -1347,7 +1370,7 @@ async function openAssignments(scheduledId) {
     feedback(!scheduledId && matches ? 'Assignments from ' + sessionView.course + ' appear first.' : '');
   });
   if (!$('assignment-picker').hidden) {
-    $(scheduledId && assignmentMatch ? 'assignment-match' : 'assignment-options').focus();
+    $(deadlineChoices.length ? 'deadline-choice' : scheduledId && assignmentMatch ? 'assignment-match' : 'assignment-options').focus();
   }
 }
 $('browse-assignments').addEventListener('click', () => {
@@ -1355,16 +1378,24 @@ $('browse-assignments').addEventListener('click', () => {
   $('assignment-options').focus();
 });
 $('assignment-options').addEventListener('change', updateControls);
+$('deadline-choice').addEventListener('change', updateControls);
+for (const id of ['read-deadline', 'quiz-deadline']) {
+  $(id).addEventListener('click', event => {
+    if (!event.isTrusted || $(id).disabled || $('deadline-picker').hidden) return;
+    const choice = deadlineChoices.find(item => item.selection === $('deadline-choice').value);
+    if (choice) void useMatchedMaterials(event, id === 'quiz-deadline', choice);
+  });
+}
 $('assignment-match').addEventListener('click', event => useMatchedMaterials(event, false));
 $('quiz-match').addEventListener('click', event => useMatchedMaterials(event, true));
-async function useMatchedMaterials(event, quizFirst) {
-  if (!event.isTrusted || !assignmentMatch || busy || sessionBusy || $('assignment-match').hidden) return;
-  const selected = assignmentMatch;
+async function useMatchedMaterials(event, quizFirst, choice) {
+  if (!event.isTrusted || busy || sessionBusy || (!choice && (!assignmentMatch || $('assignment-match').hidden))) return;
+  const selected = choice || assignmentMatch;
   let openReader = false;
   await run(async () => {
     const result = await assistant.chooseAssignment(selected.selection);
     if (result.error) { showProblem(result); return; }
-    if (selected !== assignmentMatch) {
+    if (choice ? !deadlineChoices.includes(selected) : selected !== assignmentMatch) {
       await assistant.clearAssignment();
       closeAssignmentPicker();
       feedback('Your session changed. Reopen Canvas to refresh the list.');
