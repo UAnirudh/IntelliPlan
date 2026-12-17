@@ -10,6 +10,7 @@
   <script src="screen-tutor-prompts.js" defer></script>
   <script src="screen-tutor-style.js" defer></script>
   <script src="screen-retry.js" defer></script>
+  <script src="screen-circle-coach.js" defer></script>
   <script src="screen-selection.js" defer></script>
   <script src="local-reader.js" defer></script>
   <script src="screen-observation-renderer.js" defer></script>
@@ -107,6 +108,22 @@
         <div class="actions">
           <button id="confirm-selection" type="button">Use this area</button>
           <button id="clear-selection" type="button">Use live window</button>
+        </div>
+        <div id="crop-overlay" hidden>
+          <button id="crop-read" type="button">Read equation on device</button>
+          <p id="crop-status" role="status" class="muted"></p>
+          <div id="crop-work" hidden>
+            <strong>Equation coach <small>On this device</small></strong>
+            <div class="actions">
+              <input id="crop-equation" maxlength="64" autocomplete="off" spellcheck="false" aria-label="Equation" placeholder="3x + 4 = 19">
+              <button type="button" id="crop-start">Guide me</button>
+            </div>
+          </div>
+          <p id="coach-display" aria-live="polite"></p>
+          <div id="crop-answer-row" class="actions" hidden>
+            <input id="crop-answer" autocomplete="off" maxlength="8" aria-label="Your answer">
+            <button type="button" id="crop-check">Check</button>
+          </div>
         </div>
       </section>
       <p id="cloud-disclosure">Sending includes the selected snapshot or, in live mode, one current window frame. IntelliPlan uses Groq to process the question and image. Groq’s retention period is unverified here. Turn off sharing or pause to cancel, though an image already received may still be processed.</p>

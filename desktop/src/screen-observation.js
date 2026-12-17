@@ -1,6 +1,8 @@
 'use strict';
 
 const { BrowserWindow, desktopCapturer, ipcMain, screen, session } = require('electron');
+const { readEquation } = require('./screen-ocr');
+const makeCircleCoach = require('./screen-circle-coach');
 const { setCompact } = require('./screen-layout');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
@@ -242,6 +244,17 @@ function makeScreenObservation({ origin, checkPermission, preference, levelPrefe
   }
   handler('style', accountPreference(preference));
   handler('level', accountPreference(levelPreference));
+  handler('read-equation', async (state, image) => {
+    const capture = state.activeSource;
+    if (!capture || capture.reading || !state.window.isFocused() || Date.now() - state.checkedAt > 30_000) return '';
+    capture.reading = true;
+    try {
+      const text = await readEquation(image, AbortSignal.any([state.signal, capture.controller.signal]));
+      return state.activeSource === capture && makeCircleCoach(text) ? text : '';
+    } finally {
+      capture.reading = false;
+    }
+  });
   handler('cloud-status', async state => {
     const capture = state.activeSource;
     if (!capture || !state.window.isVisible()) return {};

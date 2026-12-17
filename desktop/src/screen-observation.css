@@ -161,6 +161,17 @@ body:has(#retry-settings:not([hidden])) :is(#scope, #scope + p, label[for="sourc
 #selection-preview { display: block; width: 100%; touch-action: none; border-radius: 6px; }
 #selection-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #selection:has(#confirm-selection:not([hidden])) canvas { cursor: crosshair; }
+#crop-overlay { display: grid; gap: 9px; min-width: 0; }
+#crop-overlay:has(#crop-work:not([hidden])) { background: var(--inset); border: 1px solid var(--border); padding: 12px; border-radius: 12px; }
+#crop-work strong { display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; margin-bottom: 9px; }
+#crop-work small { color: var(--accent); font-weight: 500; }
+#crop-overlay input {
+  flex: 1 1 7em; min-width: 0; padding: 8px; font: inherit; font-variant-numeric: tabular-nums;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--border); border-radius: 8px;
+}
+#crop-overlay input:focus-visible { outline: 2px solid var(--accent); }
+#crop-overlay p:empty { display: none; }
+#crop-overlay :is(#crop-check, #crop-start) { background: var(--accent); color: var(--on-accent); }
 #selection-help { color: var(--muted); }
 #confirm-selection:enabled { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 #select-problem { color: var(--accent); background: var(--tint); font-weight: 600; }

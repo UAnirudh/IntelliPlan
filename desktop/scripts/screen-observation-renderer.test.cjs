@@ -61,6 +61,7 @@ async function fixture(overrides) {
     },
     Option: class {},
     ...require('../src/screen-retry'),
+    makeCircleCoach: require('../src/screen-circle-coach'),
     attachLocalReader: () => ({ update() {}, stop() {} }),
     clearTimeout, setTimeout,
     composeScreenTutorQuestion,
@@ -83,6 +84,10 @@ async function fixture(overrides) {
   element('source').dispatch('change');
   return {
     element, endedTracks,
+    selectCrop() {
+      element('selection-preview').toDataURL = () => 'data:image/png;base64,synthetic';
+      runInNewContext('clearSelection(); selectionMode = "selected";', app);
+    },
     blur() { app.document.hasFocus = () => false; },
     status: () => element('cloud-status').textContent,
     start: async () => {
@@ -423,4 +428,33 @@ test('permission results for a released capture cannot replace current statuses'
   assert.equal(app.element('message').textContent, 'Window · Example worksheet');
   assert.equal(app.element('screen-tutor').hidden, false);
   assert.equal(app.status(), 'Cloud sharing is off.');
+});
+
+test('late local OCR cannot refill a cleared selection', async () => {
+  let finish;
+  const app = await fixture({ readEquation: () => new Promise(resolve => { finish = resolve; }) });
+  app.selectCrop();
+  const read = app.element('crop-read').dispatch('click');
+  app.element('clear-selection').dispatch('click');
+  finish('3x + 4 = 19');
+  await read;
+  assert.equal(app.element('crop-equation').value, '');
+  assert.equal(app.element('crop-work').hidden, true);
+});
+
+test('unrecognized text stays out of the form and manual edits reset coaching', async () => {
+  const app = await fixture({ readEquation: async () => 'unrelated worksheet text' });
+  app.selectCrop();
+  const $ = app.element;
+  await $('crop-read').dispatch('click');
+  assert.equal($('crop-equation').value, '');
+  assert.equal($('crop-work').hidden, false);
+  $('crop-equation').value = '3x + 4 = 19';
+  $('crop-start').dispatch('click');
+  assert.match($('coach-display').textContent, /Step 1/);
+  $('crop-answer').value = '15';
+  $('crop-equation').dispatch('input');
+  assert.equal($('crop-answer').value, '');
+  assert.equal($('crop-answer-row').hidden, true);
+  assert.equal($('coach-display').textContent, '');
 });

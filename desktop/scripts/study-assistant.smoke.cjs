@@ -2491,7 +2491,46 @@ async function main() {
     await captureForReview(indicator, 'study-suggested-area.png');
     await click(indicator, '#confirm-selection');
     assert.equal(await script(indicator, 'selectionMode'), 'selected');
+    if (process.argv.includes('--test-local-ocr')) {
+      await script(indicator, `
+        (() => {
+          const canvas = preview;
+          const ctx = canvas.getContext('2d');
+          canvas.width = 520;
+          canvas.height = 120;
+          ctx.fillStyle = 'white';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.fillStyle = 'black';
+          ctx.font = '32px "Times New Roman"';
+          ctx.fillText('3x + 12 = 27', 15, 65);
+        })()`);
+      await click(indicator, '#crop-read');
+      await until(() => shownControl(indicator, 'crop-work'), 'OCR finished');
+
+      const equationValue = await script(indicator, '$("crop-equation").value.toLowerCase()');
+      assert.equal(equationValue.replaceAll(' ', ''), '3x+12=27');
+
+      await click(indicator, '#crop-start');
+      await click(indicator, '#crop-answer');
+      await indicator.webContents.insertText('15');
+      await click(indicator, '#crop-check');
+
+      await script(indicator, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await captureForReview(indicator, 'crop-steps.png');
+      const step2Text = await readText(indicator, '#coach-display');
+      assert.match(step2Text, /Step 2/);
+
+      await click(indicator, '#crop-answer');
+      await indicator.webContents.insertText('5');
+      await click(indicator, '#crop-check');
+
+      const statusText = await readText(indicator, '#crop-status');
+      assert.match(statusText, /Correct/);
+
+      assert.equal(monitoringFrames.length, 0);
+    }
     await click(indicator, '#clear-selection');
+    assert.equal(await script(indicator, '$("crop-equation").value + $("crop-answer").value + $("crop-status").textContent'), '');
     assert.equal(monitoringFrames.length, 0, 'accepting the tip only drafts');
     await writeDraft(indicator, '');
     await simulateReversals(1300000);

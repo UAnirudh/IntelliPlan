@@ -177,6 +177,14 @@ rectangle. Drag a corner or use Shift and an arrow to resize it. **Use this area
 snapshot and shows the exact crop. An empty question gets a step-by-step
 prompt that you can edit. Existing drafts stay intact.
 
+For a printed two-step equation like **3x + 12 = 27**, choose **Read equation
+on device**. Windows tries to recognize just the crop in memory. Check the
+numbers and signs, or type the equation if recognition misses it. Choose
+**Guide me** to work through both operations and check your solution.
+This supports integer solutions with a positive coefficient from 2 to 99 and
+a nonzero integer offset up to 999 in magnitude. The local coach does not
+send a frame or use cloud sharing. Clearing or expiring the crop clears the steps.
+
 With sharing enabled, **Send question and selected area** includes the same
 frozen crop in follow-ups until you change modes. **Use live window** returns
 to sending a fresh window frame. The snapshot expires after two minutes.

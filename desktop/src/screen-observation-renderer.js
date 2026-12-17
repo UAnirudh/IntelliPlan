@@ -35,7 +35,119 @@ let selectionTimer;
 let bounds;
 let stroke;
 
+function setupCropTutor($, bridge, preview, canUse) {
+  let generation = 0;
+  let currentCoach = null;
+
+  const elements = {
+    readBtn: $('crop-read'),
+    startBtn: $('crop-start'),
+    checkBtn: $('crop-check'),
+    work: $('crop-work'),
+    answerRow: $('crop-answer-row'),
+    status: $('crop-status'),
+    equation: $('crop-equation'),
+    answer: $('crop-answer'),
+    coachDisplay: $('coach-display')
+  };
+
+  const reset = () => {
+    generation++;
+    elements.readBtn.disabled = false;
+    elements.equation.value = '';
+    elements.answer.value = '';
+    elements.status.textContent = '';
+    elements.work.hidden = true;
+    elements.answerRow.hidden = true;
+    elements.coachDisplay.textContent = '';
+    currentCoach = null;
+    elements.readBtn.hidden = false;
+  };
+
+  const updateStatus = (msg) => {
+    elements.status.textContent = msg;
+  };
+
+  elements.readBtn.addEventListener('click', async (e) => {
+    if (!e.isTrusted || !canUse()) return;
+
+    const request = ++generation;
+    elements.readBtn.disabled = true;
+    updateStatus('Reading on this device…');
+    let text;
+    try {
+      const data = preview.toDataURL('image/png').split(',')[1];
+      text = await bridge.readEquation(data);
+    } catch {
+      // The student can still type an equation if Windows OCR is unavailable.
+    }
+    if (request !== generation) return;
+    elements.readBtn.disabled = false;
+    if (!canUse()) return updateStatus('');
+    elements.readBtn.hidden = true;
+    elements.work.hidden = false;
+    elements.equation.value = makeCircleCoach(text) ? text.trim() : '';
+    updateStatus(elements.equation.value ? 'Check the equation before starting.' : 'Type a two-step equation with a whole-number solution.');
+    elements.equation.focus();
+  });
+
+  function clearSteps() {
+    currentCoach = null;
+    elements.answerRow.hidden = true;
+    elements.answer.value = '';
+    elements.coachDisplay.textContent = '';
+    updateStatus('');
+  }
+  elements.equation.addEventListener('input', clearSteps);
+
+  function start(e) {
+    if (!e.isTrusted || !canUse()) return;
+    clearSteps();
+    currentCoach = makeCircleCoach(elements.equation.value);
+    if (!currentCoach) {
+      updateStatus('Try a form like 3x + 4 = 19 with a whole-number solution.');
+      elements.equation.focus();
+      return;
+    }
+    elements.coachDisplay.textContent = currentCoach.prompt();
+    elements.answerRow.hidden = false;
+    elements.answer.focus();
+  }
+
+  function check(e) {
+    if (!e.isTrusted || !canUse() || !currentCoach) return;
+    const { correct, done, message } = currentCoach.check(elements.answer.value);
+    if (done) clearSteps();
+    updateStatus(message);
+    if (!done) {
+      if (correct) {
+        elements.coachDisplay.textContent = currentCoach.prompt();
+        elements.answer.value = '';
+      }
+      elements.answer.focus();
+      elements.answer.select();
+    }
+  }
+
+  for (const [button, field, action] of [
+    [elements.startBtn, elements.equation, start], [elements.checkBtn, elements.answer, check]
+  ]) {
+    button.addEventListener('click', action);
+    field.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || event.repeat || event.isComposing) return;
+      event.preventDefault();
+      action(event);
+    });
+  }
+  return reset;
+}
+
+const resetCropTutor = setupCropTutor($, bridge, preview, () =>
+  selectionMode === 'selected' && !asking && !compact && !pending && !document.hidden && document.hasFocus());
+
 function clearSelection(mode = 'live') {
+  resetCropTutor();
+  $('crop-overlay').hidden = true;
   clearTimeout(selectionTimer);
   frozen.width = frozen.height = preview.width = preview.height = 0;
   bounds = stroke = null;
@@ -139,6 +251,7 @@ $('confirm-selection').addEventListener('click', event => {
   preview.getContext('2d').drawImage(frozen, rect.x, rect.y, rect.width, rect.height, 0, 0, rect.width, rect.height);
   frozen.width = frozen.height = 0;
   selectionMode = 'selected';
+  $('crop-overlay').hidden = false;
   $('confirm-selection').hidden = true;
   $('selection-help').textContent = 'Only this frozen area will accompany your question. Expires two minutes after capture.';
   if (!$('screen-draft').value.trim() && !$('screen-context').value.trim()) {
