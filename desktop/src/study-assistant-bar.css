@@ -65,7 +65,18 @@ button svg {
 #quick-voice svg, #quick-screen svg { width: 18px; height: 18px; stroke-width: 1.8; }
 .divider { width: 1px; height: 14px; margin-inline: 3px; background: #ffffff30; }
 #hide { color: #acafb7; }
-#review-study-offer { color: #79f5d4; font-size: 11px; }
+#review-study-offer {
+  color: #91f5d9;
+  background: #79f5d415;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+#review-study-offer:not([hidden]) ~ .divider { margin-inline: 1px; }
+#review-study-offer:not([hidden]) ~ :is(#hide, #open-app) { flex-basis: 25px; }
+#review-study-offer:hover { background: #79f5d42a; }
+#review-study-offer[data-now] { background: #79f5d4; color: #102921; }
+#review-study-offer[data-now]:hover { background: #a4ffe7; }
+#review-study-offer[data-now]:focus-visible { outline-color: currentColor; }
 #dismiss-study-offer { flex-basis: 24px; }
 button:hover {
   background-color: rgba(255, 255, 255, 0.1);

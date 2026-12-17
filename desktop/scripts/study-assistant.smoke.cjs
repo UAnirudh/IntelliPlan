@@ -921,7 +921,8 @@ async function main() {
     readProactive: () => proactiveSetting,
     writeProactive: value => { proactiveSetting = value; return true; },
   });
-  if (process.argv.includes('--study-offers-only') || process.argv.includes('--stale-offer-only')) {
+  const earlyOffer = process.argv.includes('--early-offer-only');
+  if (earlyOffer || process.argv.includes('--study-offers-only') || process.argv.includes('--stale-offer-only')) {
     active = null;
     supportsReviewedMove = supportsReviewedReschedule = true;
     agendaState = 'ready';
@@ -929,13 +930,35 @@ async function main() {
     agendaItems.push(...agendaItems.splice(2, 1));
     studyOfferCandidate = { block: selectedStudy.block_id, date: selectedStudy.date, revision: agendaRevision,
       occurrence: 'f'.repeat(64), seconds_until: 180, seconds_remaining: 270 };
-    proactiveSetting = { scope: studyOfferScope, mode: 'gentle' };
+    const imminent = process.argv.includes('--stale-offer-only');
+    if (imminent) Object.assign(studyOfferCandidate, { seconds_until: 2, seconds_remaining: 92 });
+    if (earlyOffer) Object.assign(studyOfferCandidate, { seconds_until: 900, seconds_remaining: 990 });
+    proactiveSetting = { scope: studyOfferScope, mode: earlyOffer ? 'active' : 'gentle' };
     assistant.setBar(true);
     const bar = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'visible Study Bar');
     assert.equal(await shownControl(bar, 'review-study-offer'), false);
     await assistant.checkScheduled();
     await until(() => shownControl(bar, 'review-study-offer'), 'real upcoming offer in Study Bar');
-    assert.equal(await readText(bar, '#review-study-offer'), 'Study soon');
+    assert.equal(await readText(bar, '#review-study-offer'), imminent ? 'Study in 1m' : earlyOffer ? 'Study in 15m' : 'Study in 3m');
+    assert.equal(await script(bar, 'review.title'), 'Review study session starting in ' + (imminent ? '1 minute' : earlyOffer ? '15 minutes' : '3 minutes'));
+    assert.equal(await script(bar, 'review.scrollWidth <= review.clientWidth && document.body.scrollWidth <= document.body.clientWidth'), true);
+    if (imminent) {
+      await until(async () => (await readText(bar, '#review-study-offer')) === 'Study now', 'minute countdown reaches start');
+      assert.equal(await script(bar, 'review.hasAttribute("data-now")'), true);
+    }
+    await script(bar, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await captureForReview(bar, imminent ? 'bar-now.png' : earlyOffer ? 'bar-early.png' : 'bar-countdown.png');
+    if (earlyOffer) {
+      await click(bar, '#dismiss-study-offer');
+      await until(() => shownControl(bar, 'expand'), 'compact bar restored on dismissal');
+      assert.equal(await script(bar, 'document.activeElement === expand'), true);
+      assert.equal(await script(bar, 'window.studyAssistant.studyOfferStatus()'), null);
+      assert.deepEqual(studyWrites, []);
+      assistant.suspend();
+      tray.destroy();
+      console.log('PASS 15-minute reminder fits and dismisses without starting a session');
+      return;
+    }
     assert.deepEqual(opened, []);
     await script(bar, 'document.getElementById("review-study-offer").click()');
     assert.deepEqual(opened, [], 'scripted click does not open the app');

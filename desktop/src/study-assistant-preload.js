@@ -22,7 +22,7 @@ contextBridge.exposeInMainWorld('studyAssistant', {
     return () => ipcRenderer.removeListener('study-assistant:bar-clock', listener);
   },
   onStudyOffer(callback) {
-    ipcRenderer.on('study-assistant:study-offer', (_event, visible) => callback(visible));
+    ipcRenderer.on('study-assistant:study-offer', (_event, timing) => callback(timing));
   },
   plan: () => call('plan'),
   agenda: day => call('agenda', day),

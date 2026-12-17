@@ -5,23 +5,46 @@ const expand = document.getElementById('expand');
 const review = document.getElementById('review-study-offer');
 const dismiss = document.getElementById('dismiss-study-offer');
 
-function showOffer(visible) {
-  const offer = visible === true;
-  const restoreFocus = !offer && [review, dismiss].includes(document.activeElement);
-  expand.hidden = offer;
-  review.hidden = dismiss.hidden = !offer;
-  if (restoreFocus) expand.focus();
+let offerTimeout;
+function showOffer(timing) {
+  const now = Date.now();
+  clearTimeout(offerTimeout);
+
+  const isVisible = Number.isFinite(timing?.startsAt) && Number.isFinite(timing?.expiresAt) &&
+    now < timing.expiresAt;
+  const previous = document.activeElement;
+  expand.hidden = isVisible;
+  review.hidden = dismiss.hidden = !isVisible;
+
+  if (isVisible) {
+    const minutes = Math.ceil((timing.startsAt - now) / 60000);
+    const isStartingNow = minutes <= 0;
+
+    review.textContent = isStartingNow ? 'Study now' : `Study in ${minutes}m`;
+    review.title = isStartingNow ? 'Review study session starting now' : `Review study session starting in ${minutes} minute${minutes === 1 ? "" : "s"}`;
+    review.setAttribute('aria-label', review.title);
+    review.toggleAttribute('data-now', isStartingNow);
+
+    if (previous === expand) review.focus();
+    const nextWake = minutes > 0
+      ? Math.min(timing.expiresAt, timing.startsAt - (minutes - 1) * 60000)
+      : timing.expiresAt;
+
+    offerTimeout = setTimeout(() => showOffer(timing), nextWake - now);
+  } else if (previous === review || previous === dismiss) {
+    expand.focus();
+  }
 }
 
 review.addEventListener('click', event => { if (event.isTrusted) void assistant.reviewStudyOffer(); });
 dismiss.addEventListener('click', event => { if (event.isTrusted) void assistant.dismissStudyOffer(); });
 let receivedOffer = false;
-assistant.onStudyOffer(visible => {
+assistant.onStudyOffer(timing => {
   receivedOffer = true;
-  showOffer(visible);
+  showOffer(timing);
 });
 assistant.studyOfferStatus().then(result => {
-  if (!receivedOffer) showOffer(result.visible);
+  if (!receivedOffer) showOffer(result);
 });
 
 for (const tool of ['voice', 'screen']) {
@@ -154,6 +177,7 @@ function setClock(clock) {
 const unsubscribeClock = assistant.onBarClock(setClock);
 window.addEventListener('pagehide', () => {
   unsubscribeClock();
+  clearTimeout(offerTimeout);
   clearTimeout(clockTimeout);
   clearInterval(timer);
 }, { once: true });

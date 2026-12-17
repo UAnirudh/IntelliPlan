@@ -91,8 +91,8 @@ function makeStudyAssistant({
       const result = await api({ lifecycle: { signal } }, OFFER_ROUTE, { headers: { [SCOPE_HEADER]: scope } });
       return target === origin() ? result : {};
     },
-    showInBar: visible => {
-      if (barVisible()) panel.window.webContents.send('study-assistant:study-offer', visible);
+    showInBar: () => {
+      if (barVisible()) panel.window.webContents.send('study-assistant:study-offer', proactive.barTiming());
     },
     openReview: (target, fromBar) => {
       if (managed || studyRequestPending) return;
@@ -1490,7 +1490,7 @@ function makeStudyAssistant({
   }, 'bar');
   localHandler('open-app', openApp, 'bar');
   localHandler('hide-bar', hideBar, 'bar');
-  localHandler('study-offer-status', () => ({ visible: proactive.showingInBar() }), 'bar');
+  localHandler('study-offer-status', () => proactive.barTiming(), 'bar');
   localHandler('review-study-offer', state => {
     if (state.window.isFocused() && proactive.showingInBar()) return proactive.review();
   }, 'bar');

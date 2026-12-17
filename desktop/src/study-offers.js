@@ -136,7 +136,7 @@ function makeStudyOffers({
       const entry = { key, time };
       if (offer.occurrence) entry.occurrence = offer.occurrence;
       if (!write({ ...latest, history: [...history, entry] })) return;
-      current = { offer: { ...offer }, scope: setting.scope, expires, bar: offerInBar };
+      current = { offer: { ...offer }, scope: setting.scope, expires, startsAt: checkedAt + offer.seconds_until * 1000, bar: offerInBar };
       expire = setTimeout(clearOffer, expires - time);
       expire.unref?.();
       if (offerInBar) showInBar(true);
@@ -153,6 +153,8 @@ function makeStudyOffers({
 
   return {
     check, review, cancel, dismiss: clearOffer,
+    barTiming: () => current?.bar && current.expires > now()
+      ? { startsAt: current.startsAt, expiresAt: current.expires } : null,
     showingInBar: () => Boolean(current?.bar && current.expires > now()),
   };
 }

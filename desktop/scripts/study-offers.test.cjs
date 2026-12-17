@@ -190,3 +190,36 @@ test('an offer beyond the short agenda is included without altering the schedule
     assert.equal(prioritizeOffer({ ...data, ...changes }, candidate, 2), null);
   }
 });
+
+test('bar timing exposes only the start and expiry anchored before a slow fetch', async () => {
+  const { state, offers } = fixture();
+  const checkedAt = state.now;
+  state.fetch = () => {
+    state.now += 12_000;
+    return state.live;
+  };
+  await offers.check();
+  const startsAt = checkedAt + state.live.offer.seconds_until * 1000;
+  const expiresAt = checkedAt + state.live.offer.seconds_remaining * 1000;
+  assert.deepEqual(offers.barTiming(), { startsAt, expiresAt });
+  state.now = expiresAt;
+  assert.equal(offers.barTiming(), null);
+});
+
+test('native notifications never expose timing in the bar', async () => {
+  const { state, offers } = fixture('active');
+  state.visible = false;
+  await offers.check();
+  assert.equal(state.native.length, 1);
+  assert.equal(offers.barTiming(), null);
+});
+
+test('late offers show until dismissed', async () => {
+  const { state, offers } = fixture();
+  state.live.offer.seconds_until = -30;
+  state.live.offer.seconds_remaining = 60;
+  await offers.check();
+  assert.equal(offers.barTiming().startsAt, state.now - 30_000);
+  offers.dismiss();
+  assert.equal(offers.barTiming(), null);
+});

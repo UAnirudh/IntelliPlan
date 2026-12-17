@@ -45,7 +45,8 @@ Opening that editor or Planner closes the overlay. If you have an unsent
 question, recording, screenshot or selected assignment, choose **Return to
 draft** to keep working. Escape dismisses the warning without leaving Agenda.
 
-With study offers enabled, click **Study soon** on the compact bar to
+With study offers enabled, the compact bar counts down to the next session
+in minutes and shows **Study now** at the scheduled start. Click it to
 review the exact upcoming block in Plani. Start or reschedule it there.
 Select **Find Canvas assignments when I start** to open the assignment
 picker after the session starts. Plani suggests a unique course and title
