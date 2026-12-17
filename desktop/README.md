@@ -89,7 +89,7 @@ shortcut starts a recording or captures an image.
 
 To work through a problem, capture a screenshot, choose **Circle a problem**
 and draw a loop in the enlarged preview. The rectangle shows exactly what
-will be attached. Arrow keys adjust the top left. Hold Shift to adjust the
+will be attached. Drag any corner to refine it. Arrow keys adjust the top left. Hold Shift to adjust the
 bottom right, or add Ctrl (Command on Mac) for one-pixel changes. Press
 Escape to cancel and return to your draft.
 
@@ -162,7 +162,7 @@ Your guesses and scores stay out of the draft. Review it before choosing **Send*
 
 When screen tutoring is available for a selected window, **Circle a problem**
 freezes one snapshot locally. Draw a loop or use the arrow keys to move the
-rectangle. Shift and an arrow resize it. **Use this area** discards the full
+rectangle. Drag a corner or use Shift and an arrow to resize it. **Use this area** discards the full
 snapshot and shows the exact crop. An empty question gets a step-by-step
 prompt that you can edit. Existing drafts stay intact.
 

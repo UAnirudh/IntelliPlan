@@ -48,11 +48,11 @@ function clearSelection(mode = 'live') {
 function redraw() {
   paintSelection(preview, frozen, bounds, stroke?.points || []);
   const rect = cropPixels(bounds, frozen.width, frozen.height);
-  $('confirm-selection').disabled = !rect;
+  $('confirm-selection').disabled = Boolean(stroke) || !rect;
   // Keep the canvas stationary while retrying after an incomplete circle.
   if (stroke) return;
   $('selection-help').textContent = bounds && !rect ? 'Choose a smaller area at least 16 pixels wide and high.' :
-    'Circle one problem. The rectangle shows what will be shared. Arrows move it, Shift + arrows resize it.';
+    'Circle one problem. Drag corners to refine the shared area. Arrows move it, Shift + arrows resize it.';
 }
 
 function beginSelection(initialBounds) {
@@ -93,25 +93,36 @@ function cursor(event) {
 preview.addEventListener('pointerdown', event => {
   if (!event.isTrusted || event.button !== 0 || stroke || selectionMode !== 'editing') return;
   preview.setPointerCapture(event.pointerId);
-  stroke = { id: event.pointerId, points: [cursor(event)] };
-  bounds = null;
+  const point = cursor(event);
+  stroke = { id: event.pointerId, points: [point], previous: bounds, start: point,
+    corner: cropCorner(bounds, point, preview.getBoundingClientRect()) };
+  if (!stroke.corner) bounds = null;
   redraw();
 });
 preview.addEventListener('pointermove', event => {
   if (event.pointerId !== stroke?.id || stroke.points.length >= 1024) return;
-  stroke.points.push(cursor(event));
+  const current = cursor(event);
+  if (stroke.corner) {
+    bounds = dragCorner(stroke.previous, stroke.corner, stroke.start, current);
+  } else {
+    stroke.points.push(current);
+  }
   redraw();
 });
 preview.addEventListener('pointerup', event => {
   if (event.pointerId !== stroke?.id) return;
   stroke.points.push(cursor(event));
-  bounds = circleBounds(stroke.points);
+  if (stroke.corner) {
+    bounds = dragCorner(stroke.previous, stroke.corner, stroke.start, stroke.points.at(-1));
+  } else {
+    bounds = circleBounds(stroke.points);
+  }
   stroke = null;
   redraw();
   if (!bounds) $('selection-help').textContent = 'Draw a closed loop around the problem to try again.';
 });
 preview.addEventListener('lostpointercapture', () => {
-  if (stroke) { stroke = null; redraw(); }
+  if (stroke) { bounds = stroke.corner ? stroke.previous : null; stroke = null; redraw(); }
 });
 preview.addEventListener('keydown', event => {
   if (selectionMode !== 'editing' || stroke || !event.key.startsWith('Arrow')) return;
@@ -122,7 +133,7 @@ preview.addEventListener('keydown', event => {
 
 $('confirm-selection').addEventListener('click', event => {
   const rect = cropPixels(bounds, frozen.width, frozen.height);
-  if (!event.isTrusted || !rect || selectionMode !== 'editing' || asking) return;
+  if (!event.isTrusted || stroke || !rect || selectionMode !== 'editing' || asking) return;
   preview.width = rect.width;
   preview.height = rect.height;
   preview.getContext('2d').drawImage(frozen, rect.x, rect.y, rect.width, rect.height, 0, 0, rect.width, rect.height);

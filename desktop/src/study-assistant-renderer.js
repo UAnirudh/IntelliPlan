@@ -868,6 +868,9 @@ function updateCrop() {
   const { width, height } = cropSize();
   $('apply-crop').disabled = width < 1 || height < 1 ||
     (width === snapshot.naturalWidth && height === snapshot.naturalHeight);
+  const corners = $('crop-corners');
+  corners.setAttribute('d', $('apply-crop').disabled ? '' :
+    [left, right].flatMap(x => [top, bottom].map(y => 'M' + x + ' ' + y + 'h0')).join(' '));
   showImageSize(width, height, true);
 }
 
@@ -883,7 +886,7 @@ function setCropMode(enabled, circle = false) {
   }
   $('problem-loop').removeAttribute('points');
   $('crop-help').textContent = circling
-    ? 'Draw a loop around one problem. Review the highlighted rectangle. Arrow keys adjust its start, Shift + arrows adjust its end.'
+    ? 'Circle one problem. Drag corners to refine it. Arrow keys adjust its start, Shift + arrows adjust its end.'
     : cropHelp;
   if (enabled) $('crop-help').textContent += navigator.platform.startsWith('Mac')
     ? ' Hold ⌘ for single pixels.' : ' Hold Ctrl for single pixels.';
@@ -926,9 +929,12 @@ $('begin-crop').addEventListener('click', event => {
 });
 
 cropArea.addEventListener('pointerdown', event => {
-  if (!crop || !event.isPrimary || event.button !== 0) return;
+  if (!crop || cropDrag || !event.isPrimary || event.button !== 0) return;
   cropDrag = { id: event.pointerId, start: positionInImage(event), previous: crop };
-  if (circling) {
+  if (!$('apply-crop').disabled) {
+    cropDrag.corner = cropCorner(crop, cropDrag.start, cropArea.getBoundingClientRect());
+  }
+  if (circling && !cropDrag.corner) {
     cropDrag.points = [cropDrag.start];
     $('apply-crop').disabled = true;
   }
@@ -937,6 +943,11 @@ cropArea.addEventListener('pointerdown', event => {
 cropArea.addEventListener('pointermove', event => {
   if (event.pointerId !== cropDrag?.id) return;
   const end = positionInImage(event);
+  if (cropDrag.corner) {
+    crop = dragCorner(cropDrag.previous, cropDrag.corner, cropDrag.start, end);
+    updateCrop();
+    return;
+  }
   if (circling) {
     const points = cropDrag.points;
     const last = points.at(-1);
@@ -957,7 +968,10 @@ cropArea.addEventListener('pointermove', event => {
 });
 cropArea.addEventListener('pointerup', event => {
   if (event.pointerId !== cropDrag?.id) return;
-  if (!circling) {
+  if (cropDrag.corner) {
+    crop = dragCorner(cropDrag.previous, cropDrag.corner, cropDrag.start, positionInImage(event));
+  }
+  if (!circling || cropDrag.corner) {
     if (crop.left === crop.right || crop.top === crop.bottom) crop = cropDrag.previous;
     cropDrag = null;
     updateCrop();
@@ -973,7 +987,7 @@ cropArea.addEventListener('pointerup', event => {
 cropArea.addEventListener('lostpointercapture', event => {
   if (event.pointerId !== cropDrag?.id) return;
   $('problem-loop').removeAttribute('points');
-  if (circling || crop.left === crop.right || crop.top === crop.bottom) {
+  if (circling || cropDrag.corner || crop.left === crop.right || crop.top === crop.bottom) {
     crop = cropDrag.previous;
     updateCrop();
   }
@@ -1001,7 +1015,7 @@ cropArea.addEventListener('keydown', event => {
 });
 
 $('apply-crop').addEventListener('click', event => {
-  if (!event.isTrusted || !crop || (circling && cropDrag)) return;
+  if (!event.isTrusted || !crop || cropDrag) return;
   const { x, y, width, height } = cropSize();
   if (!width || !height) return;
   const canvas = document.createElement('canvas');

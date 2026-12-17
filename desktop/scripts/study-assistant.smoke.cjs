@@ -482,6 +482,32 @@ async function checkLocalReader(panel, expected) {
   console.log('PASS installed local speech start and stop on synthetic reply at zero volume');
 }
 
+async function dragSelectionCorner(win, selector, expression) {
+  const { rect, initial } = await script(win, `(async () => {
+    const el = document.querySelector('${selector}');
+    el.scrollIntoView({ block: 'center' });
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return { rect: el.getBoundingClientRect().toJSON(), initial: ${expression} };
+  })()`);
+  const startX = Math.round(rect.left + initial.right * rect.width / 100);
+  const startY = Math.round(rect.top + initial.bottom * rect.height / 100);
+  const x = startX - Math.round(.08 * rect.width);
+  const y = startY - Math.round(.08 * rect.height);
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: startX, y: startY });
+  await pause(40);
+  win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, x: startX, y: startY });
+  await pause(40);
+  win.webContents.sendInputEvent({ type: 'mouseMove', modifiers: ['leftButtonDown'], x, y });
+  await pause(40);
+  win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, x, y });
+  await pause(40);
+  const final = await script(win, expression);
+  assert.equal(final.left, initial.left);
+  assert.equal(final.top, initial.top);
+  assert.ok(Math.abs(initial.right - final.right - 8) < 2);
+  assert.ok(Math.abs(initial.bottom - final.bottom - 8) < 2);
+}
+
 async function captureForReview(window, filename) {
   if (!screenshots) return;
   mkdirSync(screenshots, { recursive: true });
@@ -1665,7 +1691,7 @@ async function main() {
         const angle = i * Math.PI / 10;
         const point = { x: Math.round(box.x + box.width * (.5 + .25 * Math.cos(angle))),
           y: Math.round(box.y + box.height * (.5 + .22 * Math.sin(angle))) };
-        panel.webContents.sendInputEvent({ type: 'mouseMove', ...point });
+        panel.webContents.sendInputEvent({ type: 'mouseMove', modifiers: i ? ['leftButtonDown'] : [], ...point });
         if (!i || i === steps) panel.webContents.sendInputEvent({
           type: i ? 'mouseUp' : 'mouseDown', button: 'left', clickCount: 1, ...point });
         await pause(24);
@@ -1674,6 +1700,7 @@ async function main() {
     for (const [goal, prompt] of [['hint', /one small hint/], ['check', /visible steps/]]) {
       await click(panel, '#selection-goal label:has(input[value="' + goal + '"])');
       await draw(20);
+      await dragSelectionCorner(panel, '#crop-area', 'crop');
       await click(panel, '#apply-crop');
       await restored();
       assert.match(await draft(), prompt);
@@ -2322,7 +2349,7 @@ async function main() {
         const angle = i * Math.PI / 10;
         const point = { x: Math.round(box.x + box.width * (.28 + .25 * Math.cos(angle))),
           y: Math.round(box.y + box.height * (.35 + .1 * Math.sin(angle))) };
-        indicator.webContents.sendInputEvent({ type: 'mouseMove', ...point });
+        indicator.webContents.sendInputEvent({ type: 'mouseMove', modifiers: i ? ['leftButtonDown'] : [], ...point });
         if (!i || i === steps) indicator.webContents.sendInputEvent({
           type: i ? 'mouseUp' : 'mouseDown', button: 'left', clickCount: 1, ...point });
         await pause(24);
@@ -2337,6 +2364,7 @@ async function main() {
     await draw(20);
     const positions = await script(indicator, 'strokePositions');
     assert.ok(positions.length > 2 && new Set(positions).size === 1, 'canvas stays still during a retry');
+    await dragSelectionCorner(indicator, '#selection-preview', 'bounds');
     await captureForReview(indicator, 'study-monitor-circle.png');
     const fullSize = await script(indicator, '[frozen.width, frozen.height]');
     await click(indicator, '#confirm-selection');

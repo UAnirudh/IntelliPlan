@@ -239,11 +239,12 @@
               <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
                 <path id="crop-mask" fill-rule="evenodd"/>
                 <rect id="crop-box" vector-effect="non-scaling-stroke"/>
+                <path id="crop-corners" vector-effect="non-scaling-stroke" stroke="#79f5d4" stroke-width="10" stroke-linecap="round"/>
                 <polyline id="problem-loop" vector-effect="non-scaling-stroke"/>
               </svg>
             </div>
           </div>
-          <p id="crop-help" class="muted" hidden>Drag to select an area. Use arrow keys to move the top-left corner, or Shift + arrows to move the bottom-right corner.</p>
+          <p id="crop-help" class="muted" hidden>Drag to select, then drag corners to adjust. Use arrow keys to move the top-left corner, or Shift + arrows to move the bottom-right corner.</p>
           <p id="snapshot-dimensions" class="muted" role="status"></p>
           <label id="comparison" hidden>
             <input type="checkbox" id="compare-step">

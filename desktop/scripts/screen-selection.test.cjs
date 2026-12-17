@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { cropPixels, moveCrop, circleBounds } = require('../src/screen-selection');
+const { cropPixels, moveCrop, circleBounds, cropCorner, dragCorner } = require('../src/screen-selection');
 
 test('cropPixels validates inputs', async (t) => {
   await t.test('rejects full frame', () => {
@@ -52,4 +52,27 @@ test('an open gesture cannot become a selected problem', () => {
     { x: 90, y: 90 }, { x: 50, y: 90 }, { x: 10, y: 90 }, { x: 10, y: 50 }];
   assert.equal(circleBounds(points), null);
   assert.deepEqual(circleBounds([...points, points[0]]), { left: 10, top: 10, right: 90, bottom: 90 });
+});
+
+const bounds = { left: 20, top: 30, right: 70, bottom: 80 };
+const rect = { width: 400, height: 200 };
+
+test('cropCorner finds nw', () => {
+  const result = cropCorner(bounds, { x: 21, y: 31 }, rect);
+  assert.equal(result, 'nw');
+});
+
+test('dragCorner moves nw corner', () => {
+  const start = { x: 20, y: 30 };
+  const current = { x: 25, y: 35 };
+  const result = dragCorner(bounds, 'nw', start, current);
+  assert.equal(result.left, 25);
+  assert.equal(result.top, 35);
+});
+
+test('dragging across the opposite corner keeps it fixed', () => {
+  assert.deepEqual(dragCorner(bounds, 'se', { x: 70, y: 80 }, { x: 0, y: 0 }),
+    { ...bounds, right: 24, bottom: 34 });
+  assert.equal(cropCorner(bounds, { x: 23, y: 30 }, rect), null);
+  assert.equal(cropCorner(null, { x: 20, y: 30 }, rect), null);
 });
