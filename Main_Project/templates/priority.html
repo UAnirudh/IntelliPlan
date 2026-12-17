@@ -171,11 +171,7 @@ document.addEventListener('click', (e) => {
     body: JSON.stringify(assignment)
   }).then(r => r.json()).then(data => {
     if (data.status === 'ok') {
-      const card = btn.closest('.assignment-card');
-      card.style.transition = 'opacity 0.3s, transform 0.3s';
-      card.style.opacity = '0';
-      card.style.transform = 'translateX(8px)';
-      setTimeout(() => card.remove(), 300);
+      removePriorityAssignment(assignment.title);
       showToast('Moved to Tests', 'primary');
     } else {
       btn.disabled = false;
@@ -207,10 +203,7 @@ document.addEventListener('click', (e) => {
     .then(r => r.json().catch(() => ({})))
     .then(d => {
       if (d && d.status === 'ok') {
-        card.style.transition = 'opacity 0.25s, transform 0.25s';
-        card.style.opacity = '0';
-        card.style.transform = 'translateX(12px)';
-        setTimeout(() => card.remove(), 260);
+        removePriorityAssignment(title);
         showToast('Dismissed', 'low');
       } else {
         card.style.opacity = '1';
@@ -242,6 +235,12 @@ function showToast(msg, type) {
     animation:fadeUp 0.2s var(--ease-out) both;`;
   document.body.appendChild(t);
   setTimeout(() => { t.style.opacity = '0'; t.style.transition = 'opacity 0.3s'; setTimeout(() => t.remove(), 300); }, 2000);
+}
+
+function removePriorityAssignment(title) {
+  allAssignments = allAssignments.filter(assignment => assignment.title !== title);
+  updateStats(allAssignments);
+  renderCards(filterByTab(allAssignments, currentFilter));
 }
 
 function updateStats(assignments) {
@@ -346,7 +345,7 @@ fetch('/live')
     allAssignments = dedupeTasks(data);
     updateStats(allAssignments);
     autoMarkTests(allAssignments);
-    renderCards(filterByTab(allAssignments, 'high'));
+    renderCards(filterByTab(allAssignments, currentFilter));
   })
   .catch(() => {
     document.getElementById('assignmentsList').innerHTML =

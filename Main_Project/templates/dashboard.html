@@ -1084,7 +1084,6 @@ var _ipdState = {
   savedSchedule: null,
   editingTask: null,
   feedbackTask: null,
-  feedbackCard: null,
   silencedUntil: null,
   currentTab: 'today'
 };
@@ -1161,7 +1160,7 @@ function renderTaskList() {
       '<span class="ipd-task-badge ' + prio + '">' + prio + '</span>' +
       '<div class="ipd-task-actions">' +
         '<button class="ipd-task-action-btn" onclick="openEditTask(event, ' + taskJson + ')" title="Edit"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><use href="#i-edit"/></svg></button>' +
-        '<button class="ipd-task-action-btn" onclick="dismissTask(event, \'' + titleEsc.replace(/'/g, "\\'") + '\', this)" title="Dismiss"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><use href="#i-check-circle"/></svg></button>' +
+        '<button class="ipd-task-action-btn" onclick="openFeedbackModal(event, ' + i + ')" title="Mark done" aria-label="Mark done"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><use href="#i-check-circle"/></svg></button>' +
         (DASH_TEST_RE.test(t.title) ? '<button class="ipd-task-action-btn" onclick="dashMarkTest(event, ' + taskJson + ', this)" title="Mark as test"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><use href="#i-file"/></svg> Test</button>' : '') +
       '</div>' +
     '</div>';
@@ -1285,14 +1284,15 @@ function updateStats() {
    about where the answer came from; `_ipdCacheAge` holds the oldest of
    those so the page can say how current it is. */
 var _ipdCacheAge = null;
+var _ipdLoadId = 0;
 
-function ipdRead(url, fallback) {
+function ipdRead(url, fallback, loadId) {
   if (!window.IP || !IP.offline) {
     return fetch(url).then(function (r) { return r.json(); })
       .catch(function () { return fallback; });
   }
   return IP.offline.read(url).then(function (res) {
-    if (res.fromCache && res.cachedAt) {
+    if (loadId === _ipdLoadId && res.fromCache && res.cachedAt) {
       _ipdCacheAge = _ipdCacheAge === null ? res.cachedAt
                                            : Math.min(_ipdCacheAge, res.cachedAt);
     }
@@ -1301,12 +1301,14 @@ function ipdRead(url, fallback) {
 }
 
 async function loadDashboard() {
+  var loadId = ++_ipdLoadId;
   _ipdCacheAge = null;
   try {
     var [tasksRes, schedRes] = await Promise.all([
-      ipdRead('/tasks/unified', null),
-      ipdRead('/schedule/saved', {})
+      ipdRead('/tasks/unified', null, loadId),
+      ipdRead('/schedule/saved', {}, loadId)
     ]);
+    if (loadId !== _ipdLoadId) return;
     if (!tasksRes) throw new Error('no tasks available, online or cached');
 
     _ipdState.unifiedTasks = {
@@ -1325,6 +1327,7 @@ async function loadDashboard() {
     updateAssistantTip();
     renderCacheAge();
   } catch (e) {
+    if (loadId !== _ipdLoadId) return;
     var container = document.getElementById('ipdTaskList');
     if (container) {
       var offline = navigator.onLine === false;
@@ -1430,29 +1433,25 @@ function _dashToast(msg, href) {
 }
 
 // ── Feedback modal ───────────────────────────────────────────
-function openFeedbackModal(task, card) {
-  _ipdState.feedbackTask = task;
-  _ipdState.feedbackCard = card;
+function openFeedbackModal(event, index) {
+  event.stopPropagation();
+  _ipdState.feedbackTask = _ipdState.unifiedTasks[_ipdState.currentTab][index];
   document.getElementById('feedbackModal').style.display = 'flex';
 }
 
-function submitFeedback(difficulty) {
+async function submitFeedback(difficulty) {
   var task = _ipdState.feedbackTask;
-  var card = _ipdState.feedbackCard;
+  if (!task) return;
+  _ipdState.feedbackTask = null;
   document.getElementById('feedbackModal').style.display = 'none';
 
-  if (card) {
-    card.style.transition = 'opacity 0.2s, transform 0.2s';
-    card.style.transform = 'translateX(10px)';
-    card.style.opacity = '0';
-    setTimeout(function() { card.remove(); }, 220);
+  try {
+    await IP.request('/dismiss', { method: 'POST', body: { title: task.title, feedback: difficulty } });
+  } catch (error) {
+    IP.alert(error.message || 'Could not complete the task. Try again.');
+    return;
   }
-
-  fetch('/dismiss', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title: task.title, feedback: difficulty })
-  }).catch(function() {});
+  await loadDashboard();
 }
 
 // ── Mark as test ─────────────────────────────────────────────
@@ -1496,45 +1495,6 @@ function autoDashMarkTests(tasks) {
 }
 
 // ── Dismiss task ─────────────────────────────────────────────
-function dismissTask(e, title, btn) {
-  e.stopPropagation();
-  var taskData = _ipdState.unifiedTasks.today.concat(_ipdState.unifiedTasks.upcoming, _ipdState.unifiedTasks.overdue)
-    .find(function(t) { return t.title === title; });
-
-  if (taskData) {
-    openFeedbackModal(taskData, btn.closest('.ipd-task-card'));
-    return;
-  }
-  var card = btn.closest('.ipd-task-card');
-  btn.disabled = true;
-  if (card) card.style.opacity = '0.5';
-  fetch('/dismiss', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title: title })
-  })
-    .then(function(r) { return r.json().catch(function() { return {}; }); })
-    .then(function(d) {
-      if (d && d.status === 'ok') {
-        if (card) {
-          card.style.transition = 'opacity 0.2s, transform 0.2s';
-          card.style.transform = 'translateX(10px)';
-          card.style.opacity = '0';
-          setTimeout(function() { card.remove(); }, 220);
-        }
-      } else {
-        if (card) card.style.opacity = '1';
-        btn.disabled = false;
-        IP.alert(d && d.message ? d.message : 'Could not dismiss, try again.');
-      }
-    })
-    .catch(function() {
-      if (card) card.style.opacity = '1';
-      btn.disabled = false;
-      IP.alert('Network error, could not dismiss.');
-    });
-}
-
 function completeNotionTask(e, pageId) {
   e.stopPropagation();
   fetch('/notion/tasks/complete', {

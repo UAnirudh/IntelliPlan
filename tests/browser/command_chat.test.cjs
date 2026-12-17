@@ -14,6 +14,7 @@ function harness(owner, initial = {}, savedPlan) {
     return { children: [], style: { setProperty() {} }, value: '', events: {}, parentNode: null,
       addEventListener(name, handler) { this.events[name] = handler; },
       appendChild(child) { child.parentNode = this; this.children.push(child); },
+      replaceChildren() { this.children.forEach(child => { child.parentNode = null; }); this.children = []; },
       setAttribute() {}, focus() {}, dispatchEvent(event) { this.events[event.type]?.(event); }, remove() {
         if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(child => child !== this);
       } };
@@ -89,13 +90,22 @@ test('missing page identity neither restores nor persists a conversation', () =>
   assert.equal(h.storage.has(STORE), false);
   assert.equal(JSON.parse(h.requests[0].options.body).messages.length, 1);
 });
-test('late replies cannot resurrect a cleared conversation', async () => {
-  const h = harness('17'); h.submit(); h.reset();
+test('new chat clears the conversation in place and ignores late replies', async () => {
+  const h = harness('17');
+  h.submit();
+  h.reset();
+  assert.equal(h.ids.chatInner.children.length, 0);
+  assert.equal(h.ids.newConversation.hidden, true);
+  assert.equal(h.ids.sendMessage.disabled, true);
   h.requests[0].resolve({ status: 200, json: async () => ({ status: 'ok', reply: 'Stale reply' }) });
   await flush();
   assert.equal(h.storage.has(STORE), false);
-  assert.equal(h.ids.chatInner.children.some(el => el.innerHTML === 'Stale reply'), false);
-  assert.equal(h.reloads(), 1);
+  assert.equal(h.ids.chatInner.children.length, 0);
+  assert.equal(h.reloads(), 0);
+  h.submit('A fresh question');
+  assert.deepEqual(JSON.parse(h.requests[1].options.body).messages, [
+    { role: 'user', content: 'A fresh question' },
+  ]);
 });
 test('account change response clears conversation and reloads without applying actions', async () => {
   const h = harness('17'); h.submit();
