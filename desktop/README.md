@@ -66,6 +66,11 @@ to the current account on this computer. Plani leaves your draft alone.
 Choose **Read Canvas materials** to open the match, **Choose another** to
 browse, or **Cancel** to keep studying without attaching anything.
 
+If the title has no match, Plani lists up to three assignments from the
+same course due today or later (UTC), nearest first. Entries with the
+same title and due date are omitted. Choose an assignment before opening
+its materials or starting a quiz. **Choose another** opens the full list.
+
 If multiple assignments match and Plani cannot identify a single one,
 it offers a date picker when every candidate has a different valid deadline.
 The dates are shown in UTC. Choose the date, then **Read materials** or

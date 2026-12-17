@@ -110,8 +110,8 @@ function updateControls() {
     !$('source-picker').hidden;
   $('browse-assignments').disabled = busy;
   $('assignment-options').disabled = busy;
-  $('deadline-choice').disabled = busy || sessionBusy;
-  $('quiz-deadline').disabled = $('read-deadline').disabled = busy || sessionBusy || !$('deadline-choice').value;
+  $('course-options').disabled = $('deadline-choice').disabled = busy || sessionBusy;
+  $('quiz-deadline').disabled = $('read-deadline').disabled = busy || sessionBusy || !selectedDeadline();
   $('quiz-match').disabled = $('assignment-match').disabled = busy || sessionBusy;
   $('quiz-match').hidden = $('assignment-match').hidden = !assignmentMatch || Boolean($('assignment-options').value);
   $('choose-assignment').disabled = busy || !$('assignment-options').value;
@@ -233,15 +233,60 @@ function showAssignment(value) {
 
 let deadlineChoices = [];
 
-function showDeadlinePicker(choices) {
+function renderCourseOptions(choices) {
+  const fieldset = $('course-options');
+
+  fieldset.replaceChildren();
+
+  if (choices.length === 0) {
+    fieldset.hidden = true;
+    return;
+  }
+
+  fieldset.hidden = false;
+
+  choices.forEach(choice => {
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'course-choice';
+    input.value = choice.selection;
+
+    const label = document.createElement('label');
+    label.appendChild(input);
+
+    const title = document.createElement('strong');
+    title.textContent = choice.title;
+    label.appendChild(title);
+
+    const due = document.createElement('small');
+    due.textContent = choice.due;
+    label.appendChild(due);
+
+    input.addEventListener('change', updateControls);
+    fieldset.appendChild(label);
+  });
+}
+
+function selectedDeadline() {
+  return $('course-options').hidden ? $('deadline-choice').value :
+    $('course-options').querySelector('input:checked')?.value;
+}
+
+function showDeadlinePicker(choices, courseChoices = []) {
   const picker = $('deadline-picker');
   const select = $('deadline-choice');
 
-  deadlineChoices = choices;
-  picker.hidden = choices.length === 0;
+  renderCourseOptions(courseChoices);
+  select.hidden = courseChoices.length > 0;
+  deadlineChoices = select.hidden ? courseChoices : choices;
+  picker.hidden = deadlineChoices.length === 0;
   select.replaceChildren();
   $('quiz-deadline').disabled = $('read-deadline').disabled = true;
   if (picker.hidden) return;
+  if (select.hidden) {
+    $('deadline-label').textContent = 'Coming up in this course';
+    return;
+  }
   $('deadline-label').textContent = choices.length + ' Canvas assignments share this title';
   select.append(new Option('Choose a due date', ''));
   choices.forEach(choice => {
@@ -253,8 +298,9 @@ function showDeadlinePicker(choices) {
 function fillAssignmentOptions(select, assignments, sessionView, scheduledId) {
   const currentSelection = sessionView?.kind === 'next' ? 'Matches your next block' : 'Matches your session';
 
-  const { matches, others, match, part, byDate, choices } = groupCanvasAssignments(assignments, sessionView);
-  showDeadlinePicker(scheduledId ? choices : []);
+  const { matches, others, match, part, byDate, choices, courseChoices } =
+    groupCanvasAssignments(assignments, sessionView, scheduledId ? new Date().toISOString().slice(0, 10) : null);
+  showDeadlinePicker(scheduledId ? choices : [], courseChoices);
   assignmentMatch = match;
   $('assignment-match-title').textContent = match?.title || '';
   const due = byDate ? 'Due ' + new Date(match.dueDate).toLocaleDateString(undefined, {
@@ -1385,6 +1431,7 @@ async function openAssignments(scheduledId) {
     feedback(!scheduledId && matches ? 'Assignments from ' + sessionView.course + ' appear first.' : '');
   });
   if (!$('assignment-picker').hidden) {
+    if (!$('course-options').hidden) return $('course-options').querySelector('input').focus();
     $(deadlineChoices.length ? 'deadline-choice' : scheduledId && assignmentMatch ? 'assignment-match' : 'assignment-options').focus();
   }
 }
@@ -1397,7 +1444,7 @@ $('deadline-choice').addEventListener('change', updateControls);
 for (const id of ['read-deadline', 'quiz-deadline']) {
   $(id).addEventListener('click', event => {
     if (!event.isTrusted || $(id).disabled || $('deadline-picker').hidden) return;
-    const choice = deadlineChoices.find(item => item.selection === $('deadline-choice').value);
+    const choice = deadlineChoices.find(item => item.selection === selectedDeadline());
     if (choice) void useMatchedMaterials(event, id === 'quiz-deadline', choice);
   });
 }

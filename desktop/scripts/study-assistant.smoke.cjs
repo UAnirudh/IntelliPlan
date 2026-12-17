@@ -26,6 +26,8 @@ const agendaReads = [];
 const moveRequests = [];
 const assignmentReads = [];
 const splitSession = process.argv.includes('--scheduled-materials-split-only');
+const courseQuiz = process.argv.includes('--scheduled-materials-course-quiz-only');
+const courseSession = courseQuiz || process.argv.includes('--scheduled-materials-course-only');
 const deadlineQuiz = process.argv.includes('--scheduled-materials-deadline-quiz-only');
 const deadlineSession = deadlineQuiz || process.argv.includes('--scheduled-materials-deadline-only');
 const syntheticAssignmentScope = 'signed-synthetic-assignment-scope';
@@ -151,7 +153,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.url === '/api/active/scheduled-start' && req.method === 'POST') {
     if (studyOfferCandidate || process.argv.includes('--shared-clock-only') || process.argv.includes('--shared-panel-only')) return send(200, { started: false });
-    active = { id: 823, state: 'running', title: 'Synthetic automatic session' + (splitSession ? ' (part 2 of 3)' : ''),
+    active = { id: 823, state: 'running', title: courseSession ? 'Prepare for the midterm' : 'Synthetic automatic session' + (splitSession ? ' (part 2 of 3)' : ''),
       active_seconds: process.argv.includes('--goal-review-only') ? 1500 : process.argv.includes('--bar-clock-only') ? 750 : 0,
       planned_minutes: 25, due_date: splitSession ? '2026-12-18' : null,
       course: 'Synthetic Algebra' };
@@ -249,9 +251,14 @@ const server = http.createServer(async (req, res) => {
         { id: '25', course_id: '98', title: selectedStudy.title, course: selectedStudy.course },
       ] : []),
       ...(process.argv.some(flag => flag.startsWith('--scheduled-materials')) ? [
+        ...(courseSession ? [
+          { id: '28', course_id: '98', title: 'Linear equations', course: 'Synthetic Algebra', due_date: '2099-12-21' },
+          { id: '29', course_id: '98', title: 'Practice exam', course: 'Synthetic Algebra', due_date: '2099-12-22' },
+          { id: '30', course_id: '98', title: 'Old exam', course: 'Synthetic Algebra', due_date: '2020-12-22' },
+        ] : []),
         ...(splitSession || deadlineSession ? [{ id: '26', course_id: '98', title: 'Synthetic automatic session',
           course: 'Synthetic Algebra', due_date: '2026-12-11' }] : []),
-        { id: '25', course_id: '98', title: 'Synthetic automatic session', course: 'Synthetic Algebra', due_date: '2026-12-18' },
+        { id: '25', course_id: '98', title: 'Synthetic automatic session', course: 'Synthetic Algebra', due_date: courseSession ? '2099-12-18' : '2026-12-18' },
       ] : []),
       ...(ambiguousMatch ? [{ id: '26', course_id: '98', title: 'Synthetic geometry review', course: 'Synthetic Algebra' }] : []),
       ...(process.argv.includes('--course-practice-only') ? [
@@ -304,7 +311,7 @@ const server = http.createServer(async (req, res) => {
       title: 'Triangle area and height',
       supports_course_labels: true,
       ...(!splitSession ? { supports_card_review: true } : {}),
-      content: (splitSession || deadlineQuiz || process.argv.includes('--scheduled-materials-quiz-only') ?
+      content: (splitSession || courseQuiz || deadlineQuiz || process.argv.includes('--scheduled-materials-quiz-only') ?
         'A triangle is a polygon with three sides. ' : '') + 'Assignment directions: Draw a triangle and label its base.\n\nGeometry guide: The height is perpendicular to the base.\n\nCompare <b>two triangles</b> with the same area.',
       skipped_count: 1,
     });
@@ -1863,12 +1870,37 @@ async function main() {
   }
   const directQuiz = splitSession || process.argv.includes('--scheduled-materials-quiz-only');
   const labelled = process.argv.includes('--scheduled-materials-label-only');
-  if (process.argv.includes('--scheduled-materials-only') || directQuiz || labelled || deadlineSession) {
+  if (courseSession || process.argv.includes('--scheduled-materials-only') || directQuiz || labelled || deadlineSession) {
     proactiveSetting = { scope: studyOfferScope, mode: 'off', prepareCanvas: true };
     await assistant.checkScheduled();
     assert.equal(assignmentReads.length, 0);
     await scheduledClick();
     const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+    if (courseSession) {
+      await until(() => shownControl(panel, 'course-options'), 'same-course suggestions');
+      assert.deepEqual(await script(panel, 'Array.from(document.querySelectorAll("#course-options strong"), el => el.textContent)'),
+        ['Synthetic automatic session', 'Linear equations', 'Practice exam']);
+      assert.equal(await script(panel, '$("read-deadline").disabled && $("quiz-deadline").disabled'), true);
+      assert.equal(await script(panel, 'document.querySelector("#course-options input:checked")'), null);
+      await click(panel, '#course-options input');
+      await until(() => script(panel, '!$("read-deadline").disabled && !$("quiz-deadline").disabled'), 'course selection ready');
+      await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await captureForReview(panel, 'course-options.png');
+      assert.deepEqual(assignmentReads, ['GET']);
+      assert.deepEqual(received, []);
+      if (courseQuiz) {
+        await click(panel, '#quiz-deadline');
+        await until(() => shownControl(panel, 'drill'), 'selected course quiz');
+      } else {
+        await click(panel, '#read-deadline');
+        await until(() => shownControl(panel, 'materials-text'), 'selected course materials');
+        assert.match(await readText(panel, '#materials-text'), /perpendicular/);
+      }
+      assistant.suspend();
+      tray.destroy();
+      console.log('PASS scheduled course suggestions require a choice before opening Canvas materials');
+      return;
+    }
     if (deadlineSession) {
       await until(() => script(panel, 'document.querySelector("#deadline-choice")?.checkVisibility()'), 'picker');
       const optionCount = await script(panel, 'document.querySelector("#deadline-choice").options.length');

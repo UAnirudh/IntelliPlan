@@ -543,6 +543,71 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
   font-weight: 600;
 }
 
+#tutor-panel:has(#course-options:not([hidden])) .tutor-heading { display: none; }
+#assignment-picker:has(#course-options:not([hidden])) { padding: 0; }
+#course-options {
+  display: grid;
+  min-width: 0;
+  max-height: 178px;
+  overflow-y: auto;
+  grid-column: 1 / -1;
+  border: none;
+  margin: 0;
+  padding: 0;
+  gap: 4px;
+}
+
+#course-options label {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  padding: 3px 7px;
+  border-radius: 10px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+#course-options label input[type="radio"] {
+  grid-column: 1;
+  accent-color: var(--accent);
+  grid-row: 1 / span 2;
+  margin: 0;
+  width: 18px;
+  height: 18px;
+}
+
+#course-options label strong {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: .95rem;
+  font-weight: 600;
+  line-height: 1.2;
+  word-break: break-word;
+}
+
+#course-options label small {
+  grid-column: 2;
+  grid-row: 2;
+  color: var(--muted);
+  font-size: .86rem;
+  font-weight: 400;
+}
+
+#course-options label:hover {
+  background: var(--tint);
+}
+
+#course-options label:has(input:checked) {
+  background: var(--tint);
+  border-color: var(--accent);
+}
+
+#course-options label:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 #read-deadline {
   background-color: var(--accent);
   color: var(--on-accent);

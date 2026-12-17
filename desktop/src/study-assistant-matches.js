@@ -38,8 +38,61 @@ function canvasDeadlineChoices(candidates) {
   }));
 }
 
-function groupCanvasAssignments(assignments, sessionView) {
-  const normalize = s => typeof s === 'string' ? s.normalize('NFKC').trim().toUpperCase().replace(/\s+/g, ' ') : '';
+const normalizeCanvasText = s => typeof s === 'string' ? s.normalize('NFKC').trim().toUpperCase().replace(/\s+/g, ' ') : '';
+
+function canvasCourseChoices(matches, today) {
+  if (!Array.isArray(matches) || !validDay(today)) return [];
+
+  const candidates = matches.filter(item => {
+    return (
+      item &&
+      typeof item.title === 'string' &&
+      item.title.trim() !== '' &&
+      typeof item.selection === 'string' &&
+      item.selection.trim() !== '' &&
+      validDay(item.dueDate) &&
+      item.dueDate >= today
+    );
+  });
+
+  const titleCounts = new Map();
+  const selectionCounts = new Map();
+
+  for (const item of candidates) {
+    const normTitle = normalizeCanvasText(item.title) + '|' + item.dueDate;
+    titleCounts.set(normTitle, (titleCounts.get(normTitle) || 0) + 1);
+    selectionCounts.set(item.selection, (selectionCounts.get(item.selection) || 0) + 1);
+  }
+
+  const finalCandidates = candidates.filter(item => {
+    const normTitle = normalizeCanvasText(item.title) + '|' + item.dueDate;
+    return titleCounts.get(normTitle) === 1 && selectionCounts.get(item.selection) === 1;
+  });
+
+  const format = new Intl.DateTimeFormat(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+
+  return finalCandidates
+    .sort((a, b) => {
+      const dateComp = a.dueDate.localeCompare(b.dueDate);
+      if (dateComp !== 0) return dateComp;
+      return a.title.localeCompare(b.title);
+    })
+    .slice(0, 3)
+    .map(item => ({
+      selection: item.selection,
+      title: item.title,
+      due: 'Due ' + format.format(new Date(item.dueDate)) + ' UTC',
+    }));
+}
+
+function groupCanvasAssignments(assignments, sessionView, today) {
+  const normalize = normalizeCanvasText;
 
   const course = normalize(sessionView?.course);
   const matches = [];
@@ -82,7 +135,9 @@ function groupCanvasAssignments(assignments, sessionView) {
   const score = item => item === match ? 2 : Number(ranked.has(item));
   matches.sort((a, b) => score(b) - score(a));
   const choices = match ? [] : canvasDeadlineChoices(candidates);
-  return { matches, others, match, part: match ? part : '', byDate: Boolean(match && candidates.length > 1), choices };
+  const courseChoices = !candidates.length && sessionView.kind === 'running'
+    ? canvasCourseChoices(matches, today) : [];
+  return { matches, others, courseChoices, match, part: match ? part : '', byDate: Boolean(match && candidates.length > 1), choices };
 }
 
-if (typeof module === 'object') module.exports = { groupCanvasAssignments };
+if (typeof module === 'object') module.exports = { groupCanvasAssignments, canvasCourseChoices };

@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {groupCanvasAssignments: group} = require('../src/study-assistant-matches');
+const {groupCanvasAssignments: group, canvasCourseChoices} = require('../src/study-assistant-matches');
 
 const base = {course:'Math',title:'Matrices',dueDate:'2026-12-01'};
 const other = {...base,dueDate:'2026-12-08'};
@@ -88,4 +88,51 @@ test('invalid, identical and adjacent dates never resolve duplicates', () => {
   for (const dueDate of ['2026-02-30', base.dueDate, '2026-12-02', '2026-11-30']) {
     assert.equal(group([base, { ...other, dueDate }], { ...session, dueDate: base.dueDate }).match, null);
   }
+});
+
+test('course suggestions show the nearest three unambiguous deadlines', () => {
+  const today = '2023-10-25';
+
+  assert.deepStrictEqual(canvasCourseChoices([], 'invalid-date'), [], 'Should return [] for invalid date');
+
+  const data1 = [
+    { selection: 'A', title: 'Task 1', dueDate: '2023-10-26' },
+    { selection: 'B', title: 'Task 2', dueDate: '2023-10-25' },
+    { selection: 'C', title: 'Task 3', dueDate: '2023-10-27' },
+    { selection: 'D', title: 'Task 4', dueDate: '2023-10-25' },
+  ];
+  const result1 = canvasCourseChoices(Object.freeze(data1), today);
+  assert.strictEqual(result1.length, 3, 'Should limit to 3 results');
+  assert.strictEqual(result1[0].selection, 'B', 'Should be sorted by date (today first)');
+  assert.strictEqual(result1[1].selection, 'D', 'Should be sorted by title on date tie');
+
+  const data2 = [
+    { selection: 'Past', title: 'Old', dueDate: '2020-01-01' },
+    { selection: 'MissingTitle', dueDate: '2023-10-26' },
+    { selection: 'NoDate', title: 'NoDate' },
+    { selection: 'Valid', title: 'Valid', dueDate: '2023-10-26' },
+  ];
+  const result2 = canvasCourseChoices(data2, today);
+  assert.strictEqual(result2.length, 1, 'Should skip past dates and malformed rows');
+  assert.strictEqual(result2[0].selection, 'Valid');
+
+  const data3 = [
+    { selection: 'First', title: ' duplicate ', dueDate: '2023-10-26' },
+    { selection: 'Second', title: 'Duplicate', dueDate: '2023-10-26' },
+    { selection: 'Unique', title: 'Unique', dueDate: '2023-10-26' },
+  ];
+  const result3 = canvasCourseChoices(data3, today);
+  assert.strictEqual(result3.length, 1, 'Should skip duplicate title/date combinations');
+  assert.strictEqual(result3[0].selection, 'Unique');
+  assert.match(result3[0].due, /UTC$/);
+  assert.equal(result3[0].title, 'Unique');
+  assert.deepEqual(canvasCourseChoices([data1[0], { ...data1[1], selection: 'A' }], today), []);
+});
+
+test('only a running course without a title match gets alternatives', () => {
+  const row = { ...other, title: 'Quiz', selection: 'x' };
+  const rows = [row, { ...row, course: 'Science', selection: 'y' }];
+  assert.deepEqual(group(rows, session, base.dueDate).courseChoices.map(x => x.selection), ['x']);
+  assert.deepEqual(group(rows, { ...session, kind: 'paused' }, base.dueDate).courseChoices, []);
+  assert.deepEqual(group([...rows, base, base], session, base.dueDate).courseChoices, []);
 });
