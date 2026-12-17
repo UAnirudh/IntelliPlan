@@ -356,6 +356,10 @@ function studyStatus(message = '', error = false) {
   $('study-status').dataset.error = String(error);
 }
 
+const moveFields = {
+  previous: 'date', next: 'date', earlier: 'time', later: 'time', shorter: 'duration', longer: 'duration',
+};
+
 function moveShortcut(action) {
   if (!reviewSelection || sessionBusy) return null;
   const date = $('study-move-date');
@@ -373,7 +377,7 @@ function updateStudyControls() {
   studySection.setAttribute('aria-busy', String(sessionBusy));
   for (const id of ['refresh-session', 'retry-session', 'start-study', 'open-active', 'pause-study',
     'finish-study', 'complete-study', 'end-study', 'cancel-finish', 'study-sign-in', 'open-study-planner',
-    'start-reviewed-study', 'open-reviewed-study', 'cancel-study-review', 'begin-study-move',
+    'start-reviewed-study', 'open-reviewed-study', 'cancel-study-review', 'begin-study-move', 'quick-study-opening',
     'study-move-time', 'cancel-study-move']) {
     $(id).disabled = sessionBusy;
   }
@@ -384,12 +388,17 @@ function updateStudyControls() {
   const changed = reviewSelection && (startTime.value !== reviewSelection.startTime ||
     (extendedMove && (date.value !== reviewSelection.date || Number(duration.value) !== reviewSelection.minutes)));
   date.disabled = duration.disabled = sessionBusy || !extendedMove;
-  for (const action of ['later', 'shorter', 'next']) {
+  for (const [action, field] of Object.entries(moveFields)) {
     const button = $('move-' + action);
-    button.hidden = !extendedMove && action !== 'later';
+    button.hidden = !extendedMove && field !== 'time';
     const proposed = moveShortcut(action);
     button.disabled = !proposed;
-    if (action === 'shorter') button.textContent = proposed ? 'Shorten to ' + proposed.minutes + ' min' : 'Shorten';
+    if (field === 'duration') {
+      const change = proposed ? Math.abs(proposed.minutes - Number(duration.value)) : 10;
+      button.textContent = (action === 'shorter' ? '−' : '+') + change + 'm';
+      button.setAttribute('aria-label', (action === 'shorter' ? 'Shorten' : 'Extend') +
+        (proposed ? ' to ' + proposed.minutes + ' minutes' : ' session'));
+    }
   }
   const invalid = sessionBusy || !startTime.validity.valid ||
     (extendedMove && (!date.validity.valid || !duration.validity.valid));
@@ -457,6 +466,7 @@ async function reviewAgenda(item, trigger) {
   $('offer-canvas').checked = false;
   $('study-review-heading').textContent = item.fromOffer ? 'Starting soon' : 'Review study session';
   $('begin-study-move').hidden = !moveZone;
+  $('quick-study-opening').hidden = !moveZone || !reviewSelection.canFindOpening || !startTime;
   $('study-move-zone').textContent = moveZone ? 'Planner time zone ' + moveZone : '';
   $('study-move-date-field').hidden = $('study-move-duration-field').hidden = !extendedMove;
   $('preview-study-move').textContent = extendedMove ? 'Review changes' : 'Check time';
@@ -1576,15 +1586,33 @@ $('open-reviewed-study').addEventListener('click', event => {
   if (event.isTrusted && reviewSelection) studyAction(() => assistant.openActive(reviewSelection.token));
 });
 $('cancel-study-review').addEventListener('click', cancelStudyReview);
-$('begin-study-move').addEventListener('click', event => {
-  if (!event.isTrusted || !reviewSelection) return;
+function beginMove(event, findOpening) {
+  if (!event.isTrusted || !reviewSelection || sessionBusy) return;
+  if ($('study-review-actions').hidden || $('begin-study-move').hidden) return;
+
+  if (findOpening) {
+    if (!reviewSelection.canFindOpening || $('quick-study-opening').hidden || $('quick-study-opening').disabled) return;
+    $('study-move-time').value = reviewSelection.startTime;
+    $('study-move-date').value = reviewSelection.date;
+    $('study-move-duration').value = reviewSelection.minutes;
+  }
   $('study-review-actions').hidden = true;
   $('study-move').hidden = false;
   updateStudyControls();
   updateControls();
-  $('study-move-time').focus();
+
+  if (findOpening && !$('find-study-opening').disabled) previewStudyMove(true);
+  else $('study-move-time').focus();
+}
+
+$('begin-study-move').addEventListener('click', event => {
+  beginMove(event, false);
 });
-for (const [action, field] of [['later', 'time'], ['next', 'date'], ['shorter', 'duration']]) {
+
+$('quick-study-opening').addEventListener('click', event => {
+  beginMove(event, true);
+});
+for (const [action, field] of Object.entries(moveFields)) {
   const button = $('move-' + action);
   button.addEventListener('click', event => {
     if (!event.isTrusted || button.disabled || button.hidden || $('study-move').hidden) return;

@@ -1,6 +1,5 @@
 'use strict';
 
-
 function studyMoveShortcut(action, draft, limits) {
   const newDraft = { ...draft };
 
@@ -28,25 +27,41 @@ function studyMoveShortcut(action, draft, limits) {
 
   switch (action) {
     case 'later':
+    case 'earlier': {
       const [hours, minutes] = newDraft.time.split(':').map(Number);
-      const totalMinutes = hours * 60 + minutes + 15;
-      if (totalMinutes + newDraft.minutes > 24 * 60) return null; // Beyond midnight
+      const totalMinutes = hours * 60 + minutes + (action === 'later' ? 15 : -15);
+      if (totalMinutes < 0 || totalMinutes + newDraft.minutes > 1440) return null;
       newDraft.time = `${String(Math.floor(totalMinutes / 60)).padStart(2, '0')}:${String(totalMinutes % 60).padStart(2, '0')}`;
       break;
+    }
 
     case 'shorter':
       if (!limits.extended || newDraft.minutes <= 5) return null;
       newDraft.minutes = Math.max(5, newDraft.minutes - 10);
       break;
 
-    case 'next':
+    case 'longer': {
       if (!limits.extended) return null;
-      if (!newDraft.date) return null;
-      const nextDate = new Date(newDraft.date);
-      nextDate.setUTCDate(nextDate.getUTCDate() + 1);
-      if (nextDate > new Date(limits.maxDate)) return null;
-      newDraft.date = nextDate.toISOString().split('T')[0];
+      const [h, m] = newDraft.time.split(':').map(Number);
+      const currentTotal = h * 60 + m;
+      const minutesToMidnight = 1440 - currentTotal;
+      const increase = Math.min(10, 300 - newDraft.minutes, minutesToMidnight - newDraft.minutes);
+
+      if (increase <= 0) return null;
+
+      newDraft.minutes += increase;
       break;
+    }
+
+    case 'next':
+    case 'previous': {
+      if (!limits.extended || !newDraft.date) return null;
+      const targetDate = new Date(newDraft.date);
+      targetDate.setUTCDate(targetDate.getUTCDate() + (action === 'next' ? 1 : -1));
+      if (targetDate < new Date(limits.minDate) || targetDate > new Date(limits.maxDate)) return null;
+      newDraft.date = targetDate.toISOString().split('T')[0];
+      break;
+    }
 
     default:
       return null;

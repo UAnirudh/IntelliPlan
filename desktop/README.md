@@ -28,10 +28,12 @@ display for a screenshot; review the capture before sending it.
 Open **Agenda** to browse up to 366 days ahead in the planner’s time zone.
 Choose **Review session** and **Reschedule** to change a study block’s date,
 time or length. Review the proposed change and any conflicts before saving.
-**15 min later** shifts the draft within the same day. Where supported,
-**Next day** keeps the same local time and **Shorten** trims up to ten
-minutes, with a five-minute minimum. Each shortcut clears any previous
-confirmation so you can check the updated time before committing.
+From the session review, choose **Find later time** to preview an opening
+using the scheduled start and length, or **Reschedule** to edit the draft.
+Use **−15m** and **+15m** to adjust the start within the same day.
+Where supported, **−1d** and **+1d** change the date and **−10m** and
+**+10m** adjust the duration within 5–300 minutes. Extensions stop at
+midnight. Each edit clears the previous confirmation.
 **Find later time** searches at least 15 minutes after the proposed start.
 If the selected length cannot fit, supported planners suggest the longest
 shorter gap of at least five minutes before midnight and the deadline.

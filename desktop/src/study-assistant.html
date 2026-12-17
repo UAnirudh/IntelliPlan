@@ -117,25 +117,30 @@
       <div id="study-review-actions" class="agenda-actions">
         <button id="start-reviewed-study" type="button" class="primary" hidden>Start this session</button>
         <button id="open-reviewed-study" type="button">Open Active Study</button>
+        <button id="quick-study-opening" type="button" hidden>Find later time</button>
         <button id="begin-study-move" type="button" hidden>Reschedule</button>
         <button id="cancel-study-review" type="button" class="quiet">Cancel</button>
       </div>
       <form id="study-move" hidden>
         <div class="study-move-fields">
-          <label id="study-move-date-field" hidden>Day
+          <div class="move-row" id="study-move-date-field" hidden>
+            <label for="study-move-date">Date</label>
             <input type="date" id="study-move-date" required disabled aria-describedby="study-move-zone study-move-scope">
-          </label>
-          <label for="study-move-time">Start time
+            <button type="button" aria-label="Move previous day" id="move-previous">−1d</button>
+            <button type="button" aria-label="Move next day" id="move-next">+1d</button>
+          </div>
+          <div class="move-row">
+            <label for="study-move-time">Start</label>
             <input type="time" id="study-move-time" required aria-describedby="study-move-zone study-move-scope">
-          </label>
-          <label id="study-move-duration-field" hidden>Minutes
+            <button type="button" aria-label="Move earlier 15 minutes" id="move-earlier">−15m</button>
+            <button type="button" aria-label="Move later 15 minutes" id="move-later">+15m</button>
+          </div>
+          <div class="move-row" id="study-move-duration-field" hidden>
+            <label for="study-move-duration">Minutes</label>
             <input type="number" id="study-move-duration" min="5" max="300" step="1" inputmode="numeric" required disabled aria-describedby="study-move-scope">
-          </label>
-        </div>
-        <div id="move-shortcuts" role="group" aria-label="Adjust proposed session">
-          <button type="button" id="move-later">15 min later</button>
-          <button type="button" id="move-shorter">Shorten 10 min</button>
-          <button type="button" id="move-next">Next day</button>
+            <button type="button" aria-label="Move shorter 10 minutes" id="move-shorter">−10m</button>
+            <button type="button" aria-label="Move longer 10 minutes" id="move-longer">+10m</button>
+          </div>
         </div>
         <p id="study-move-zone" class="muted"></p>
         <p id="study-move-scope" class="muted">Keeps the session length. Open Planner to choose another day.</p>

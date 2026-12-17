@@ -27,3 +27,38 @@ test('shortening stops at five minutes and respects older servers', () => {
   assert.equal(move('shorter', minimum, limits), null);
   for (const action of ['shorter', 'next']) assert.equal(move(action, draft, { extended: false }), null);
 });
+
+test('earlier subtracts 15 minutes and handles midnight boundaries', () => {
+  assert.equal(move('earlier', draft, limits).time, '14:45');
+  assert.equal(move('earlier', draft, { extended: false }).time, '14:45');
+  assert.equal(move('earlier', { ...draft, time: '00:10' }, limits), null);
+  assert.equal(move('earlier', { ...draft, time: '23:50', minutes: 30 }, limits), null);
+});
+
+test('longer adds 10 minutes with 300 minute cap and midnight boundary', () => {
+  assert.deepEqual(move('longer', draft, limits), { ...draft, minutes: 35 });
+  assert.equal(move('longer', { ...draft, time: '23:30' }, limits).minutes, 30);
+  assert.equal(move('longer', { ...draft, minutes: 300 }, limits), null);
+  const longSession = { ...draft, minutes: 295 };
+  assert.equal(move('longer', longSession, limits).minutes, 300);
+  assert.equal(move('longer', { ...draft, time: '23:55' }, limits), null);
+});
+
+test('previous subtracts UTC day bounded at minDate', () => {
+  assert.equal(move('previous', draft, limits).date, '2028-02-27');
+  assert.equal(move('previous', { ...draft, date: '2028-02-01' }, limits), null);
+  assert.equal(move('previous', draft, { ...limits, extended: false }), null);
+});
+
+test('longer and previous only work when extended is true', () => {
+  const noExtended = { ...limits, extended: false };
+  assert.equal(move('longer', draft, noExtended), null);
+  assert.equal(move('previous', draft, noExtended), null);
+});
+
+test('round trip and boundary consistency', () => {
+  const start = { ...draft, time: '12:00', minutes: 60 };
+  const moved = move('later', start, limits);
+  assert.equal(moved.time, '12:15');
+  assert.equal(move('earlier', moved, limits).time, '12:00');
+});

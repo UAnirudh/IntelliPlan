@@ -681,6 +681,12 @@ async function checkOverlayMove(reviewPanel) {
   assert.equal(moveRequests.length, beforeShortcuts);
   await script(reviewPanel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
   await captureForReview(reviewPanel, 'study-shortcuts.png');
+  for (const id of ['previous', 'earlier', 'longer']) await click(reviewPanel, '#move-' + id);
+  assert.equal(await script(reviewPanel, '$("study-move-date").value'), selectedStudy.date);
+  assert.equal(await script(reviewPanel, '$("study-move-time").value'), '15:00');
+  assert.equal(await script(reviewPanel, '$("study-move-duration").value'), '25');
+  assert.equal(await script(reviewPanel, '$("move-previous").disabled'), true);
+  assert.equal(moveRequests.length, beforeShortcuts);
   const setField = async (id, value) => script(reviewPanel, '(() => { const input = document.getElementById(' +
     JSON.stringify(id) + '); input.value = ' + JSON.stringify(value) +
     '; input.dispatchEvent(new Event("input")); })()');
@@ -1395,6 +1401,39 @@ async function main() {
     assert.ok(prior.error);
     assert.equal(agendaReads.length, 2, 'invalid dates do not reach the server');
     await click(panel, '.agenda-review');
+    if (process.argv.includes('--quick-opening')) {
+      await until(() => shownControl(panel, 'quick-study-opening'), 'direct opening search');
+      await script(panel, '$("quick-study-opening").click()');
+      assert.equal(moveRequests.length, 0);
+      await click(panel, '#quick-study-opening');
+      await until(() => shownControl(panel, 'confirm-study-move'), 'direct preview');
+      assert.equal(moveRequests.length, 1);
+      assert.equal(moveRequests[0].start, '11:30');
+      assert.equal(moveRequests[0].destination_date, selectedStudy.date);
+      assert.equal(moveRequests[0].find_opening, true);
+      assert.equal(moveRequests[0].preview, true);
+      await captureForReview(panel, 'quick-opening.png');
+      const normal = panel.getBounds();
+      panel.setBounds({ ...normal, width: 330 });
+      await script(panel, 'document.documentElement.dataset.textSize = "extra-large"');
+      await pause(180);
+      assert.equal(await script(panel, 'Array.from(document.querySelectorAll(".move-row")).every(row => ' +
+        'row.scrollWidth <= row.clientWidth && row.getBoundingClientRect().right <= innerWidth)'), true);
+      assert.equal(await script(panel, 'Array.from(document.querySelectorAll(".move-row input")).every(input => ' +
+        'input.offsetWidth >= input.parentElement.clientWidth - 1)'), true, 'large fields use the full narrow row');
+      await captureForReview(panel, 'quick-opening-large.png');
+      await script(panel, 'delete document.documentElement.dataset.textSize');
+      panel.setBounds(normal);
+      await pause(180);
+      await click(panel, '#move-earlier');
+      assert.equal(await shownControl(panel, 'confirm-study-move'), false);
+      await click(panel, '#cancel-study-move');
+      assert.equal(moveRequests.length, 1);
+      assistant.suspend();
+      tray.destroy();
+      console.log('PASS direct search previews the selected session and edits invalidate confirmation');
+      return;
+    }
     await click(panel, '#begin-study-move');
 
     assert.equal(await script(panel, 'document.querySelector("#study-move-date").min'), '2026-12-06');
