@@ -911,7 +911,7 @@ def today_timeline_move():
                     right = mid - 1
         if start is None:
             return _fail("No later opening fits before midnight and the deadline. Shorten the session or choose another day.",
-                         422, saved=False)
+                         422, error_code="no_study_opening", saved=False)
     check = timeline_service.check_move(
         day, block_id, start, schedule_data=data, meetings=meetings,
         rotation=rotation, bell=bell, busy=busy, destination_day=destination if expanded else None,

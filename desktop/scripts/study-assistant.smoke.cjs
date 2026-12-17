@@ -337,6 +337,9 @@ const server = http.createServer(async (req, res) => {
       return send(409, { message: 'This study block changed. Review the updated schedule.',
         error_code: 'move_review_changed', saved: false });
     }
+    if (moveOutcome === 'both-full' || (moveOutcome === 'no-opening' && body.destination_date === '2026-12-06')) {
+      return send(422, { message: 'No opening.', error_code: 'no_study_opening', saved: false });
+    }
     if (moveOutcome === 'unavailable') {
       return send(503, { message: 'Calendar availability could not be checked.', saved: false });
     }
@@ -1408,6 +1411,56 @@ async function main() {
       });
     })()`);
 
+    if (process.argv.includes('--blocked-openings')) {
+      moveOutcome = 'unavailable';
+      await click(panel, '#find-study-opening');
+      await until(async () => (await readText(panel, '#study-move-status')).includes('availability'), 'calendar failure');
+      assert.equal(moveRequests.length, 1);
+      assert.equal(await shownControl(panel, 'confirm-study-move'), false);
+      moveOutcome = 'both-full';
+      await click(panel, '#find-study-opening');
+      await until(async () => (await readText(panel, '#study-move-status')).includes('next day'), 'bounded search');
+      assert.equal(moveRequests.length, 3);
+      assert.ok(moveRequests.every(request => request.preview === true));
+      assert.equal(await shownControl(panel, 'confirm-study-move'), false);
+      assert.equal(await script(panel, '$("study-move-date").value'), '2026-12-06');
+      assistant.suspend();
+      tray.destroy();
+      console.log('PASS calendar errors stop search and two full days leave the draft unchanged');
+      return;
+    }
+    if (process.argv.includes('--no-opening')) {
+      moveOutcome = 'no-opening';
+      await click(panel, '#find-study-opening');
+      await until(() => shownControl(panel, 'confirm-study-move'), 'next day');
+
+      assert.equal(moveRequests.length, 2);
+      assert.equal(moveRequests[0].preview, true);
+      assert.equal(moveRequests[0].destination_date, '2026-12-06');
+      assert.equal(moveRequests[0].allow_shorter, true);
+      assert.equal(moveRequests[1].preview, true);
+      assert.equal(moveRequests[1].destination_date, '2026-12-07');
+      assert.equal(moveRequests[1].allow_shorter, undefined);
+      assert.equal(moveRequests[1].find_opening, true);
+      assert.equal(moveRequests[1].duration_minutes, 15);
+      assert.equal(moveRequests[1].start, '14:00');
+
+      assert.equal(await script(panel, 'document.querySelector("#study-move-date").value'), '2026-12-07');
+
+      await captureForReview(panel, 'next-day.png');
+      await click(panel, '#confirm-study-move');
+      await until(() => moveRequests.length === 3, 'next day');
+
+      const finalRequest = moveRequests[2];
+      assert.equal(finalRequest.preview, false);
+      assert.equal(finalRequest.destination_date, '2026-12-07');
+      assert.equal(finalRequest.start, '15:00');
+
+      assistant.suspend();
+      tray.destroy();
+      console.log('PASS only a verified next-day opening can be confirmed');
+      return;
+    }
     const shorter = process.argv.includes('--fit-shorter');
     if (shorter) {
       moveOutcome = 'fit-unverified';

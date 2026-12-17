@@ -442,7 +442,10 @@ def test_opening_search_finds_shorter_duration_with_allow_shorter(client, monkey
     url = "/api/today/timeline/move"
     search = {**move, "preview": True, "find_opening": True, "allow_shorter": True}
     assert client.post(url, json={**search, "allow_shorter": 1}).status_code == 400
-    assert client.post(url, json={**search, "start": "15:20"}).status_code == 422
+    blocked = client.post(url, json={**search, "start": "15:20"})
+    assert blocked.status_code == 422
+    assert blocked.get_json()["error_code"] == "no_study_opening"
+    assert blocked.get_json()["saved"] is False
     full = client.post(url, json={**search, "duration_minutes": 20}).get_json()
     assert full["block"]["duration_minutes"] == 20 and "shortened" not in full
     result = client.post(url, json=search)

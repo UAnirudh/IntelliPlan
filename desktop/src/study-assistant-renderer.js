@@ -461,7 +461,7 @@ async function reviewAgenda(item, trigger) {
   $('study-move-date-field').hidden = $('study-move-duration-field').hidden = !extendedMove;
   $('preview-study-move').textContent = extendedMove ? 'Review changes' : 'Check time';
   $('study-move-scope').textContent = reviewSelection.canFindOpening ?
-    'Search at least 15 minutes later. If the full session won’t fit, review a shorter option.' : extendedMove ?
+    'Search 15+ minutes later. If needed, try a shorter slot, then the full length next day.' : extendedMove ?
     'Choose a day and a length from 5 to 300 minutes. Check the time before saving.' :
     'Keeps the session length. Open Planner to choose another day.';
   if (extendedMove) {

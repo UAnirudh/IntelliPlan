@@ -345,6 +345,7 @@ function makeStudyAssistant({
           assignmentChanged: true,
         }),
         ...(pathname === TIMELINE_MOVE_API && {
+          noOpening: response.status === 422 && data?.error_code === 'no_study_opening',
           unsaved: data?.saved === false, stale: data?.error_code === 'move_review_changed',
         }) };
     } catch {
@@ -862,12 +863,25 @@ function makeStudyAssistant({
     const lookup = {};
     offer.moveLookup = lookup;
     const { signal } = state.lifecycle;
-    const result = await postMove(state, {
+    let triedNextDay = false;
+    let result = await postMove(state, {
       ...payload, preview: true,
       ...(findOpening ? { find_opening: true } : {}),
       ...(findOpening && input.fullLength !== true ? { allow_shorter: true } : {}),
     });
     if (signal.aborted || state.reviewedOffer !== offer || offer.moveLookup !== lookup) return {};
+    if (findOpening && input.fullLength !== true && result.noOpening === true && result.unsaved && result.error) {
+      const nextDate = new Date(new Date(destinationDate).getTime() + 86_400_000).toISOString().split('T')[0];
+      if (validDestination(offer.selection.today, nextDate) && state.window.isFocused()) {
+        triedNextDay = true;
+        payload.destination_date = nextDate;
+        result = await postMove(state, { ...payload, preview: true, find_opening: true });
+        if (signal.aborted || state.reviewedOffer !== offer || offer.moveLookup !== lookup) return {};
+      }
+    }
+    if (triedNextDay && result.noOpening && result.unsaved && result.error) {
+      return { error: 'No later slot fits, and the full session won’t fit the next day. Try another time or length.' };
+    }
     if (result.error) return { ...result, refreshAgenda: result.stale === true };
     let summary = text(result.summary, 450);
     if (result.preview !== true || result.saved !== false || !summary) {
@@ -877,7 +891,7 @@ function makeStudyAssistant({
     if (findOpening) {
       const minutes = result.block?.duration_minutes;
       if (minutes !== durationMinutes || result.shortened === true) {
-        if (input.fullLength === true || result.shortened !== true ||
+        if (triedNextDay || input.fullLength === true || result.shortened !== true ||
             !Number.isInteger(minutes) || minutes < 5 || minutes >= durationMinutes) {
           return { error: 'Could not verify this shorter session.' };
         }
@@ -894,6 +908,12 @@ function makeStudyAssistant({
         (range && (result.reviewed.destination_date !== range.date || result.reviewed.duration_minutes !== range.minutes ||
           !exactMoveRange(result.reviewed.details?.block, range) || result.reviewed.details.block.start !== payload.start))) {
       return { error: 'Refresh IntelliPlan before moving this session.' };
+    }
+    if (triedNextDay) {
+      const day = new Intl.DateTimeFormat(undefined, {
+        timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric',
+      }).format(new Date(destinationDate));
+      summary = 'No later slot on ' + day + '. ' + summary;
     }
     offer.move = { payload, reviewed: result.reviewed, range };
     return { summary, ...(findOpening ? { suggestedStart: payload.start } : {}), ...(range ? { destinationDate: range.date, durationMinutes: range.minutes } : {}) };

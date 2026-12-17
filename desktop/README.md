@@ -35,7 +35,10 @@ confirmation so you can check the updated time before committing.
 **Find later time** searches at least 15 minutes after the proposed start.
 If the selected length cannot fit, supported planners suggest the longest
 shorter gap of at least five minutes before midnight and the deadline.
-Review the duration and time, then select **Move session** to save.
+If no gap fits, Plani checks the next day once for the full requested length,
+starting at least 15 minutes after the same proposed time. An unavailable
+calendar stops the search. Review the date, duration and time, then select
+**Move session** to save.
 If the proposed session is too short, **Find … min next day** repeats the
 search on the following date with the full requested length and original
 search time. If that search fails, the shorter draft remains editable.
