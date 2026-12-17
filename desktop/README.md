@@ -181,7 +181,11 @@ For a printed two-step equation like **3x + 12 = 27**, choose **Read equation
 on device**. Windows tries to recognize just the crop in memory. Check the
 numbers and signs, or type the equation if recognition misses it. Choose
 **Guide me** to work through both operations and check your solution.
-This supports integer solutions with a positive coefficient from 2 to 99 and
+After solving it, choose **Try a similar problem** to find x independently.
+Practice keeps the coefficient and operation but changes the solution.
+Choose **Guide me** for the steps on that same practice problem. Practice
+stays on this device and leaves the original screen crop and cloud draft intact.
+The coach supports integer solutions with a positive coefficient from 2 to 99 and
 a nonzero integer offset up to 999 in magnitude. The local coach does not
 send a frame or use cloud sharing. Clearing or expiring the crop clears the steps.
 

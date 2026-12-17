@@ -20,7 +20,40 @@ function makeCircleCoach(text) {
 
   let step = 1;
 
+  const similar = (random = Math.random) => {
+    const offset = Math.floor(random() * 12) + 1;
+    const sign = x >= 0 ? 1 : -1;
+    const magnitude = Math.floor(random() * 10) + 1;
+    const newX = sign * (magnitude === Math.abs(x) ? magnitude % 10 + 1 : magnitude);
+    const newC = a * newX + (op === '+' ? offset : -offset);
+    return `${a}x ${op} ${offset} = ${newC}`;
+  };
+
+  const checkSolo = (input) => {
+    const cleanInput = typeof input === 'string' ? input.trim().replace(/−/g, '-') : '';
+    if (!/^[+-]?\d{1,6}$/.test(cleanInput)) {
+      return { correct: false, done: false, message: 'Enter a whole number.' };
+    }
+    const val = Number(cleanInput);
+    if (val === x) {
+      return { correct: true, done: true, message: `Correct! ${a} × (${x}) ${op} ${b} = ${c}` };
+    }
+    if (val === simplifiedC) {
+      return { correct: false, done: false, message: 'You found the right side. Divide by ' + a + '.' };
+    }
+    if (val === -x) {
+      return { correct: false, done: false, message: 'Check the sign when you divide.' };
+    }
+    if (val * a === c + (op === '+' ? b : -b)) {
+      const undo = op === '+' ? 'subtract' : 'add';
+      return { correct: false, done: false, message: `First ${undo} ${b} on both sides to isolate ${a}x.` };
+    }
+    return { correct: false, done: false, message: 'Substitute your value for x to check it, or choose Guide me.' };
+  };
+
   return {
+    similar,
+    checkSolo,
     prompt: () => {
       if (step === 1) {
         return `Step 1 of 2 · ${op === '+' ? 'Subtract ' + b + ' from' : 'Add ' + b + ' to'} both sides. What is ${c} ${op === '+' ? '−' : '+'} ${b}?`;
@@ -30,26 +63,17 @@ function makeCircleCoach(text) {
       }
     },
     check: (input) => {
+      if (step === 2) return checkSolo(input);
       const answer = typeof input === 'string' ? input.trim().replace(/−/g, '-') : '';
       if (!/^[+-]?\d{1,6}$/.test(answer)) {
         return { correct: false, done: false, message: 'Enter a whole number.' };
       }
       const val = Number(answer);
-      if (step === 1) {
-        if (val === simplifiedC) {
-          step = 2;
-          return { correct: true, done: false, message: "Correct." };
-        } else {
-          return { correct: false, done: false, message: `Not quite. Try calculating ${c} ${op === '+' ? '−' : '+'} ${b} again.` };
-        }
-      } else {
-        if (val === x) {
-          const finalEq = `${a} × (${x}) ${op} ${b} = ${c}`;
-          return { correct: true, done: true, message: `Correct! ${finalEq}` };
-        } else {
-          return { correct: false, done: false, message: `Not quite. Try dividing ${simplifiedC} by ${a} again.` };
-        }
+      if (val === simplifiedC) {
+        step = 2;
+        return { correct: true, done: false, message: 'Correct.' };
       }
+      return { correct: false, done: false, message: `Not quite. Try calculating ${c} ${op === '+' ? '−' : '+'} ${b} again.` };
     }
   };
 }

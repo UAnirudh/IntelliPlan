@@ -38,6 +38,22 @@ let stroke;
 function setupCropTutor($, bridge, preview, canUse) {
   let generation = 0;
   let currentCoach = null;
+  let solo = false;
+  let completed = null;
+
+  const similarBtn = $('crop-similar');
+  similarBtn.hidden = true;
+  similarBtn.addEventListener('click', event => {
+    if (!event.isTrusted || !canUse() || !completed) return;
+    const next = completed.similar();
+    clearSteps();
+    elements.equation.value = next;
+    currentCoach = makeCircleCoach(next);
+    solo = true;
+    elements.answerRow.hidden = false;
+    elements.answer.focus();
+    elements.coachDisplay.textContent = 'Try this one on your own. What is x?';
+  });
 
   const elements = {
     readBtn: $('crop-read'),
@@ -53,15 +69,11 @@ function setupCropTutor($, bridge, preview, canUse) {
 
   const reset = () => {
     generation++;
+    clearSteps();
     elements.readBtn.disabled = false;
-    elements.equation.value = '';
-    elements.answer.value = '';
-    elements.status.textContent = '';
-    elements.work.hidden = true;
-    elements.answerRow.hidden = true;
-    elements.coachDisplay.textContent = '';
-    currentCoach = null;
     elements.readBtn.hidden = false;
+    elements.equation.value = '';
+    elements.work.hidden = true;
   };
 
   const updateStatus = (msg) => {
@@ -92,6 +104,9 @@ function setupCropTutor($, bridge, preview, canUse) {
   });
 
   function clearSteps() {
+    solo = false;
+    completed = null;
+    similarBtn.hidden = true;
     currentCoach = null;
     elements.answerRow.hidden = true;
     elements.answer.value = '';
@@ -116,8 +131,17 @@ function setupCropTutor($, bridge, preview, canUse) {
 
   function check(e) {
     if (!e.isTrusted || !canUse() || !currentCoach) return;
-    const { correct, done, message } = currentCoach.check(elements.answer.value);
-    if (done) clearSteps();
+    const { correct, done, message } = solo
+      ? currentCoach.checkSolo(elements.answer.value) : currentCoach.check(elements.answer.value);
+
+    if (done) {
+      const tempCoach = currentCoach;
+      clearSteps();
+      completed = tempCoach;
+      similarBtn.hidden = false;
+      similarBtn.focus();
+    }
+
     updateStatus(message);
     if (!done) {
       if (correct) {

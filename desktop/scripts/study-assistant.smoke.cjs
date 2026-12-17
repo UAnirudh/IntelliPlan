@@ -2527,6 +2527,25 @@ async function main() {
       const statusText = await readText(indicator, '#crop-status');
       assert.match(statusText, /Correct/);
 
+      await click(indicator, '#crop-similar');
+      const practiceText = await script(indicator, '$("crop-equation").value');
+      const match = practiceText.match(/(\d+)x\s*\+\s*(\d+)\s*=\s*(\d+)/);
+      const offset = parseInt(match[2]);
+      const rhs = parseInt(match[3]);
+      const answer = (rhs - offset) / 3;
+      assert.notEqual(answer, 5);
+      await click(indicator, '#crop-answer');
+      await indicator.webContents.insertText(String(answer * 3));
+      await click(indicator, '#crop-check');
+      assert.match(await readText(indicator, '#crop-status'), /divid/i);
+      await script(indicator, '$("crop-answer").select()');
+      await indicator.webContents.insertText(String(answer));
+      await click(indicator, '#crop-check');
+      assert.match(await readText(indicator, '#crop-status'), /Correct/i);
+      await click(indicator, '#crop-similar');
+      await click(indicator, '#crop-start');
+      assert.match(await readText(indicator, '#coach-display'), /Step 1/);
+
       assert.equal(monitoringFrames.length, 0);
     }
     await click(indicator, '#clear-selection');

@@ -22,7 +22,7 @@ async function fixture(overrides) {
         dispatch(name) {
           return handlers.get(name)?.({ target: this, isTrusted: true, preventDefault() {} });
         },
-        add() {}, replaceChildren() {}, focus() {}, scrollIntoView() {}, setAttribute() {},
+        add() {}, replaceChildren() {}, focus() {}, select() {}, scrollIntoView() {}, setAttribute() {},
       });
     }
     return elements.get(id);
@@ -84,6 +84,7 @@ async function fixture(overrides) {
   element('source').dispatch('change');
   return {
     element, endedTracks,
+    expireCrop() { runInNewContext("clearSelection('expired')", app); },
     selectCrop() {
       element('selection-preview').toDataURL = () => 'data:image/png;base64,synthetic';
       runInNewContext('clearSelection(); selectionMode = "selected";', app);
@@ -457,4 +458,29 @@ test('unrecognized text stays out of the form and manual edits reset coaching', 
   assert.equal($('crop-answer').value, '');
   assert.equal($('crop-answer-row').hidden, true);
   assert.equal($('coach-display').textContent, '');
+});
+
+test('similar practice stays local, preserves the draft and clears on expiry', async () => {
+  const app = await fixture({ readEquation: async () => '3x + 4 = 19' });
+  const $ = app.element;
+  app.selectCrop();
+  $('screen-draft').value = 'Give one hint';
+  await $('crop-read').dispatch('click');
+  $('crop-start').dispatch('click');
+  $('crop-answer').value = '15';
+  $('crop-check').dispatch('click');
+  assert.equal($('crop-similar').hidden, true);
+  $('crop-answer').value = '5';
+  $('crop-check').dispatch('click');
+  assert.equal($('crop-similar').hidden, false);
+  $('crop-similar').dispatch('click');
+  assert.match($('coach-display').textContent, /on your own/);
+  assert.notEqual($('crop-equation').value, '3x + 4 = 19');
+  assert.equal($('screen-draft').value, 'Give one hint');
+  app.expireCrop();
+  assert.equal($('crop-similar').hidden, true);
+  assert.equal($('crop-equation').value, '');
+  assert.equal($('coach-display').textContent, '');
+  $('crop-similar').dispatch('click');
+  assert.equal($('crop-equation').value, '');
 });

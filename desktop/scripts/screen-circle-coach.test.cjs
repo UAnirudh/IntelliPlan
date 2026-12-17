@@ -66,3 +66,32 @@ test('reject invalid or oversized crop headers before launching OCR', async () =
   png.writeUInt32BE(12, 16);
   assert.equal(validCrop(encoded()), false);
 });
+
+test('similar equations preserve the operation and solution sign', () => {
+  for (const [text, coefficient, op, original] of [['3x + 4 = 19', 3, '+', 5], ['4x - 3 = -11', 4, '-', -2]]) {
+    for (const seed of [0, .15, .45, .999]) {
+      const equation = makeCircleCoach(text).similar(() => seed);
+      const [, a, sign, b, c] = equation.match(/^(\d+)x ([+-]) (\d+) = (-?\d+)$/);
+
+      const coeffA = Number(a);
+      const coeffB = Number(b);
+      const constC = Number(c);
+
+      assert.equal(coeffA, coefficient);
+      assert.equal(sign, op);
+
+      const answer = (constC - (sign === '+' ? coeffB : -coeffB)) / coeffA;
+
+      assert.notEqual(answer, original);
+      assert.equal(Math.sign(answer), Math.sign(original));
+      assert.equal(makeCircleCoach(equation).checkSolo(String(answer)).done, true);
+    }
+  }
+});
+
+test('solo feedback', () => {
+  const coach = makeCircleCoach('3x + 4 = 19');
+  assert.match(coach.checkSolo('15').message, /divid/i);
+  assert.equal(coach.checkSolo('5abc').correct, false);
+  assert.equal(coach.checkSolo('5').done, true);
+});
