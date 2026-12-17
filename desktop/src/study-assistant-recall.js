@@ -69,7 +69,7 @@ function chooseReview(items, matches, dueOnly) {
   return { ordered, selection, dueCount: due.length };
 }
 
-function makeReviewRound(items, matches) {
+function makeReviewRound(items, matches, { repeatMisses = true } = {}) {
   const queue = matches.length ? [...matches] : [...items];
   const omitted = items.filter(item => !queue.includes(item));
   const retries = new Set();
@@ -83,7 +83,7 @@ function makeReviewRound(items, matches) {
       if (!queue.length) return;
       const current = queue.shift();
       if (again) {
-        queue.push(current);
+        if (repeatMisses) queue.push(current);
         retries.add(current);
       }
     },

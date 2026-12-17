@@ -524,6 +524,7 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
 #drill-result:empty { display: none; }
 #drill-result { color: var(--muted); }
 #drill-back { margin-right: auto; }
+#drill-apply { text-align: center; }
 #drill .primary { text-align: center; min-width: 84px; min-height: 36px; }
 
 #deadline-picker {

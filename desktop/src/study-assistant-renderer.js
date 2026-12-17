@@ -2036,6 +2036,8 @@ function setupDrill() {
 
   let reviewRound;
   let roundCards = [];
+  let isSecondPass = false;
+  const retry = $('drill-retry');
   const apply = $('drill-apply');
   let revealedCard;
   const save = $('drill-save');
@@ -2083,25 +2085,50 @@ function setupDrill() {
     const card = reviewRound.current();
     const { total, remaining, retries } = reviewRound;
     if (!card) {
-      $('materials-status').textContent = retries
-        ? 'Worth another look · ' + roundCards.filter(item => item.missed).map(item => item.answer).join(', ')
-        : 'Try using the same ideas in a new situation.';
+      $('materials-status').textContent = !retries ? 'Try using the same ideas in a new situation.' :
+        isSecondPass ? 'Worth another look · ' + roundCards.filter(item => item.missed).map(item => item.answer).join(', ') :
+        'Check the words you missed once more, without clues.';
     }
+    retry.hidden = Boolean(card || isSecondPass || !retries);
+    apply.classList.toggle('primary', retry.hidden);
     apply.hidden = Boolean(card || question.value.trim());
     apply.textContent = retries ? 'Draft practice for tricky terms' : 'Draft a new challenge';
-    label.textContent = `${total - remaining} of ${total} recalled`;
+    label.textContent = isSecondPass
+      ? `Without hints · ${total - remaining} of ${total} checked`
+      : `${total - remaining} of ${total} recalled`;
     sentence.textContent = card ? card.before + '_____' + card.after : 'Round complete';
     input.value = '';
     input.readOnly = false;
     input.hidden = check.hidden = !card;
     check.disabled = true;
     next.hidden = true;
-    result.textContent = card ? (card.missed
-      ? `Hint · Starts with “${Array.from(card.answer)[0]}” and has ${Array.from(card.answer).length} letters.` : '') : retries
-      ? `You recalled ${retries} ${retries === 1 ? 'word' : 'words'} after another try.`
-      : 'You recalled every word on the first try.';
-    (card ? input : apply.hidden ? $('drill-back') : apply).focus();
+    if (card) {
+      result.textContent = card.missed
+        ? `Hint · Starts with “${Array.from(card.answer)[0]}” and has ${Array.from(card.answer).length} letters.` : '';
+    } else if (isSecondPass) {
+      result.textContent = `You recalled ${total - retries} of ${total} without hints.`;
+    } else {
+      result.textContent = retries
+        ? `You recalled ${retries} ${retries === 1 ? 'word' : 'words'} after another try.`
+        : 'You recalled every word on the first try.';
+    }
+    (card ? input : !retry.hidden ? retry : apply.hidden ? $('drill-back') : apply).focus();
   }
+
+  retry.addEventListener('click', event => {
+    if (!event.isTrusted || !$('materials').open || !reviewRound || reviewRound.remaining) return;
+
+    if (isSecondPass || retry.hidden) return;
+    const missedCards = roundCards.filter(card => card.missed);
+    if (!missedCards.length) return;
+    // Keep the card objects so saved notes and pending saves survive the retry.
+    roundCards = missedCards;
+    roundCards.forEach(card => { card.missed = false; });
+    reviewRound = makeReviewRound(roundCards, [], { repeatMisses: false });
+    isSecondPass = true;
+    $('materials-status').textContent = 'One try per word. No hints this time.';
+    showCard();
+  });
 
   apply.addEventListener('click', event => {
     if (!event.isTrusted || apply.hidden || !assignment || !reviewRound || reviewRound.remaining ||
@@ -2123,11 +2150,15 @@ function setupDrill() {
     if (!event.isTrusted || check.hidden || check.disabled || !reviewRound?.remaining) return;
     const card = reviewRound.current();
     const correct = normalize(input.value) === normalize(card.answer);
-    result.textContent = correct ? 'That matches the text.' : `The text uses “${card.answer}”. Try it again this round.`;
+    result.textContent = correct ? 'That matches the text.' :
+      `The text uses “${card.answer}”.` + (isSecondPass ? '' : ' Try it again this round.');
     sentence.textContent = card.before + card.answer + card.after;
     if (!correct) card.missed = true;
     showSave(card);
     reviewRound.grade(!correct);
+    if (isSecondPass) {
+      label.textContent = `Without hints · ${reviewRound.total - reviewRound.remaining} of ${reviewRound.total} checked`;
+    }
     check.hidden = input.readOnly = true;
     next.textContent = reviewRound.remaining ? 'Next' : 'Finish';
     next.hidden = false;
@@ -2147,6 +2178,7 @@ function setupDrill() {
   });
   return {
     start(cards) {
+      isSecondPass = false;
       roundCards = cards;
       reviewRound = makeReviewRound(cards, []);
       drill.hidden = false;
@@ -2155,7 +2187,8 @@ function setupDrill() {
     reset() {
       reviewRound = null;
       roundCards = [];
-      apply.hidden = true;
+      isSecondPass = false;
+      retry.hidden = apply.hidden = true;
       showSave(null);
       drill.hidden = true;
       input.value = label.textContent = sentence.textContent = result.textContent = '';

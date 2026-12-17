@@ -1202,6 +1202,11 @@ async function main() {
     await click(panel, '#drill-next');
     await until(async () => (await readText(panel, '#drill-sentence')) === 'Round complete', 'quiz summary');
     assert.match(await readText(panel, '#drill-result'), /another try/);
+    await click(panel, '#drill-retry');
+    await answerQuiz('perpendicular');
+    assert.equal(await shownControl(panel, 'drill-save'), false);
+    assert.equal(savedQuizCards.length, 1);
+    await click(panel, '#drill-next');
     assert.equal(await draft(), '');
     assert.equal(received.length, 0);
     await click(panel, '#drill-back');
@@ -1225,11 +1230,17 @@ async function main() {
     await click(panel, '#materials-practice');
     await until(() => shownControl(panel, 'drill'), 'full reading quiz');
     assert.match(await readText(panel, '#drill-sentence'), /height is _____ to the base/);
+    await answerQuiz('parallel');
+    await click(panel, '#drill-next');
     await click(panel, '#drill-input');
     await panel.webContents.insertText('perpendicular');
     await click(panel, '#drill-check');
     await click(panel, '#drill-next');
     await until(async () => (await readText(panel, '#drill-sentence')) === 'Round complete', 'quiz with draft');
+    await click(panel, '#drill-retry');
+    await answerQuiz('perpendicular');
+    await click(panel, '#drill-next');
+    assert.equal(await draft(), 'Keep this question');
     assert.equal(await shownControl(panel, 'drill-apply'), false);
     await click(panel, '#drill-back');
     await click(panel, '#materials-practice');
@@ -1860,9 +1871,28 @@ async function main() {
       }
       await until(() => shownControl(panel, 'drill-apply'), 'targeted practice');
       assert.match(await readText(panel, '#drill-apply'), /tricky terms/);
-      assert.match(await readText(panel, '#materials-status'), /perpendicular/);
+      assert.doesNotMatch(await readText(panel, '#materials-status'), /perpendicular/);
       await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
       await captureForReview(panel, 'study-quiz-transfer.png');
+      if (splitSession || process.argv.includes('--scheduled-materials-quiz-only')) {
+        await click(panel, '#drill-retry');
+        assert.doesNotMatch(await readText(panel, '#materials-status'), /perpendicular/);
+        assert.equal(await readText(panel, '#drill-result'), '');
+        assert.match(await readText(panel, '#drill-sentence'), /_____/);
+        assert.doesNotMatch(await readText(panel, '#drill-sentence'), /triangle|perpendicular/);
+        assert.match(await readText(panel, '#drill-label'), /0 of 1/);
+        await click(panel, '#drill-input');
+        await panel.webContents.insertText(splitSession ? 'perpendicular' : 'private guess again');
+        await click(panel, '#drill-check');
+        assert.match(await readText(panel, '#drill-label'), /1 of 1 checked/);
+        await click(panel, '#drill-next');
+        assert.equal(await shownControl(panel, 'drill-retry'), false);
+        assert.match(await readText(panel, '#drill-result'), splitSession ? /1 of 1 without hints/ : /0 of 1 without hints/);
+        await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+        await captureForReview(panel, 'study-retry-result.png');
+        assert.deepEqual(savedQuizCards, []);
+        assert.deepEqual(received, []);
+      }
       await click(panel, '#drill-apply');
       await until(() => script(panel, '!document.querySelector("#materials").open'), 'reader closed');
       const draft = await script(panel, 'document.querySelector("#question").value');
@@ -1879,6 +1909,7 @@ async function main() {
         await click(panel, '#drill-next');
       }
       assert.match(await readText(panel, '#drill-apply'), /new challenge/);
+      assert.equal(await shownControl(panel, 'drill-retry'), false);
       await click(panel, '#drill-apply');
       const challenge = await script(panel, 'document.querySelector("#question").value');
       assert.match(challenge, /triangle/);

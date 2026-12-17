@@ -144,11 +144,14 @@ the due-card reminder still work across courses. Editing the title in Learning
 notes lets you remove the label. Course names over 48 characters or containing
 square brackets are not offered as labels.
 
-At the end of a round, **Draft practice for tricky terms** prepares a tutor
-request using the terms you retried and their original sentences. If you
-recalled everything on the first try, **Draft a new challenge** covers the
-whole round. These actions appear when the composer is empty. Your guesses
-and scores stay out of the draft. Review it before choosing **Send**.
+After a round with missed terms, **Retry without hints** checks just those
+terms once each and shows how many you recalled unaided. The retry works
+locally, even with an unsent draft. It keeps any cards you already saved.
+
+With an empty composer, **Draft practice for tricky terms** prepares a tutor
+request using the words missed in the latest round and their source sentences.
+If you got them all right, **Draft a new challenge** covers that round instead.
+Your guesses and scores stay out of the draft. Review it before choosing **Send**.
 
 ### Circle a problem during Windows monitoring
 

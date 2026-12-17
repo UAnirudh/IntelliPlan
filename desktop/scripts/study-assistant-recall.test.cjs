@@ -143,6 +143,23 @@ test('relatedNotes falls back to course matching when no title match', () => {
   assert.equal(result[0].course, 'Algebra');
 });
 
+test('a no-hint round counts a miss without repeating it', () => {
+  const items = ['card1', 'card2'];
+  const round = makeReviewRound(items, [], { repeatMisses: false });
+
+  // First card missed
+  round.grade(true);
+  assert.equal(round.remaining, 1);
+  assert.equal(round.current(), items[1]);
+  assert.equal(round.retries, 1);
+
+  // Second card correct
+  round.grade(false);
+  assert.equal(round.remaining, 0);
+  assert.equal(round.retries, 1);
+  assert.equal(round.current(), null);
+});
+
 test('makeReviewRound includes all items when no matches start', () => {
   const items = [
     { title: 'Algebra Basics', course: 'Algebra' },
