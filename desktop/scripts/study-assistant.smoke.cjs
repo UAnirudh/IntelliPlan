@@ -283,7 +283,7 @@ const server = http.createServer(async (req, res) => {
   if (req.url === '/api/tutor/assignment-materials/desktop/card') {
     if (notesOff) return send(409, { error: 'notes_disabled' });
     savedQuizCards.push(body);
-    return send(200, { saved: true });
+    return send(200, body.review_tomorrow === true ? { saved: true, review_due: '2026-12-19' } : { saved: true });
   }
   if (req.url === '/api/tutor/assignment-materials/desktop') {
     if (body.assignment_selection !== syntheticAssignmentScope ||
@@ -302,6 +302,7 @@ const server = http.createServer(async (req, res) => {
     return send(200, {
       title: 'Triangle area and height',
       supports_course_labels: true,
+      ...(!splitSession ? { supports_card_review: true } : {}),
       content: (splitSession || deadlineQuiz || process.argv.includes('--scheduled-materials-quiz-only') ?
         'A triangle is a polygon with three sides. ' : '') + 'Assignment directions: Draw a triangle and label its base.\n\nGeometry guide: The height is perpendicular to the base.\n\nCompare <b>two triangles</b> with the same area.',
       skipped_count: 1,
@@ -1830,14 +1831,22 @@ async function main() {
       await click(panel, '#drill-check');
       await until(() => shownControl(panel, 'drill-course'), 'course label');
       await click(panel, '#drill-include-course');
+      assert.equal(await script(panel, 'document.querySelector("#drill-tomorrow").checked'), false);
+      assert.equal(await script(panel, 'document.querySelector("#drill-tomorrow").checkVisibility()'), true);
+      await click(panel, '#drill-tomorrow');
       await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
       await captureForReview(panel, 'study-course-card.png');
       await click(panel, '#drill-save');
       await until(async () => (await readText(panel, '#drill-save-status')).includes('Saved in'), 'card saved');
       assert.equal(savedQuizCards[0].course, 'Synthetic Algebra');
+      assert.equal(savedQuizCards[0].review_tomorrow, true);
+      const saveStatus = await readText(panel, '#drill-save-status');
+      assert.match(saveStatus, /2026-12-19 UTC/);
+      assert.doesNotMatch(saveStatus, /private guess/);
       assert.doesNotMatch(JSON.stringify(savedQuizCards), /private guess/);
       await click(panel, '#materials-close');
       await until(() => script(panel, '!document.querySelector("#drill-include-course").checked'), 'label reset');
+      assert.equal(await script(panel, 'document.querySelector("#drill-tomorrow").checked'), false);
       await click(panel, '#remove-assignment');
       await until(() => shownControl(panel, 'review-notes'), 'review available');
       await click(panel, '#review-notes');
@@ -1867,6 +1876,12 @@ async function main() {
         await click(panel, '#drill-input');
         await panel.webContents.insertText(word);
         await click(panel, '#drill-check');
+        const scheduleVisible = await script(panel, 'document.querySelector("#drill-tomorrow").checkVisibility()');
+        assert.equal(scheduleVisible, !splitSession && word !== 'triangle');
+        if (scheduleVisible) {
+          assert.equal(await script(panel, 'document.querySelector("#drill-tomorrow").checked'), false);
+          if (word === 'private guess') await click(panel, '#drill-tomorrow');
+        }
         await click(panel, '#drill-next');
       }
       await until(() => shownControl(panel, 'drill-apply'), 'targeted practice');

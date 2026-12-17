@@ -225,6 +225,31 @@ def test_review_notes_api(account_app, monkeypatch):
     assert a.get(reveal, headers=headers).json == disabled
 
 
+def test_quiz_card_schedules_once_without_postponing_due_reviews(account_app, monkeypatch):
+    from datetime import datetime
+    app, repo, (owner, other), (browser, _), permitted = clients(account_app, monkeypatch)
+    app.add_url_rule('/test-card', view_func=lambda: learning_notes.save_quiz_card(
+        'A long sentence ' * 10, 'gravity', ' is a force.'), methods=['POST'])
+    app.add_url_rule('/test-card-review', endpoint='test_review', view_func=lambda: learning_notes.save_quiz_card(
+        'A long sentence ' * 10, 'gravity', ' is a force.', review_tomorrow=True), methods=['POST'])
+    post(browser, 'enable')
+    assert browser.post('/test-card').json == {'saved': True}
+    [original] = json.loads(repo.learning_notes(owner.id))['items']
+    assert 'review' not in original
+    monkeypatch.setattr(learning_notes, 'utcnow', lambda: datetime(2026, 4, 1, 12))
+    expected = {'saved': True, 'review_due': '2026-04-02'}
+    assert browser.post('/test-card-review').json == expected
+    stored = repo.learning_notes(owner.id)
+    [item] = json.loads(stored)['items']
+    assert item['id'] == original['id']
+    assert item['review'] == {'days': 1, 'due': '2026-04-02'}
+    monkeypatch.setattr(learning_notes, 'utcnow', lambda: datetime(2026, 4, 2, 12))
+    assert browser.post('/test-card-review').json == expected
+    assert repo.learning_notes(owner.id) == stored
+    assert browser.get('/api/learning-notes/review/due').json['due'] == 1
+    assert browser.get('/api/learning-notes/review').json['items'][0]['retry_due'] is True
+
+
 def test_quiz_card_respects_account_policy_and_concurrent_edits(account_app, monkeypatch):
     app, repo, (owner, other), (browser, _), permitted = clients(account_app, monkeypatch)
     app.add_url_rule('/test-card', view_func=lambda: learning_notes.save_quiz_card(

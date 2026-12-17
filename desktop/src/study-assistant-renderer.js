@@ -2043,16 +2043,22 @@ function setupDrill() {
   const save = $('drill-save');
   const saveStatus = $('drill-save-status');
   const includeCourse = $('drill-include-course');
+  const tomorrow = $('drill-tomorrow');
+  const scheduleLabel = $('drill-schedule');
+  let canSchedule = false;
 
   function showSave(card) {
+    if (revealedCard !== card) tomorrow.checked = false;
     revealedCard = card;
+    scheduleLabel.hidden = !canSchedule || !card?.missed || Boolean(card.saved);
+    tomorrow.disabled = Boolean(card?.saving);
     $('drill-memory').hidden = !card;
     $('drill-settings').hidden = true;
     $('drill-course').hidden = !card || card.saved || !$('drill-course-label').textContent;
     includeCourse.disabled = Boolean(card?.saving);
     save.hidden = Boolean(card?.saved);
     save.disabled = Boolean(card?.saving);
-    saveStatus.textContent = !card ? '' : card.saved ? 'Saved in Learning notes.' :
+    saveStatus.textContent = !card ? '' : card.saved ? card.savedMessage :
       card.saving ? 'Saving…' : 'Saves the source sentence to your account. Your attempt stays here.';
   }
 
@@ -2064,9 +2070,14 @@ function setupDrill() {
     showSave(card);
     const response = await assistant.saveQuizCard(assignment.selection, {
       before, answer, after, includeCourse: includeCourse.checked,
+      reviewTomorrow: !scheduleLabel.hidden && tomorrow.checked,
     }).catch(() => null);
     card.saving = false;
     card.saved = response?.saved === true;
+    if (card.saved) {
+      card.savedMessage = response.reviewDue ? `Saved in Learning notes. Review due ${response.reviewDue} UTC.` :
+        response.reviewUnconfirmed ? 'Card saved. Check your review date in Learning notes.' : 'Saved in Learning notes.';
+    }
     if (revealedCard !== card || !$('materials').open) return;
     showSave(card);
     $('drill-settings').hidden = !response?.notesDisabled;
@@ -2177,7 +2188,8 @@ function setupDrill() {
     if (event.isTrusted && reviewRound && !next.hidden) showCard();
   });
   return {
-    start(cards) {
+    start(cards, supportsSchedule) {
+      canSchedule = supportsSchedule === true;
       isSecondPass = false;
       roundCards = cards;
       reviewRound = makeReviewRound(cards, []);
@@ -2187,6 +2199,7 @@ function setupDrill() {
     reset() {
       reviewRound = null;
       roundCards = [];
+      canSchedule = false;
       isSecondPass = false;
       retry.hidden = apply.hidden = true;
       showSave(null);
@@ -2205,6 +2218,7 @@ function setupMaterials() {
   const actions = $('materials-actions');
   const quiz = $('materials-practice');
   const drill = setupDrill();
+  let canScheduleCard = false;
   let readingStatus = '';
   let readingTitle = '';
   let generation = 0;
@@ -2227,6 +2241,7 @@ function setupMaterials() {
       return;
     }
     title.textContent = result.title || selected.title;
+    canScheduleCard = result.canScheduleCard === true;
     $('drill-course-label').textContent = result.courseLabel ? 'Label saved cards with ' + result.courseLabel : '';
     body.textContent = result.content;
     body.hidden = actions.hidden = false;
@@ -2254,7 +2269,7 @@ function setupMaterials() {
     body.hidden = actions.hidden = true;
     title.textContent = 'Quick quiz';
     status.textContent = 'Recall the missing word from the reading. Your attempt stays in this window.';
-    drill.start(cards);
+    drill.start(cards, canScheduleCard);
   }
   $('drill-back').addEventListener('click', () => {
     drill.reset();
@@ -2294,6 +2309,7 @@ function setupMaterials() {
   dialog.addEventListener('close', () => {
     generation++;
     assistant.closeMaterials();
+    canScheduleCard = false;
     $('drill-include-course').checked = false;
     $('drill-course-label').textContent = '';
     drill.reset();

@@ -377,8 +377,10 @@ def _quiz_card_title(before, after, course):
     return prefix + title.strip()
 
 
-def save_quiz_card(before, answer, after, *, course=''):
+def save_quiz_card(before, answer, after, *, course='', review_tomorrow=False):
     """Append one student-selected source sentence after desktop authorization."""
+    if type(review_tomorrow) is not bool:
+        return {'message': 'Invalid review option.'}, 400
     if not all(isinstance(part, str) for part in (before, answer, after)):
         return {'message': 'Invalid card.'}, 400
     if course != '' and (not _plain_field(course, 48) or not course.isprintable()
@@ -406,11 +408,21 @@ def save_quiz_card(before, answer, after, *, course=''):
         return {'error': 'notes_disabled', 'message': 'Turn on Learning notes before saving cards.'}, 409
 
     title = _quiz_card_title(before, after, course.strip())
-    if any(item['kind'] == 'practice' and item['title'] == title and item['text'] == sentence.strip()
-           for item in saved['items']):
-        return {'saved': True}, 200
+    existing = next((item for item in saved['items'] if item['kind'] == 'practice'
+                     and item['title'] == title and item['text'] == sentence.strip()), None)
+    response = {'saved': True}
+    if existing:
+        if not review_tomorrow:
+            return response, 200
+        if existing.get('review'):
+            return {'saved': True, 'review_due': existing['review']['due']}, 200
     try:
-        _mutate(saved, {'action': 'create', 'kind': 'practice', 'title': title, 'text': sentence})
+        if not existing:
+            _mutate(saved, {'action': 'create', 'kind': 'practice', 'title': title, 'text': sentence})
+        if review_tomorrow:
+            card = existing or saved['items'][0]
+            _apply_review_schedule(saved['items'], [{'id': card['id'], 'again': True}], utcnow().date())
+            response['review_due'] = card['review']['due']
     except ValueError as error:
         return {'message': str(error)}, 400
     saved['revision'] = uuid4().hex
@@ -425,4 +437,4 @@ def save_quiz_card(before, answer, after, *, course=''):
         return _unavailable(error)
     if not changed:
         return {'message': 'Your notes changed. Try saving again.'}, 409
-    return {'saved': True}, 200
+    return response, 200

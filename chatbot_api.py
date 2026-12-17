@@ -1592,14 +1592,15 @@ def save_desktop_quiz_card():
     if access_error:
         return access_error
     data = request.get_json(silent=True)
-    if not isinstance(data, dict) or set(data) - {'course'} != {
+    if not isinstance(data, dict) or set(data) - {'course', 'review_tomorrow'} != {
         'assignment_selection', 'assignment_ref', 'before', 'answer', 'after'
     }:
         return jsonify(message='Invalid review card.'), 400
     _, error = _desktop_assignment_authority(data['assignment_selection'], data['assignment_ref'])
     if error:
         return error
-    return save_quiz_card(data['before'], data['answer'], data['after'], course=data.get('course', ''))
+    return save_quiz_card(data['before'], data['answer'], data['after'], course=data.get('course', ''),
+                          review_tomorrow=data.get('review_tomorrow', False))
 
 
 def _material_preview_response(context, *, desktop=False):
@@ -1607,7 +1608,7 @@ def _material_preview_response(context, *, desktop=False):
     if not content:
         return jsonify({'error': 'No readable class text was found for this assignment. Try your notes or another file.'}), 409
     return jsonify({
-        **({'supports_course_labels': True} if desktop else {}),
+        **({'supports_course_labels': True, 'supports_card_review': True} if desktop else {}),
         'title': _clean_ref_text(context.get('title'), 160),
         'content': content,
         'materials': [

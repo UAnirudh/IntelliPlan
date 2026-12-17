@@ -1175,6 +1175,7 @@ function makeStudyAssistant({
     state.materialRequest?.abort();
     state.materialCourse = '';
     state.materialText = null;
+    state.canScheduleCard = false;
     state.materialRequest = request;
     const signal = AbortSignal.any([state.lifecycle.signal, request.signal]);
     try {
@@ -1189,12 +1190,14 @@ function makeStudyAssistant({
       if (result.error) return { error: result.error };
       const content = text(result.content, 24000);
       state.materialText = content;
+      state.canScheduleCard = result.supports_card_review === true;
       const course = assignment.view.course.replace(/\s+/gu, ' ');
       state.materialCourse = result.supports_course_labels === true && Array.from(course).length <= 48 &&
         !/[\p{C}\[\]]|_____/u.test(course) ? course : '';
       if (!content.trim()) return { error: 'No readable text was found for this assignment.' };
       return {
         title: text(result.title, 320), content, courseLabel: state.materialCourse,
+        canScheduleCard: state.canScheduleCard,
         skippedCount: Number.isSafeInteger(result.skipped_count) && result.skipped_count > 0 ? result.skipped_count : 0,
       };
     } finally {
@@ -1211,6 +1214,8 @@ function makeStudyAssistant({
       return { error: 'Open the reading and check the card again.' };
     }
 
+    const reviewTomorrow = payload.card.reviewTomorrow === true;
+    if (reviewTomorrow && !state.canScheduleCard) return { error: 'Reopen the reading to schedule a review.' };
     state.cardSavePending = true;
 
     try {
@@ -1221,6 +1226,7 @@ function makeStudyAssistant({
           assignment_ref: assignment.ref,
           assignment_selection: assignment.scope,
           ...(payload.card.includeCourse === true && state.materialCourse ? { course: state.materialCourse } : {}),
+          ...(reviewTomorrow ? { review_tomorrow: true } : {}),
           before,
           answer,
           after
@@ -1232,6 +1238,12 @@ function makeStudyAssistant({
         return { error: result.error || 'Could not save this card. Try again.', notesDisabled: result.notesDisabled === true };
       }
 
+      if (reviewTomorrow) {
+        if (typeof result.review_due !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(result.review_due)) {
+          return { saved: true, reviewUnconfirmed: true };
+        }
+        return { saved: true, reviewDue: result.review_due };
+      }
       return { saved: true };
     } finally {
       state.cardSavePending = false;

@@ -135,6 +135,11 @@ notes** to keep the source sentence in your account. Revisit it under **Review
 notes** and manage or delete it in Settings. Saving requires Learning notes to
 be enabled and permitted by your school. Your attempt and score stay local.
 
+For a missed word, select **Review tomorrow (UTC) if unscheduled** before
+saving to add it to the next day’s review. The checkbox starts unchecked
+for each card. Plani shows the saved date and keeps any existing schedule.
+The option appears only when the server supports scheduling during a save.
+
 When available, **Label saved cards with …** adds the Canvas course name
 to the card title in square brackets. It starts unchecked and resets when
 you close the reading. Only cards you explicitly save receive the label.

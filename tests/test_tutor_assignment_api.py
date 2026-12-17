@@ -952,6 +952,7 @@ def test_desktop_preview_requires_selection_and_never_starts_chat(client, monkey
     assert response.json['content'] == 'Assignment directions: Find the area.\n\nGuide: Choose a base.'
     assert response.json['skipped_count'] == 1
     assert response.json['supports_course_labels'] is True
+    assert response.json['supports_card_review'] is True
 
 
 def test_desktop_card_requires_live_selection_and_opt_in(client, monkeypatch):
@@ -971,6 +972,8 @@ def test_desktop_card_requires_live_selection_and_opt_in(client, monkeypatch):
         user.learning_notes_json = json.dumps({'enabled': True, 'items': [], 'revision': uuid4().hex})
         db.session.commit()
     assert client.post(path, json=dict(payload, attempt='private guess')).status_code == 400
+    for invalid in (None, 1, 'true', {}):
+        assert client.post(path, json=dict(payload, review_tomorrow=invalid)).status_code == 400
     assert client.post(path, json=dict(payload, assignment_selection='invalid')).status_code == 409
     for _ in range(2):
         response = client.post(path, json=payload)
@@ -1000,3 +1003,10 @@ def test_desktop_card_requires_live_selection_and_opt_in(client, monkeypatch):
     assert client.post(path, json=long).status_code == 200
     title = client.get('/api/learning-notes/review').json['items'][0]['title']
     assert len(title) <= 120 and '_____' in title and title.endswith('…')
+    scheduled = dict(payload, course='Practice', review_tomorrow=True)
+    result = client.post(path, json=scheduled)
+    assert result.status_code == 200 and result.json['saved'] is True
+    assert client.post(path, json=scheduled).json == result.json
+    deck = client.get('/api/learning-notes/review').json
+    assert deck['items'][0]['days_until_review'] == 1
+    assert len(deck['items']) == 4
