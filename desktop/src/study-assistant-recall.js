@@ -111,19 +111,11 @@ function definitionTerm(sentence) {
   }
 }
 
-// Build a short, extractive quiz from the visible reading. Answers reference
-// the exact source wording and are never inferred or sent to a provider.
-function makeClozeCards(text) {
-  if (typeof text !== 'string' || !text.trim()) return [];
+const normalizeQuiz = word => word.normalize('NFKC').toLowerCase();
+
+function* quizSentences(text) {
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'sentence' });
-  const stopWords = new Set(('about above after again against along already always another answer because before ' +
-    'being below between both could different during first following found given however important include ' +
-    'instead known might often other people possible question should similar since sometimes their there ' +
-    'these those through under using usually which where while would without within').split(' '));
-  const cards = [];
-  const seen = new Set();
   const sentences = new Set();
-  const normalize = word => word.normalize('NFKC').toLowerCase();
   for (const { segment } of segmenter.segment(text.slice(0, 12000))) {
     const sentence = segment.trim();
     if (sentence.length > 300 || /[?？@<>]|https?:\/\/|_{2,}/i.test(sentence) ||
@@ -132,9 +124,80 @@ function makeClozeCards(text) {
     const start = sentence.indexOf(':') + 1;
     const words = [...sentence.slice(start).matchAll(/\p{L}[\p{L}\p{M}]*/gu)];
     if (words.length < 5) continue;
-    const normalized = normalize(sentence);
+    const normalized = normalizeQuiz(sentence);
     if (sentences.has(normalized)) continue;
     sentences.add(normalized);
+    yield { sentence, start, words, normalized };
+  }
+}
+
+// A retry must test the same word without revealing another answer.
+function retryExample(card, cards, text) {
+  const targetAnswer = normalizeQuiz(card.answer);
+  const otherAnswers = cards.map(c => normalizeQuiz(c.answer)).filter(answer => answer !== targetAnswer);
+  const usedSentences = new Set(cards.map(c => normalizeQuiz(c.before + c.answer + c.after)));
+
+  for (const entry of quizSentences(text)) {
+    const { sentence, start, words, normalized } = entry;
+
+    if (usedSentences.has(normalized) || otherAnswers.some(answer => normalized.includes(answer))) continue;
+
+    const match = words.find(([word]) => {
+      const wordNorm = normalizeQuiz(word);
+      return wordNorm === targetAnswer;
+    });
+
+    if (match) {
+      const [word] = match;
+      const wordIndex = start + match.index;
+
+      if (normalized.indexOf(targetAnswer) !== normalized.lastIndexOf(targetAnswer)) continue;
+
+      const before = sentence.slice(0, wordIndex);
+      const after = sentence.slice(wordIndex + word.length);
+
+      return {
+        before,
+        answer: word,
+        after
+      };
+    }
+  }
+
+  return null;
+}
+
+const buildRetryCards = (cards, text) => {
+  return cards
+    .filter(card => card.missed)
+    .map(card => {
+      // A pending save must still update the original card object.
+      card.missed = false;
+      if (card.saved || card.saving) return card;
+      const alternate = retryExample(card, cards, text);
+      if (alternate) {
+        return {
+          ...alternate,
+          newExample: true,
+          missed: false
+        };
+      }
+      return card;
+    });
+};
+
+// Build a short, extractive quiz from the visible reading. Answers reference
+// the exact source wording and are never inferred or sent to a provider.
+function makeClozeCards(text) {
+  if (typeof text !== 'string' || !text.trim()) return [];
+  const stopWords = new Set(('about above after again against along already always another answer because before ' +
+    'being below between both could different during first following found given however important include ' +
+    'instead known might often other people possible question should similar since sometimes their there ' +
+    'these those through under using usually which where while would without within').split(' '));
+  const cards = [];
+  const seen = new Set();
+  const normalize = normalizeQuiz;
+  for (const { sentence, start, words, normalized } of quizSentences(text)) {
     const term = definitionTerm(sentence.slice(start));
     const candidates = words.filter(([word]) => {
       const key = normalize(word);
@@ -153,4 +216,4 @@ function makeClozeCards(text) {
   return cards;
 }
 
-if (typeof module !== 'undefined') module.exports = { goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, mayRefreshDueCount };
+if (typeof module !== 'undefined') module.exports = { goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount };

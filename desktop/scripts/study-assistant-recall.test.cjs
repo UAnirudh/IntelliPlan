@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, mayRefreshDueCount } = require('../src/study-assistant-recall.js');
+const { goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount } = require('../src/study-assistant-recall.js');
 
 test('due badges refresh across UTC midnight, after 15 minutes or after clock rollback', () => {
   const now = Date.UTC(2026, 10, 1);
@@ -309,4 +309,37 @@ test('course labels distinguish sections without reading answers or excluding th
   assert.equal(round.omitted, 1);
   round.includeAll();
   assert.equal(round.remaining, 3);
+});
+
+test('retryExample finds a different sentence and preserves the source spelling', () => {
+  const card = { before: 'The height is ', answer: 'perpendicular', after: ' to the base.' };
+  const cards = [card, { before: 'A ', answer: 'triangle', after: ' has exactly three sides.' }];
+  const rejected = [
+    'The height is perpendicular to the base.',
+    'A triangle can have two perpendicular sides.',
+    'Draw two perpendicular lines on paper.',
+    'Are these two sides perpendicular to each other?',
+    'Two perpendicular axes are perpendicular to each other.',
+    'A line can be drawn perpendicularly here.',
+    'The perpendicular.',
+  ];
+  for (const text of rejected) assert.equal(retryExample(card, cards, text), null);
+  const example = 'Geometry: PERPENDICULAR lines meet at a right angle.';
+  assert.deepEqual(retryExample(card, cards, [...rejected, example].join(' ')), {
+    before: 'Geometry: ', answer: 'PERPENDICULAR', after: ' lines meet at a right angle.',
+  });
+});
+
+test('retry cards respect the highlighted passage and retain saved or pending cards', () => {
+  const make = () => ({ before: 'The height is ', answer: 'perpendicular', after: ' to the base.', missed: true });
+  const text = 'The two axes are perpendicular to each other.';
+  for (const status of ['saving', 'saved']) {
+    const card = { ...make(), [status]: true };
+    assert.equal(buildRetryCards([card], text)[0], card);
+    assert.equal(card.missed, false);
+  }
+  const card = make();
+  assert.equal(buildRetryCards([card], 'The height is perpendicular to the base.')[0], card);
+  assert.equal(buildRetryCards([make()], text)[0].newExample, true);
+  assert.deepEqual(buildRetryCards([card], text), []);
 });

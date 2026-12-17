@@ -312,7 +312,8 @@ const server = http.createServer(async (req, res) => {
       supports_course_labels: true,
       ...(!splitSession ? { supports_card_review: true } : {}),
       content: (splitSession || courseQuiz || deadlineQuiz || process.argv.includes('--scheduled-materials-quiz-only') ?
-        'A triangle is a polygon with three sides. ' : '') + 'Assignment directions: Draw a triangle and label its base.\n\nGeometry guide: The height is perpendicular to the base.\n\nCompare <b>two triangles</b> with the same area.',
+        'A triangle is a polygon with three sides. ' : '') + 'Assignment directions: Draw a triangle and label its base.\n\nGeometry guide: The height is perpendicular to the base.\n\nCompare <b>two triangles</b> with the same area.' +
+        (splitSession ? ' A wall can be perpendicular to a flat base.' : ''),
       skipped_count: 1,
     });
   }
@@ -2014,6 +2015,12 @@ async function main() {
         assert.match(await readText(panel, '#drill-sentence'), /_____/);
         assert.doesNotMatch(await readText(panel, '#drill-sentence'), /triangle|perpendicular/);
         assert.match(await readText(panel, '#drill-label'), /0 of 1/);
+        if (splitSession) {
+          assert.equal(await readText(panel, '#drill-sentence'), 'A wall can be _____ to a flat base.');
+          assert.match(await readText(panel, '#materials-status'), /new sentence/);
+          await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+          await captureForReview(panel, 'new-example.png');
+        }
         await click(panel, '#drill-input');
         await panel.webContents.insertText(splitSession ? 'perpendicular' : 'private guess again');
         await click(panel, '#drill-check');

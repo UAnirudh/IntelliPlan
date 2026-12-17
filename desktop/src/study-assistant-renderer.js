@@ -2098,6 +2098,7 @@ function setupDrill() {
 
   let reviewRound;
   let roundCards = [];
+  let quizSource = '';
   let isSecondPass = false;
   const retry = $('drill-retry');
   const apply = $('drill-apply');
@@ -2162,6 +2163,11 @@ function setupDrill() {
         isSecondPass ? 'Worth another look · ' + roundCards.filter(item => item.missed).map(item => item.answer).join(', ') :
         'Check the words you missed once more, without clues.';
     }
+    if (card && isSecondPass) {
+      $('materials-status').textContent = card.newExample
+        ? 'Same word, new sentence from the reading. Try it without hints.'
+        : 'One try per word. No hints this time.';
+    }
     retry.hidden = Boolean(card || isSecondPass || !retries);
     apply.classList.toggle('primary', retry.hidden);
     apply.hidden = Boolean(card || question.value.trim());
@@ -2192,14 +2198,11 @@ function setupDrill() {
     if (!event.isTrusted || !$('materials').open || !reviewRound || reviewRound.remaining) return;
 
     if (isSecondPass || retry.hidden) return;
-    const missedCards = roundCards.filter(card => card.missed);
+    const missedCards = buildRetryCards(roundCards, quizSource);
     if (!missedCards.length) return;
-    // Keep the card objects so saved notes and pending saves survive the retry.
     roundCards = missedCards;
-    roundCards.forEach(card => { card.missed = false; });
     reviewRound = makeReviewRound(roundCards, [], { repeatMisses: false });
     isSecondPass = true;
-    $('materials-status').textContent = 'One try per word. No hints this time.';
     showCard();
   });
 
@@ -2250,7 +2253,8 @@ function setupDrill() {
     if (event.isTrusted && reviewRound && !next.hidden) showCard();
   });
   return {
-    start(cards, supportsSchedule) {
+    start(cards, supportsSchedule, source) {
+      quizSource = source;
       canSchedule = supportsSchedule === true;
       isSecondPass = false;
       roundCards = cards;
@@ -2261,6 +2265,7 @@ function setupDrill() {
     reset() {
       reviewRound = null;
       roundCards = [];
+      quizSource = '';
       canSchedule = false;
       isSecondPass = false;
       retry.hidden = apply.hidden = true;
@@ -2323,7 +2328,8 @@ function setupMaterials() {
   });
 
   function startQuiz() {
-    const cards = makeClozeCards(excerpt || body.textContent);
+    const source = excerpt || body.textContent;
+    const cards = makeClozeCards(source);
     if (!cards.length) {
       status.textContent = 'Choose a longer passage with an explanation to make a quiz.';
       return;
@@ -2331,7 +2337,7 @@ function setupMaterials() {
     body.hidden = actions.hidden = true;
     title.textContent = 'Quick quiz';
     status.textContent = 'Recall the missing word from the reading. Your attempt stays in this window.';
-    drill.start(cards, canScheduleCard);
+    drill.start(cards, canScheduleCard, source);
   }
   $('drill-back').addEventListener('click', () => {
     drill.reset();

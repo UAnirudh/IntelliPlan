@@ -157,7 +157,9 @@ square brackets are not offered as labels.
 
 After a round with missed terms, **Retry without hints** checks just those
 terms once each and shows how many you recalled unaided. The retry works
-locally, even with an unsent draft. It keeps any cards you already saved.
+locally, even with an unsent draft. When possible, it tests a missed word
+in another sentence from the same reading or highlighted passage. Cards
+already saved or being saved keep their original wording.
 
 With an empty composer, **Draft practice for tricky terms** prepares a tutor
 request using the words missed in the latest round and their source sentences.
