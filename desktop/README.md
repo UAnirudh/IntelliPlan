@@ -81,6 +81,11 @@ to the current account on this computer. Plani leaves your draft alone.
 Choose **Read Canvas materials** to open the match, **Choose another** to
 browse, or **Cancel** to keep studying without attaching anything.
 
+If a connection error or temporary server outage interrupts the lookup,
+Plani can try once more on the next eligible plan refresh, such as when
+you reopen the overlay. It rechecks the account, setting and running timer.
+Access denials and rate limits stop automatic lookups for that session.
+
 If the title has no match, Plani lists up to three assignments from the
 same course due today or later (UTC), nearest first. Entries with the
 same title and due date are omitted. Choose an assignment before opening
@@ -415,6 +420,9 @@ Run the focused Electron checks from this directory with synthetic data:
 ```bash
 npm run test:assistant -- --study-offers-only
 npm run test:assistant -- --due-recovery-only
+npm run test:assistant -- --scheduled-materials-retry-only
+npm run test:assistant -- --scheduled-materials-denied-only
+npm run test:assistant -- --scheduled-materials-limited-only
 npm run test:assistant -- --scheduled-materials-deadline-only
 npm run test:assistant -- --scheduled-materials-deadline-quiz-only
 npm run test:assistant -- --stale-offer-only

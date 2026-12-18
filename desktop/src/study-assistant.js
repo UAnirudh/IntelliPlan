@@ -4,6 +4,7 @@ const { BrowserWindow, desktopCapturer, ipcMain, screen, session, systemPreferen
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { makeCanvasPreparation } = require('./canvas-preparation');
 const { makeGoalReminder } = require('./study-goal-reminder');
 const { studyClock, studyCounters, studyTransition } = require('./study-clock');
 const { makeScreenObservation } = require('./screen-observation');
@@ -82,7 +83,7 @@ function makeStudyAssistant({
   let accountGeneration = 0;
   let scheduledRequest;
   let scheduledSessionId;
-  let preparedSessionId;
+  const canvasPreparation = makeCanvasPreparation();
   let dismissScheduled;
   const barVisible = () => panel?.mode === 'bar' && !panel.window.isDestroyed() && panel.window.isVisible();
   const goalReminder = makeGoalReminder({
@@ -362,6 +363,8 @@ function makeStudyAssistant({
       if (response.status === 401) return { error: 'Sign in to IntelliPlan and try again.', signIn: true };
       const error = text(data?.message || data?.reply || ([ASSIGNMENTS_API, MATERIALS_API].includes(pathname) ? data?.error : ''), 450);
       return { error: error || 'IntelliPlan could not complete that request. Try again.',
+        ...(pathname === ASSIGNMENTS_API && [408, 500, 502, 503, 504].includes(response.status) &&
+          !response.headers.has('retry-after') && { retryPreparation: true }),
         ...(pathname === '/api/tutor' && (response.status === 403 || data?.error === 'assignment_selection_changed') && {
           assignmentChanged: true,
         }),
@@ -370,7 +373,8 @@ function makeStudyAssistant({
           unsaved: data?.saved === false, stale: data?.error_code === 'move_review_changed',
         }) };
     } catch {
-      return { error: 'Could not reach IntelliPlan. Check your connection and try again.' };
+      return { error: 'Could not reach IntelliPlan. Check your connection and try again.',
+        ...(pathname === ASSIGNMENTS_API && { retryPreparation: true }) };
     }
   }
 
@@ -430,7 +434,8 @@ function makeStudyAssistant({
     clearInterval(clockTimer);
     managed = null;
     publishBarClock();
-    scheduledSessionId = preparedSessionId = undefined;
+    scheduledSessionId = undefined;
+    canvasPreparation.reset();
     dismissScheduled?.();
     dismissScheduled = undefined;
   }
@@ -658,7 +663,7 @@ function makeStudyAssistant({
       const view = activeView(current.session);
       if (!view.managed) state.sharedSessionShown = true;
       if (view.managed && view.kind === 'running' && view.sessionId === scheduledSessionId &&
-          preparedSessionId !== scheduledSessionId && readProactive()?.prepareCanvas === true) {
+          canvasPreparation.canStart() && readProactive()?.prepareCanvas === true) {
         view.prepareCanvas = true;
       }
       return view;
@@ -1153,6 +1158,8 @@ function makeStudyAssistant({
     state.answerPending = true;
     state.assignmentLoading = true;
     state.assignmentChoices = null;
+    let finishPreparation;
+    let retry = false;
     const { signal } = state.lifecycle;
     try {
       const automatic = scheduledId !== undefined;
@@ -1161,16 +1168,18 @@ function makeStudyAssistant({
       const scope = automatic ? readProactive()?.scope : null;
       const allowed = () => scheduledMatchAllowed(state, scheduledId, scope, target, generation);
       if (automatic) {
-        if (preparedSessionId === scheduledId || !allowed()) return { cancelled: true };
+        if (!canvasPreparation.canStart() || !allowed()) return { cancelled: true };
         const check = await api(state, OFFER_ROUTE);
         if (!allowed() || check.scope !== scope || check.available !== true || check.manual_start !== false) {
           return { cancelled: true };
         }
         const current = await api(state, ACTIVE_API + '/current');
         if (!allowed() || !sameClock(current.session)) return { cancelled: true };
-        preparedSessionId = scheduledId;
+        finishPreparation = canvasPreparation.begin();
+        if (!finishPreparation) return { cancelled: true };
       }
       const result = await api(state, ASSIGNMENTS_API, {}, 25_000);
+      retry = result.retryPreparation === true;
       if (signal.aborted || (automatic && !allowed())) return { cancelled: true };
       if (automatic) {
         const latest = await api(state, ACTIVE_API + '/current');
@@ -1197,6 +1206,7 @@ function makeStudyAssistant({
       state.assignmentChoices = choices;
       return { assignments: Array.from(choices.values(), ({ view }) => view) };
     } finally {
+      finishPreparation?.(retry);
       if (!signal.aborted) state.answerPending = state.assignmentLoading = false;
     }
   });

@@ -25,6 +25,9 @@ const reminderReads = [];
 const agendaReads = [];
 const moveRequests = [];
 const assignmentReads = [];
+const limitedSession = process.argv.includes('--scheduled-materials-limited-only');
+const deniedSession = limitedSession || process.argv.includes('--scheduled-materials-denied-only');
+const retrySession = deniedSession || process.argv.includes('--scheduled-materials-retry-only');
 const splitSession = process.argv.includes('--scheduled-materials-split-only');
 const courseQuiz = process.argv.includes('--scheduled-materials-course-quiz-only');
 const courseSession = courseQuiz || process.argv.includes('--scheduled-materials-course-only');
@@ -248,6 +251,7 @@ const server = http.createServer(async (req, res) => {
   if (req.url === '/api/tutor/assignments?desktop=1' && req.method === 'GET') {
     assignmentReads.push(req.method);
     await pendingAssignmentList;
+    if (retrySession && assignmentReads.length === 1) return send(limitedSession ? 429 : deniedSession ? 403 : 503, { message: 'Canvas unavailable' });
     return send(200, { assignment_selection: syntheticAssignmentScope, assignments: [
       { id: '823', course_id: '413', title: 'Synthetic <b>geometry</b>', course: 'Synthetic math',
         due_date: '2026-12-12', private_field: 'ignored' },
@@ -2037,12 +2041,41 @@ async function main() {
   }
   const directQuiz = splitSession || process.argv.includes('--scheduled-materials-quiz-only');
   const labelled = process.argv.includes('--scheduled-materials-label-only');
-  if (courseSession || process.argv.includes('--scheduled-materials-only') || directQuiz || labelled || deadlineSession) {
+  if (retrySession || courseSession || process.argv.includes('--scheduled-materials-only') || directQuiz || labelled || deadlineSession) {
     proactiveSetting = { scope: studyOfferScope, mode: 'off', prepareCanvas: true };
     await assistant.checkScheduled();
     assert.equal(assignmentReads.length, 0);
     await scheduledClick();
-    const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+    let panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+    if (retrySession) {
+      await until(async () => (await readText(panel, '#status')).includes('Canvas unavailable'), 'outage');
+      assert.deepEqual(assignmentReads, ['GET']);
+      if (deniedSession) {
+        await script(panel, 'refreshPlan()');
+        assert.equal(await script(panel, 'Boolean(sessionView.prepareCanvas || busy)'), false);
+        assert.deepEqual(assignmentReads, ['GET']);
+        assistant.suspend();
+        tray.destroy();
+        console.log('PASS Canvas access denial suppresses retries');
+        return;
+      }
+      assistant.toggle();
+      await until(() => panel.isDestroyed(), 'close after outage');
+      await scheduledClick();
+      panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'reopened panel');
+      await until(() => shownControl(panel, 'assignment-match'), 'recovered');
+      const title = await readText(panel, '#assignment-match-title');
+      assert.equal(title, 'Synthetic automatic session');
+      await click(panel, '#cancel-assignment');
+      await script(panel, 'refreshPlan()');
+      assert.equal(await script(panel, 'Boolean(sessionView.prepareCanvas || busy)'), false);
+      assert.deepEqual(assignmentReads, ['GET', 'GET']);
+      assert.deepEqual(received, []);
+      assistant.suspend();
+      tray.destroy();
+      console.log('PASS scheduled Canvas retry');
+      return;
+    }
     if (courseSession) {
       await until(() => shownControl(panel, 'course-options'), 'same-course suggestions');
       assert.deepEqual(await script(panel, 'Array.from(document.querySelectorAll("#course-options strong"), el => el.textContent)'),
