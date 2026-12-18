@@ -10,7 +10,8 @@ WHERE YOU LEFT OFF
 {% for draft in drafts %}
   * {{ draft.title }}
     {{ draft.detail }}
-    {{ app_url }}{{ draft.path }}
+    {{ app_url }}{{ draft.path }}{% if draft.finish_path %}
+    Mark done: {{ app_url }}{{ draft.finish_path }}{% endif %}
 {% endfor %}
 
 If some of these are genuinely done with, mark them off or delete them —

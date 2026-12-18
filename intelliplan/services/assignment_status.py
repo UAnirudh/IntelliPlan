@@ -25,6 +25,25 @@ def _timestamp(value: Any) -> bool:
         return False
 
 
+def canvas_is_reminder(assignment: dict) -> bool:
+    """Identify Canvas entries without a deliverable or a grade at stake."""
+    if assignment.get('quiz_id') or assignment.get('is_quiz_assignment'):
+        return False
+    types = assignment.get('submission_types')
+    if isinstance(types, (tuple, list)) and any(
+        isinstance(kind, str) and kind not in {'none', 'not_graded', ''} for kind in types
+    ):
+        return False  # Includes paper work and zero-point practice with a submission.
+    if assignment.get('grading_type') == 'not_graded' or 'not_graded' in (types or ()):
+        return True
+    if not isinstance(types, (tuple, list)):
+        return False  # Older responses may omit submission metadata.
+    try:
+        return float(assignment.get('points_possible') or 0) <= 0
+    except (TypeError, ValueError):
+        return False
+
+
 def submission_facts(record: dict) -> dict:
     """Return a small normalized state that can travel with an LMS task dict."""
     if not isinstance(record, dict):
@@ -37,14 +56,18 @@ def submission_facts(record: dict) -> dict:
     redo = any(evidence.get(key) is True for key in ('redo_request', 'reopened', 'requires_resubmission'))
     redo = redo or any(record.get(key) is True for key in ('redo_request', 'reopened', 'requires_resubmission'))
     reopened = redo or state in {'reopened', 'reassigned', 'redo', 'returned_for_revision'}
-    if reopened:
+    if record.get('is_reminder') is True:
+        status = 'reminder'
+    elif reopened:
         status = 'needs_action'
     elif normalized == 'student_reported' and record.get('student_submission_override') is True:
         status = 'student_reported'
-    elif state in _ACTION_STATES:
-        status = 'needs_action'
     elif evidence.get('excused') is True or state == 'excused':
         status = 'excused'
+    elif state in _ACTION_STATES or (evidence.get('missing') is True
+                                      and not _timestamp(evidence.get('submitted_at'))
+                                      and state not in _WAITING_STATES):
+        status = 'needs_action'
     elif state in _DONE_STATES or record.get('done') is True:
         status = 'graded' if state == 'graded' else 'completed'
     elif state in _WAITING_STATES or _timestamp(evidence.get('submitted_at')):
@@ -61,7 +84,7 @@ def submission_facts(record: dict) -> dict:
         'awaiting_grade': 'Submitted · waiting for grade',
         'student_reported': 'You marked submitted · waiting for grade',
         'graded': 'Graded', 'completed': 'Completed', 'excused': 'Excused',
-        'planner_checked': 'Checked off in Canvas',
+        'planner_checked': 'Checked off in Canvas', 'reminder': 'Reminder',
         'needs_action': 'Needs your attention', 'unknown': 'Submission not confirmed',
     }
     return {

@@ -104,6 +104,10 @@
     <span>{{ assistant_name }} is working</span>
   </div>
 </template>
+{% if current_user.is_authenticated %}
+  <section data-assignment-review="reminders" hidden></section>
+  <script src="/static/js/assignment-review.js?v={{ asset_v }}" defer></script>
+{% endif %}
 <script src="/static/js/plan-coverage.js?v={{ asset_v }}" defer></script>
 <script src="/static/js/command_center.js?v={{ asset_v }}" defer></script>
 <script src="/static/js/command_family_note.js?v={{ asset_v }}" defer></script>

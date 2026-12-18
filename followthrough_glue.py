@@ -755,11 +755,22 @@ def _interval(env: str, default_hours: float) -> timedelta:
     return timedelta(hours=max(0.25, hours))
 
 
-def _jobs() -> list[tuple[str, timedelta, Any]]:
-    return [
+def _jobs(*, background=False) -> list[tuple[str, timedelta, Any]]:
+    jobs = [
         ("followthrough-autopilot", _interval("AUTOPILOT_INTERVAL_HOURS", 4), _autopilot_job),
         ("followthrough-prior", _interval("PRIOR_REFIT_INTERVAL_HOURS", 24), _prior_job),
     ]
+    if background and os.getenv("FOLLOWTHROUGH_INPROCESS_CRON", "1") == "0":
+        jobs.clear()
+    if background and os.getenv("DRAFT_EMAIL_INPROCESS_CRON", "1") != "0":
+        jobs.append(("draft-email", timedelta(days=1), _draft_email_job))
+    return jobs
+
+
+def _draft_email_job(_app) -> dict:
+    from intelliplan.email.drafts import sweep_drafts
+
+    return sweep_drafts()
 
 
 def _autopilot_job(app) -> dict:
@@ -806,10 +817,10 @@ def _claim(name: str, every: timedelta) -> bool:
     return bool(claimed)
 
 
-def run_due_jobs(app) -> dict[str, Any]:
+def run_due_jobs(app, *, background=False) -> dict[str, Any]:
     """Run every job that is due and that this process wins. Returns results."""
     results: dict[str, Any] = {}
-    for name, every, job in _jobs():
+    for name, every, job in _jobs(background=background):
         with app.app_context():
             if not _claim(name, every):
                 continue
@@ -831,8 +842,8 @@ def start_scheduler(app) -> bool:
 
     if _scheduler_started:
         return False
-    if os.getenv("FOLLOWTHROUGH_INPROCESS_CRON", "1") == "0":
-        logger.info("follow-through scheduler disabled by env")
+    if not _jobs(background=True):
+        logger.info("background scheduler disabled by env")
         return False
     if "pytest" in sys.modules:
         # A sweep rewriting saved plans in the middle of a test run would
@@ -848,7 +859,7 @@ def start_scheduler(app) -> bool:
         time.sleep(random.uniform(30, 120))
         while True:
             try:
-                run_due_jobs(app)
+                run_due_jobs(app, background=True)
             except Exception as exc:
                 logger.warning("follow-through scheduler tick failed: %s", exc)
             time.sleep(SCHEDULER_TICK_SECONDS)

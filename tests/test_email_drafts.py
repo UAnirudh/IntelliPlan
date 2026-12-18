@@ -381,3 +381,16 @@ def test_an_account_past_the_onboarding_window_is_mailed(ctx, resend):
     )
     add_task(user)
     assert drafts.sweep_drafts()["sent"] == 1
+
+
+def test_weekly_email_check_runs_on_its_own_daily_lease(ctx, monkeypatch):
+    import followthrough_glue
+
+    monkeypatch.setenv("FOLLOWTHROUGH_INPROCESS_CRON", "0")
+    monkeypatch.setenv("DRAFT_EMAIL_INPROCESS_CRON", "1")
+    calls = []
+    monkeypatch.setattr(drafts, "sweep_drafts", lambda: calls.append("sent") or {"sent": 1})
+
+    assert followthrough_glue.run_due_jobs(app_module.app, background=True) == {"draft-email": {"sent": 1}}
+    assert followthrough_glue.run_due_jobs(app_module.app, background=True) == {}
+    assert calls == ["sent"]

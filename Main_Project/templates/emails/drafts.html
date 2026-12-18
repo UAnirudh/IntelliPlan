@@ -34,6 +34,9 @@
           {%- else -%}Go to this task &rarr;
           {%- endif -%}
         </a>
+        {% if draft.finish_path %}
+        <a href="{{ app_url }}{{ draft.finish_path }}" style="display:inline-block; margin-left:12px; font-size:13px; font-weight:600; color:#166534;">Mark done</a>
+        {% endif %}
       </td>
     </tr>
   </table>

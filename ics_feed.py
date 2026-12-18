@@ -233,6 +233,8 @@ def events_to_assignments(events, today=None, lookback_days=DEFAULT_LOOKBACK_DAY
             continue
         seen.add(key)
 
+        url = _unescape(ev.get("URL", ({}, ""))[1])
+        is_assignment = bool(re.search(r"(^assignment[-_:]|/assignments/\d+)", uid + " " + url, re.I))
         days = (due - today).days
         priority = _priority_for(days)
         out.append({
@@ -252,6 +254,7 @@ def events_to_assignments(events, today=None, lookback_days=DEFAULT_LOOKBACK_DAY
             "quiz_id": None,
             "is_quiz": False,
             "source": "calendar_feed",
+            "is_reminder": not is_assignment or due < today,
         })
 
     return sorted(out, key=lambda a: a["due_date"])

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Mark assignment done{% endblock %}
+{% block content %}
+<section class="card" style="max-width: 36rem; margin: 2rem auto; padding: 1.5rem;">
+  {% if finished %}
+  <h1>Assignment marked done</h1>
+  {% elif task %}
+  <h1>Mark assignment done?</h1>
+  <p>{{ task.title }}</p>
+  <p>This updates your IntelliPlan list.</p>
+  <form method="post">
+    <button class="btn-primary" type="submit">Mark done</button>
+  </form>
+  {% else %}
+  <h1>This assignment is no longer in your overdue list</h1>
+  {% endif %}
+  <p><a href="/command-center">Open my workspace</a></p>
+</section>
+{% endblock %}

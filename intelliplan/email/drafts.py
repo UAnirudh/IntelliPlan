@@ -108,6 +108,31 @@ class Draft:
     path: str
     #: Whole days since it was left. Drives ordering.
     age_days: int
+    finish_path: str = ""
+
+
+def _completion_serializer():
+    from flask import current_app
+    from itsdangerous import URLSafeTimedSerializer
+
+    return URLSafeTimedSerializer(current_app.secret_key, salt='finish-task')
+
+
+def completion_token(user_id, row):
+    from App import _assignment_submission_key
+
+    source = row['source']
+    identity = str(row['id']) if source == 'manual' else _assignment_submission_key(row)
+    return _completion_serializer().dumps([user_id, source, identity])
+
+
+def read_completion_token(token):
+    from itsdangerous import BadData
+
+    try:
+        return _completion_serializer().loads(token, max_age=14 * 86400)
+    except BadData:
+        return None
 
 
 def weekly_key(now: datetime | None = None) -> str:
@@ -269,16 +294,11 @@ def untouched_plans(user_id: int, now: datetime) -> list[Draft]:
 
 def overdue_tasks(user_id: int, now: datetime) -> list[Draft]:
     """Open tasks whose due date has passed."""
-    from App import ManualTask, db
+    from App import task_repository
+    from command_center_glue import _filter_stored_tasks
 
     try:
-        rows = (
-            db.session.query(ManualTask)
-            .filter(ManualTask.user_id == user_id, ManualTask.done.is_(False))
-            .order_by(ManualTask.created_at.desc())
-            .limit(200)
-            .all()
-        )
+        rows = _filter_stored_tasks(user_id, task_repository(user_id).list(done=False))
     except Exception:
         logger.exception("drafts: task lookup failed for user %s", user_id)
         return []
@@ -286,7 +306,7 @@ def overdue_tasks(user_id: int, now: datetime) -> list[Draft]:
     drafts = []
     for row in rows:
         due = _parse_due(row.due_date)
-        if due is None or due >= now:
+        if due is None or due.date() >= now.date():
             continue
         age = max(0, (now - due).days)
         if age > TASK_OVERDUE_MAX_DAYS:
@@ -295,8 +315,36 @@ def overdue_tasks(user_id: int, now: datetime) -> list[Draft]:
         if row.course and row.course != "Personal":
             detail = f"{row.course} · {detail}"
         drafts.append(
-            Draft(kind="task", title=row.title, detail=detail, path="/tasks", age_days=age)
+            Draft(kind="task", title=row.title, detail=detail, path="/tasks", age_days=age,
+                  finish_path="/tasks/finish/" + completion_token(user_id, {"source": "manual", "id": row.id}))
         )
+    return drafts
+
+
+def overdue_school_tasks(user_id: int, now: datetime) -> list[Draft]:
+    from App import _review_assignments_for_user, linked_accounts_repository
+
+    account = linked_accounts_repository().active(user_id)
+    if not account or account.login_type != 'canvas':
+        return []
+    sync_status = {}
+    rows, _ = _review_assignments_for_user(user_id, status=sync_status)
+    if any(sync_status.values()):
+        return []
+    drafts = []
+    for row in rows:
+        # Canvas supplies student-specific status. Other feeds may only
+        # supply a deadline, which is insufficient for a reminder email.
+        if row['source'] != 'canvas':
+            continue
+        age = max(0, (now.date() - _parse_due(row['due_date']).date()).days)
+        if age > TASK_OVERDUE_MAX_DAYS:
+            continue
+        drafts.append(Draft(
+            kind='task', title=row['title'], detail=f"{row['course']} · Due {row['due_date']}",
+            path='/dashboard', age_days=age,
+            finish_path='' if row.get('submission_reopened') else '/tasks/finish/' + completion_token(user_id, row),
+        ))
     return drafts
 
 
@@ -312,6 +360,7 @@ def find_drafts(user_id: int, now: datetime | None = None) -> list[Draft]:
         stale_sessions(user_id, now)
         + untouched_plans(user_id, now)
         + overdue_tasks(user_id, now)
+        + overdue_school_tasks(user_id, now)
     )
     drafts.sort(key=lambda d: d.age_days)
     return drafts[:MAX_ITEMS]

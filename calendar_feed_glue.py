@@ -187,7 +187,7 @@ def _due_items(user_id: int) -> list[dict[str, Any]]:
     # hits, and refreshes from connected sources on a cache miss.
     sync_status = {}
     rows = collect_lms_assignments_for_user(
-        user_id, use_cache=True, sync_status=sync_status, observe_grade_pulse=False, preserve_distinct=True)
+        user_id, use_cache=True, sync_status=sync_status, observe_grade_pulse=False, preserve_distinct=True, include_reminders=True)
     if any(sync_status.get(key) for key in ('canvas_incomplete', 'canvas_checklist_incomplete', 'source_incomplete')):
         raise RuntimeError('LMS sync incomplete')
     for t in rows:

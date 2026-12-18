@@ -429,3 +429,15 @@ def test_a_redirect_with_no_location_is_treated_as_the_response():
     session = _Session(_Resp(302, b"", {}))
     with pytest.raises(ics_feed.FeedError, match="did not return a calendar"):
         ics_feed.fetch_feed("https://x.test/a.ics", host_check=ALLOW, session=session)
+
+
+def test_calendar_only_entries_require_an_assignment_marker_and_an_upcoming_date():
+    rows = imported(feed(
+        event("No school", "20260915", uid="event-12"),
+        event("Essay [History]", "20260915", uid="assignment-13"),
+        event("Old essay [History]", "20260908", uid="assignment-14"),
+        event("Science worksheet", "20260915", uid="other", extra="URL:https://x.test/courses/1/assignments/15\r\n"),
+    ))
+    assert {row["title"]: row["is_reminder"] for row in rows} == {
+        "No school": True, "Essay": False, "Old essay": True, "Science worksheet": False,
+    }
