@@ -4,6 +4,7 @@ const { BrowserWindow, desktopCapturer, ipcMain, screen, session, systemPreferen
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { verifyScheduledStart } = require('./scheduled-verification');
 const { makeCanvasPreparation } = require('./canvas-preparation');
 const { makeGoalReminder } = require('./study-goal-reminder');
 const { studyClock, studyCounters, studyTransition } = require('./study-clock');
@@ -363,6 +364,8 @@ function makeStudyAssistant({
       if (response.status === 401) return { error: 'Sign in to IntelliPlan and try again.', signIn: true };
       const error = text(data?.message || data?.reply || ([ASSIGNMENTS_API, MATERIALS_API].includes(pathname) ? data?.error : ''), 450);
       return { error: error || 'IntelliPlan could not complete that request. Try again.',
+        ...(pathname === ACTIVE_API + '/current' && [408, 500, 502, 503, 504].includes(response.status) &&
+          !response.headers.has('retry-after') && { retryVerification: true }),
         ...(pathname === ASSIGNMENTS_API && [408, 500, 502, 503, 504].includes(response.status) &&
           !response.headers.has('retry-after') && { retryPreparation: true }),
         ...(pathname === '/api/tutor' && (response.status === 403 || data?.error === 'assignment_selection_changed') && {
@@ -374,6 +377,7 @@ function makeStudyAssistant({
         }) };
     } catch {
       return { error: 'Could not reach IntelliPlan. Check your connection and try again.',
+        ...(pathname === ACTIVE_API + '/current' && { retryVerification: true }),
         ...(pathname === ASSIGNMENTS_API && { retryPreparation: true }) };
     }
   }
@@ -507,10 +511,11 @@ function makeStudyAssistant({
       const row = result?.session;
       if (result?.started !== true ||
           !Number.isSafeInteger(row?.id) || row.state !== 'running') return;
-      const current = await api(state, ACTIVE_API + '/current');
-      if (lifecycle.signal.aborted || target !== origin() || managed ||
-          current.session?.id !== row.id || current.session.state !== 'running') return;
-      manage(current.session);
+      const canVerify = () => !lifecycle.signal.aborted && target === origin() && !managed && !studyRequestPending;
+      const verified = await verifyScheduledStart(row.id, () => api(state, ACTIVE_API + '/current'),
+        canVerify, lifecycle.signal);
+      if (!verified || !canVerify()) return;
+      manage(verified);
       proactive.cancel();
       scheduledSessionId = row.id;
       notifySessionChanged();

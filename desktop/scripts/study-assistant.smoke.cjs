@@ -79,6 +79,7 @@ let agendaState = 'partial';
 let holdNextAgenda;
 let holdNextReview;
 let holdNextCurrent;
+let verificationFailure, verificationReads = 0, scheduledPosts = 0;
 let calendarZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const agendaRevision = '1'.repeat(64);
 let currentAgendaRevision = agendaRevision;
@@ -148,6 +149,13 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.url === '/api/active/current?bar=1') return send(200, { clock: sharedClock });
   if (req.url === '/api/active/current') {
+    if (verificationFailure && ++verificationReads === 1) {
+      if (verificationFailure === 'denied') return send(403, {});
+      if (verificationFailure === 'limited') return send(429, {});
+      if (verificationFailure === 'mismatch') return send(200, { session: { ...active, id: 824 } });
+      if (verificationFailure === 'retry-after') res.setHeader('Retry-After', '60');
+      return send(503, {});
+    }
     if (planState === 'signed-out') return send(401, { error: 'sign_in_required' });
     if (planState === 'unavailable') return send(503, { message: 'Synthetic plan temporarily unavailable.' });
     const current = active;
@@ -160,6 +168,7 @@ const server = http.createServer(async (req, res) => {
     return send(200, { session: current, supports_atomic_start: supportsAtomicStart });
   }
   if (req.url === '/api/active/scheduled-start' && req.method === 'POST') {
+    if (verificationFailure) scheduledPosts++;
     if (studyOfferCandidate || process.argv.includes('--shared-clock-only') || process.argv.includes('--shared-panel-only')) return send(200, { started: false });
     active = { id: 823, state: 'running', title: courseQuiz ? 'Review triangle area' : courseSession ? 'Prepare for the midterm' : 'Synthetic automatic session' + (splitSession ? ' (part 2 of 3)' : ''),
       active_seconds: process.argv.includes('--goal-reminder-only') ? 1490 : process.argv.includes('--goal-review-only') ? 1500 : process.argv.includes('--bar-clock-only') ? 750 : 0,
@@ -2236,7 +2245,13 @@ async function main() {
   const labelled = process.argv.includes('--scheduled-materials-label-only');
   if (retrySession || courseSession || process.argv.includes('--scheduled-materials-only') || directQuiz || labelled || deadlineSession) {
     proactiveSetting = { scope: studyOfferScope, mode: 'off', prepareCanvas: true };
+    if (process.argv.includes('--verify-after-outage')) verificationFailure = 'offline';
     await assistant.checkScheduled();
+    if (verificationFailure) {
+      assert.equal(verificationReads, 2);
+      assert.equal(scheduledPosts, 1);
+      assert.equal(assistant.hasManagedSession(), true);
+    }
     assert.equal(assignmentReads.length, 0);
     await scheduledClick();
     let panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
@@ -2469,6 +2484,26 @@ async function main() {
     assert.ok(panel.isDestroyed(), 'expired notification does not reopen a session');
     tray.destroy();
     console.log('PASS scheduled notification opens the exact session with one opted-in Canvas lookup and preserves drafts');
+    return;
+  }
+  if (process.argv.includes('--scheduled-verification-only')) {
+    for (const failure of ['denied', 'limited', 'retry-after', 'mismatch', 'offline']) {
+      verificationFailure = failure;
+      verificationReads = 0;
+      scheduledPosts = 0;
+      scheduledClick = null;
+      active = null;
+
+      await assistant.checkScheduled();
+
+      assert.equal(verificationReads, failure === 'offline' ? 2 : 1);
+      assert.equal(scheduledPosts, 1);
+      assert.equal(assistant.hasManagedSession(), failure === 'offline');
+      assert.equal(typeof scheduledClick === 'function', failure === 'offline');
+    }
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS scheduled verification retries only transient reads, never the start');
     return;
   }
   if (process.argv.includes('--scheduled-refresh-only')) {

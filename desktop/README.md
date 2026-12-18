@@ -89,6 +89,12 @@ at the new time once the cooldown ends (60 minutes for Gentle, 30 for
 Active). Changing the title alone keeps a dismissed reminder dismissed.
 An old notification cannot open a replacement session.
 
+After an automatic start, Plani checks that the same timer is running
+before showing controls or a notification. If the connection drops or
+the server is temporarily unavailable, Plani retries the status check
+once after 1.2 seconds. It skips the retry for access denials, rate limits
+and responses with a Retry-After header. The retry never repeats the start.
+
 When Plani starts a session automatically, click its notification to
 open the timer in the overlay. In setup, enable **Find Canvas assignments
 after automatic starts** to look for a matching title and course when

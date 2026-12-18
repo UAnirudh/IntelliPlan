@@ -1967,7 +1967,11 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     clearDueCount();
     cancelUnfocusedRecording();
-  } else void refreshDueCount();
+  } else {
+    // Electron can focus the panel before it reports the page as visible.
+    prepareScheduledMaterials();
+    void refreshDueCount();
+  }
 });
 
 $('send-key').textContent = navigator.platform.startsWith('Mac') ? '⌘ + Enter' : 'Ctrl + Enter';
