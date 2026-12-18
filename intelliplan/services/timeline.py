@@ -346,8 +346,8 @@ def _overlaps(a: tuple[int, int], b: tuple[int, int]) -> bool:
 
 
 def next_open_start(day, block_id, earliest, duration, *, destination,
-                    schedule_data, meetings, rotation, bell, busy):
-    """Find a later gap on a single planner day, preserving scheduled breaks."""
+                    schedule_data, meetings, rotation, bell, busy, latest_start=None):
+    """Find a free gap on a single planner day, preserving scheduled breaks."""
     occupied = list(busy)
     for meeting in meetings_on(destination, meetings, rotation, bell):
         occupied.append((meeting.start_minute, meeting.end_minute))
@@ -357,6 +357,16 @@ def next_open_start(day, block_id, earliest, duration, *, destination,
         span = _block_minutes(other)
         if span:
             occupied.append(span)
+
+    if latest_start is not None:
+        candidate = min(latest_start, MOVE_CEILING - duration)
+        for start, end in reversed(_merge(occupied)):
+            if candidate >= end:
+                break
+            if candidate + duration <= start:
+                continue
+            candidate = start - duration
+        return candidate if candidate >= max(MOVE_FLOOR, earliest) else None
 
     candidate = max(MOVE_FLOOR, earliest)
     for start, end in _merge(occupied):

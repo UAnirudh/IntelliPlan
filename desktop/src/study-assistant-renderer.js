@@ -404,6 +404,8 @@ function updateStudyControls() {
     (extendedMove && (!date.validity.valid || !duration.validity.valid));
   $('preview-study-move').disabled = invalid || !changed;
   $('find-study-opening').hidden = !reviewSelection?.canFindOpening || Boolean(fullNext);
+  $('find-earlier').hidden = !reviewSelection?.canFindEarlier || Boolean(fullNext);
+  $('find-earlier').disabled = invalid || !reviewSelection?.canFindEarlier;
   $('find-full-next').hidden = !fullNext;
   $('find-full-next').disabled = !fullNext || sessionBusy || !moveReady;
   $('find-study-opening').disabled = invalid || !reviewSelection?.canFindOpening;
@@ -458,6 +460,7 @@ async function reviewAgenda(item, trigger) {
   const extendedMove = canChangeDateDuration === true && /^\d{4}-\d{2}-\d{2}$/.test(date || '') &&
     Number.isInteger(minutes);
   reviewSelection = { token: item.review, trigger, canChangeDateDuration: extendedMove, date, minutes, startTime,
+    canFindEarlier: extendedMove && result.review.canFindEarlier === true,
     canFindOpening: extendedMove && result.review.canFindOpening === true };
   $('study-review-title').textContent = title;
   $('study-review-info').textContent = [course, minutes + ' min', time].filter(Boolean).join(' · ');
@@ -470,7 +473,9 @@ async function reviewAgenda(item, trigger) {
   $('study-move-zone').textContent = moveZone ? 'Planner time zone ' + moveZone : '';
   $('study-move-date-field').hidden = $('study-move-duration-field').hidden = !extendedMove;
   $('preview-study-move').textContent = extendedMove ? 'Review changes' : 'Check time';
-  $('study-move-scope').textContent = reviewSelection.canFindOpening ?
+  $('study-move-scope').textContent = reviewSelection.canFindEarlier ?
+    'Search at least 15 minutes earlier or later. Earlier keeps the full length. Later can suggest a shorter session or the next day.' :
+    reviewSelection.canFindOpening ?
     'Search 15+ minutes later. If needed, try a shorter slot, then the full length next day.' : extendedMove ?
     'Choose a day and a length from 5 to 300 minutes. Check the time before saving.' :
     'Keeps the session length. Open Planner to choose another day.';
@@ -1647,13 +1652,16 @@ $('study-move').addEventListener('submit', event => {
   event.preventDefault();
   if (event.isTrusted && !$('preview-study-move').disabled) previewStudyMove(false);
 });
+$('find-earlier').addEventListener('click', event => {
+  if (event.isTrusted && !event.currentTarget.hidden && !event.currentTarget.disabled) previewStudyMove(true, null, true);
+});
 $('find-study-opening').addEventListener('click', event => {
   if (event.isTrusted && !$('find-study-opening').disabled) previewStudyMove(true);
 });
 $('find-full-next').addEventListener('click', event => {
   if (event.isTrusted && fullNext && moveReady && !sessionBusy) previewStudyMove(true, fullNext);
 });
-async function previewStudyMove(findOpening, nextDraft = null) {
+async function previewStudyMove(findOpening, nextDraft = null, earlier = false) {
   const selection = reviewSelection;
   if (!selection || sessionBusy) return;
   const date = $('study-move-date');
@@ -1661,9 +1669,9 @@ async function previewStudyMove(findOpening, nextDraft = null) {
     date: date.value, time: $('study-move-time').value, minutes: Number($('study-move-duration').value),
   };
   moveStatus(nextDraft ? 'Checking the next day for the full session…' :
-    findOpening ? 'Looking for a later opening…' : 'Checking this time…');
+    earlier ? 'Looking for an earlier opening…' : findOpening ? 'Looking for a later opening…' : 'Checking this time…');
   const options = selection.canChangeDateDuration ? {
-    findOpening,
+    findOpening, earlier,
     destinationDate: draft.date,
     durationMinutes: draft.minutes,
     fullLength: Boolean(nextDraft),

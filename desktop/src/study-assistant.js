@@ -720,6 +720,7 @@ function makeStudyAssistant({
           : '';
         reviews.set(row.review, { block: item.id, date: data.date, revision: data.plan_revision,
           moveZone, canChangeDateDuration, startTime, today,
+          canFindEarlier: data.supports_earlier_opening === true,
           canFindOpening: canChangeDateDuration && data.supports_opening_search === true });
       }
       if (zone && items.length < AGENDA_LIMIT && item.kind === 'busy') {
@@ -816,7 +817,7 @@ function makeStudyAssistant({
       minutes: offer.minutes, time: text(next.time_slot, 80), date: selection.date,
       startTime: offer.moveZone ? selection.startTime : '',
       canStart: offer.canStart, moveZone: offer.moveZone, canChangeDateDuration: offer.canChangeDateDuration,
-      canFindOpening: offer.canFindOpening },
+      canFindOpening: offer.canFindOpening, canFindEarlier: offer.canFindOpening && selection.canFindEarlier },
     ...(current.session?.title ? { view: activeView(current.session) } : {}) };
   });
 
@@ -852,7 +853,7 @@ function makeStudyAssistant({
     return !range || (block?.date === range.date && block.duration_minutes === range.minutes && block.end === range.end);
   }
 
-  function validOpening(result, requestedStart, duration) {
+  function validOpening(result, requestedStart, duration, earlier) {
     if (!result || result.found_opening !== true) return false;
     if (typeof result.block?.start !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(result.block.start)) return false;
     if (![result.conflicts, result.warnings].every(list => Array.isArray(list) && !list.length)) return false;
@@ -860,7 +861,8 @@ function makeStudyAssistant({
     const [startHours, startMinutes] = result.block.start.split(':').map(Number);
     const requestedTime = reqHours * 60 + reqMinutes;
     const startTime = startHours * 60 + startMinutes;
-    return startTime >= requestedTime + 15 && startTime + duration <= 1440;
+    if (startTime < 300 || startTime + duration > 1440) return false;
+    return earlier ? startTime <= requestedTime - 15 : startTime >= requestedTime + 15;
   }
 
   localHandler('preview-move', async (state, input) => {
@@ -889,6 +891,11 @@ function makeStudyAssistant({
       }
     }
     const findOpening = input.findOpening === true;
+    const earlier = input.earlier === true;
+    if (earlier && (!findOpening || !offer.selection.canFindEarlier)) {
+      return { error: 'This planner cannot search earlier times.' };
+    }
+    const allowShorter = !earlier && input.fullLength !== true;
     if (findOpening && (!offer.canFindOpening || !destinationDate || !durationMinutes)) {
       return { error: 'Choose a date and length on a supported planner.' };
     }
@@ -899,10 +906,11 @@ function makeStudyAssistant({
     let result = await postMove(state, {
       ...payload, preview: true,
       ...(findOpening ? { find_opening: true } : {}),
-      ...(findOpening && input.fullLength !== true ? { allow_shorter: true } : {}),
+      ...(earlier ? { earlier: true } : {}),
+      ...(findOpening && allowShorter ? { allow_shorter: true } : {}),
     });
     if (signal.aborted || state.reviewedOffer !== offer || offer.moveLookup !== lookup) return {};
-    if (findOpening && input.fullLength !== true && result.noOpening === true && result.unsaved && result.error) {
+    if (findOpening && allowShorter && result.noOpening === true && result.unsaved && result.error) {
       const nextDate = new Date(new Date(destinationDate).getTime() + 86_400_000).toISOString().split('T')[0];
       if (validDestination(offer.selection.today, nextDate) && state.window.isFocused()) {
         triedNextDay = true;
@@ -923,14 +931,14 @@ function makeStudyAssistant({
     if (findOpening) {
       const minutes = result.block?.duration_minutes;
       if (minutes !== durationMinutes || result.shortened === true) {
-        if (triedNextDay || input.fullLength === true || result.shortened !== true ||
+        if (triedNextDay || !allowShorter || result.shortened !== true ||
             !Number.isInteger(minutes) || minutes < 5 || minutes >= durationMinutes) {
           return { error: 'Could not verify this shorter session.' };
         }
         payload.duration_minutes = minutes;
         summary = minutes + ' min available of ' + durationMinutes + ' requested. ' + summary;
       }
-      if (!validOpening(result, input.start, minutes)) return { error: 'Could not verify this opening.' };
+      if (!validOpening(result, input.start, minutes, earlier)) return { error: 'Could not verify this opening.' };
       payload.start = result.block.start;
     }
     const range = reviewedRange(payload, offer);

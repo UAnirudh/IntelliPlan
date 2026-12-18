@@ -140,6 +140,7 @@ const server = http.createServer(async (req, res) => {
       calendar_timezone_label: calendarZone,
       supports_reviewed_move: supportsReviewedMove, move_timezone_label: 'America/Los_Angeles',
       supports_reviewed_reschedule: supportsReviewedReschedule,
+      supports_earlier_opening: process.argv.includes('--earlier-opening'),
       supports_opening_search: process.argv.includes('--future-agenda-only'),
       calendar_unavailable: state === 'partial', items: state === 'empty' ? [] :
         agendaItems.filter(item => !selectedMovedAway || item.id !== selectedStudy.block_id),
@@ -368,7 +369,7 @@ const server = http.createServer(async (req, res) => {
     if (moveOutcome === 'unavailable') {
       return send(503, { message: 'Calendar availability could not be checked.', saved: false });
     }
-    const block = { start: body.find_opening ? '15:00' : body.start, label: '3:00 PM – 3:25 PM' };
+    const block = { start: body.earlier && moveOutcome !== 'wrong-direction' ? '13:30' : body.find_opening ? '15:00' : body.start, label: '3:00 PM – 3:25 PM' };
     const reviewed = { block_id: selectedStudy.block_id, date: selectedStudy.date,
       plan_revision: currentAgendaRevision, timezone_label: 'America/Los_Angeles', marker: 'server-owned-review-payload' };
     const expanded = body.destination_date !== undefined || body.duration_minutes !== undefined;
@@ -379,7 +380,7 @@ const server = http.createServer(async (req, res) => {
       const endMinute = hour * 60 + minute + duration;
       const end = [Math.floor(endMinute / 60), endMinute % 60].map(part => String(part).padStart(2, '0')).join(':');
       Object.assign(block, { date: body.destination_date ?? selectedStudy.date, duration_minutes: duration,
-        end, label: '3:00 PM – 3:' + String(endMinute % 60).padStart(2, '0') + ' PM' });
+        end, label: block.start === '13:30' ? '1:30 PM - 1:45 PM' : '3:00 PM – 3:' + String(endMinute % 60).padStart(2, '0') + ' PM' });
       Object.assign(reviewed, { destination_date: block.date, duration_minutes: duration, details: { block } });
       if (moveOutcome === 'mismatched') reviewed.destination_date = selectedStudy.date;
     }
@@ -1579,6 +1580,43 @@ async function main() {
       });
     })()`);
 
+    if (process.argv.includes('--earlier-opening')) {
+      moveOutcome = 'both-full';
+      await click(panel, '#find-earlier');
+      await until(async () => (await readText(panel, '#study-move-status')).includes('No opening'), 'blocked');
+      assert.equal(moveRequests.length, 1);
+      assert.equal(await shownControl(panel, 'confirm-study-move'), false);
+
+      moveOutcome = 'wrong-direction';
+      await click(panel, '#find-earlier');
+      await until(async () => (await readText(panel, '#study-move-status')).includes('verify'), 'reject later time');
+      assert.equal(await shownControl(panel, 'confirm-study-move'), false);
+      assert.equal(await script(panel, '$("study-move-time").value'), '14:00');
+
+      moveOutcome = 'earlier';
+      await click(panel, '#find-earlier');
+      await until(() => shownControl(panel, 'confirm-study-move'), 'earlier preview');
+
+      assert.equal(moveRequests.length, 3);
+      assert.equal(moveRequests[2].earlier, true);
+      assert.equal(moveRequests[2].allow_shorter, undefined);
+      assert.equal(await script(panel, '$("study-move-time").value'), '13:30');
+      await captureForReview(panel, 'study-earlier.png');
+
+      await click(panel, '#confirm-study-move');
+      await until(async () => moveRequests.length === 4, 'saved');
+
+      assert.equal(moveRequests[3].start, '13:30');
+      assert.equal(moveRequests[3].earlier, undefined);
+      assert.strictEqual(moveRequests[3].find_opening, undefined);
+      assert.ok(moveRequests[3].reviewed);
+
+      assistant.suspend();
+      tray.destroy();
+      console.log('PASS earlier opening');
+      return;
+    }
+    assert.equal(await shownControl(panel, 'find-earlier'), false);
     if (process.argv.includes('--blocked-openings')) {
       moveOutcome = 'unavailable';
       await click(panel, '#find-study-opening');

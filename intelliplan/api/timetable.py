@@ -688,6 +688,7 @@ def scheduler_calendar():
         payload["supports_reviewed_move"] = True
         payload["supports_reviewed_reschedule"] = True
         payload["supports_opening_search"] = True
+        payload["supports_earlier_opening"] = True
         payload["move_timezone_label"] = payload["calendar_timezone_label"]
     return _app()._no_store(jsonify(payload))
 
@@ -799,6 +800,9 @@ def today_timeline_move():
         return _fail("start must be a time like 16:30.")
     preview = bool(body.get("preview"))
     find_opening = body.get("find_opening") is True
+    earlier = body.get("earlier") is True
+    if "earlier" in body and (not earlier or not find_opening or "allow_shorter" in body):
+        return _fail("Earlier searches require a full-length opening preview.", 400, saved=False)
     if "allow_shorter" in body and (not find_opening or body["allow_shorter"] is not True):
         return _fail("Shorter alternatives require an opening preview.", 400, saved=False)
     if "find_opening" in body and (not find_opening or body.get("preview") is not True
@@ -884,13 +888,23 @@ def today_timeline_move():
                      503, error_code="calendar_unavailable", saved=False)
     busy = list(calendar_busy.get(destination, ())) + _weekly_commitments(uid).get(DAY_ABBR[destination.weekday()], [])
     if find_opening:
+        latest_start = None
         earliest = start + 15
+        if earlier:
+            earliest = timeline_service.MOVE_FLOOR
+            latest_start = start - 15
+            from intelliplan.intelligence.deadlines import local_deadline
+            deadline = local_deadline(matches[0][2].get("deadline_at"), *clock_timezone)
+            if deadline is not None and deadline.date() == destination:
+                latest_start = min(latest_start, deadline.hour * 60 + deadline.minute - duration)
+
         if destination == now.date():
             earliest = max(earliest, now.hour * 60 + now.minute + 1)
 
         def opening(minutes):
             candidate = timeline_service.next_open_start(
                 day, block_id, earliest, minutes, destination=destination, schedule_data=data,
+                latest_start=latest_start,
                 meetings=meetings, rotation=rotation, bell=bell, busy=busy,
             )
             if candidate is None or _deadline_warning(matches[0][2], destination, candidate + minutes, clock_timezone):
@@ -910,6 +924,9 @@ def today_timeline_move():
                 else:
                     right = mid - 1
         if start is None:
+            if earlier:
+                return _fail("No earlier opening fits the full session on this day.",
+                             422, error_code="no_study_opening", saved=False)
             return _fail("No later opening fits before midnight and the deadline. Shorten the session or choose another day.",
                          422, error_code="no_study_opening", saved=False)
     check = timeline_service.check_move(

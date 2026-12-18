@@ -211,7 +211,7 @@ body:has(#study-move:not([hidden])) .session:has(#session-timer[hidden]):has(#st
   color: var(--accent);
   font-weight: 600;
 }
-#find-study-opening { color: var(--accent); }
+#find-earlier, #find-study-opening { color: var(--accent); }
 .study-move-fields {
   display: grid;
   width: 100%;

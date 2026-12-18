@@ -396,9 +396,57 @@ def reviewed_move(client, monkeypatch, uid, *, day=MONDAY, local_now=None, block
     assert agenda["date"] == day.isoformat() and agenda["supports_reviewed_move"] is True
     assert agenda["supports_reviewed_reschedule"] is True
     assert agenda["supports_opening_search"] is True
+    assert agenda["supports_earlier_opening"] is True
     return {"block_id": block_id, "date": agenda["date"], "start": "15:00",
             "expected_plan_revision": agenda["plan_revision"],
             "expected_timezone_label": agenda["move_timezone_label"]}
+
+
+def test_find_earlier_time(client, monkeypatch):
+    uid = make_user()
+    save_plan(uid, [block("b1", "Essay", 900, 930), block("b2", "Reading", 840, 860)])
+
+    move = {**reviewed_move(client, monkeypatch, uid), "destination_date": MONDAY.isoformat(), "duration_minutes": 25}
+
+    busy = [(875, 900)]
+    monkeypatch.setattr(App, "_calendar_busy_by_date", lambda *a, **k: {MONDAY: busy})
+
+    search = {**move, "preview": True, "find_opening": True, "earlier": True}
+    response = client.post("/api/today/timeline/move", json=search)
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["block"]["start"] == "13:35"
+    assert data["found_opening"] and not data["saved"]
+    assert _minute(saved_blocks(uid)[0]["start_iso"]) == 900
+
+    busy.append((815, 840))
+
+    commit_payload = {**move, "start": "13:35", "reviewed": data["reviewed"]}
+    res_conflict = client.post("/api/today/timeline/move", json=commit_payload)
+    assert res_conflict.status_code == 409
+
+    busy.pop()
+    res_success = client.post("/api/today/timeline/move", json=commit_payload)
+    assert res_success.status_code == 200
+    assert _minute(saved_blocks(uid)[0]["start_iso"]) == 815
+
+
+def test_earlier_opening_limits(client, monkeypatch):
+    uid = make_user()
+    work = block("b1", "Essay", 900, 930)
+    work["deadline_at"] = f"{MONDAY}T14:30:00"
+    save_plan(uid, [work])
+    search = {**reviewed_move(client, monkeypatch, uid), "destination_date": MONDAY.isoformat(),
+              "duration_minutes": 25, "preview": True, "find_opening": True, "earlier": True}
+    url = "/api/today/timeline/move"
+    for invalid in ({"allow_shorter": True}, {"preview": False}, {"earlier": 1}, {"find_opening": False}):
+        assert client.post(url, json={**search, **invalid}).status_code == 400
+    assert client.post(url, json=search).get_json()["block"]["start"] == "14:05"
+    assert client.post(url, json={**search, "start": "14:00"}).get_json()["block"]["start"] == "13:45"
+    assert client.post(url, json={**search, "start": "05:12"}).status_code == 422
+    reviewed_move(client, monkeypatch, uid, local_now=datetime.combine(MONDAY, datetime.min.time()).replace(hour=14, minute=5))
+    assert client.post(url, json=search).status_code == 422
 
 
 def test_find_later_time(client, monkeypatch):

@@ -34,6 +34,12 @@ Use **−15m** and **+15m** to adjust the start within the same day.
 Where supported, **−1d** and **+1d** change the date and **−10m** and
 **+10m** adjust the duration within 5–300 minutes. Extensions stop at
 midnight. Each edit clears the previous confirmation.
+**Find earlier time** previews the closest available start at least 15
+minutes before the proposed time on the selected day. It keeps the full
+length, skips occupied times and respects the assignment deadline. If no
+earlier time fits, the draft stays editable. Choose **Move session** to save.
+This option appears when the server supports earlier searches.
+
 **Find later time** searches at least 15 minutes after the proposed start.
 If the selected length cannot fit, supported planners suggest the longest
 shorter gap of at least five minutes before midnight and the deadline.
