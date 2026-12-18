@@ -208,14 +208,21 @@ the overlay hides sharing controls and leaves the question draft empty.
 **Review equation area** on a study tip opens an adjustable crop.
 
 For a printed two-step equation like **3x + 12 = 27**, choose **Read equation
-on device**. Windows tries to recognize just the crop in memory. Check the
+on device**. Windows tries to recognize just the crop in memory. If it
+cannot recognize a small crop, Plani retries once at twice the size
+using the same image. Check the
 numbers and signs, or type the equation if recognition misses it. Choose
 **Guide me** to work through both operations and check your solution.
 After solving it, choose **Try a similar problem** to find x independently.
-Practice keeps the coefficient and operation but changes the solution.
+Practice changes the solution while keeping the coefficient, operation and
+reduced denominator. For example, after solving **6x + 2 = 6**, you get
+another problem involving thirds.
 Choose **Guide me** for the steps on that same practice problem. Practice
 stays on this device and leaves the original screen crop and cloud draft intact.
-The coach supports integer solutions with a positive coefficient from 2 to 99 and
+Enter a fraction like **4/6** or an exact decimal for the final answer. Plani
+shows the reduced fraction and checks it by substitution. Rounded answers
+such as **0.666667** for two thirds get a hint.
+The equation needs a positive integer coefficient from 2 to 99 and
 a nonzero integer offset up to 999 in magnitude. The local coach does not
 send a frame or use cloud sharing. Clearing or expiring the crop clears the steps.
 

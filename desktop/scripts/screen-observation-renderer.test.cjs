@@ -516,3 +516,26 @@ test('missing or restricted capabilities keep both selection and sharing hidden'
     assert.equal($('strip-circle').hidden, true);
   }
 });
+
+test('local OCR retries a small crop once without changing the preview', async () => {
+  let reads = 0;
+  const app = await fixture({ readEquation: async () => ++reads === 1 ? '' : '6x + 2 = 6' });
+  app.selectCrop();
+  const $ = app.element;
+  Object.assign($('selection-preview'), { width: 520, height: 120 });
+  await $('crop-read').dispatch('click');
+  assert.equal(reads, 2);
+  assert.equal($('crop-equation').value, '6x + 2 = 6');
+  assert.equal($('selection-preview').width, 520);
+});
+
+test('local OCR skips upscaling large crops', async () => {
+  let reads = 0;
+  const app = await fixture({ readEquation: async () => { reads++; return ''; } });
+  app.selectCrop();
+  const $ = app.element;
+  Object.assign($('selection-preview'), { width: 1500, height: 500 });
+  await $('crop-read').dispatch('click');
+  assert.equal(reads, 1);
+  assert.equal($('crop-equation').value, '');
+});

@@ -39,7 +39,6 @@ test('Circle Coach Logic', async (t) => {
     assert.equal(makeCircleCoach('3x + 4'), null);
     assert.equal(makeCircleCoach('0x + 4 = 19'), null);
     assert.equal(makeCircleCoach('1x + 4 = 19'), null);
-    assert.equal(makeCircleCoach('3x + 1 = 5'), null);
   });
 
   await t.test('Partial numeric input', () => {
@@ -94,4 +93,74 @@ test('solo feedback', () => {
   assert.match(coach.checkSolo('15').message, /divid/i);
   assert.equal(coach.checkSolo('5abc').correct, false);
   assert.equal(coach.checkSolo('5').done, true);
+});
+
+test('fractional support - makeCircleCoach', () => {
+  const coach = makeCircleCoach('3x + 1 = 5');
+  assert.equal(coach.check('4').correct, true);
+  const result = coach.check('8/6');
+  assert.equal(result.done, true);
+  assert.ok(result.message.includes('4/3'));
+});
+
+test('fractional support - checkSolo', () => {
+  const coach = makeCircleCoach('3x + 1 = 5');
+  assert.equal(coach.checkSolo('1.333333').correct, false);
+});
+
+test('fractional support - negative half equivalents', () => {
+  const coach = makeCircleCoach('2x + 1 = 0'); // Target is -0.5
+  const validForms = ['-1/2', '-0.5', '-.5', '-2 / 4', '−1/2']; // Includes unicode minus
+
+  validForms.forEach(form => {
+    const result = coach.checkSolo(form);
+    assert.equal(result.done, true, `Failed on ${form}`);
+  });
+});
+
+test('fractional support - bad formats', () => {
+  const coach = makeCircleCoach('2x + 1 = 0');
+  const badInputs = ['1/0', '-1/0', '-0.5000000', '-5e-1', '1/2^2', '0.5.', '1.33333333'];
+
+  badInputs.forEach(input => {
+    const result = coach.checkSolo(input);
+    assert.equal(result.done, false);
+  });
+});
+
+test('fractional support - sign hint and partial credit', () => {
+  const coach = makeCircleCoach('2x + 1 = 0');
+  const result = coach.checkSolo('1/2');
+  assert.equal(result.done, false);
+  assert.match(result.message, /sign/i);
+});
+
+test('practice keeps fraction denominator and sign', () => {
+  const equations = ['6x + 2 = 6', '6x - 2 = -6', '99x - 3 = 19'];
+  const seeds = [0, 0.25, 0.999];
+  const expectedDenoms = [3, 3, 9];
+  const expectedSigns = [1, -1, 1];
+  const expectedValues = [4, -4, 22];
+  equations.forEach((eq, idx) => {
+    seeds.forEach(seed => {
+      const coach = makeCircleCoach(eq);
+      const generated = coach.similar(() => seed);
+      const match = generated.match(/(\d+)x\s*([+-])\s*(\d+)\s*=\s*(-?\d+)/);
+      const [, coeff, op, const1, res] = match;
+      const a = parseInt(coeff);
+      const b = parseInt(const1);
+      const isolated = Number(res) + (op === '-' ? b : -b);
+      const common = (val, den) => {
+        const gcd = (x, y) => y === 0 ? x : gcd(y, x % y);
+        return den / gcd(Math.abs(val), den);
+      };
+      const actualDenom = common(isolated, a);
+      const actualSign = Math.sign(isolated);
+      assert.strictEqual(actualDenom, expectedDenoms[idx]);
+      assert.strictEqual(actualSign, expectedSigns[idx]);
+      assert.notStrictEqual(isolated, expectedValues[idx]);
+      const coach2 = makeCircleCoach(generated);
+      assert.strictEqual(coach2.checkSolo(isolated + '/' + a).done, true);
+    });
+  });
 });

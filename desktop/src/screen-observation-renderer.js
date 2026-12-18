@@ -90,6 +90,21 @@ function setupCropTutor($, bridge, preview, canUse) {
     try {
       const data = preview.toDataURL('image/png').split(',')[1];
       text = await bridge.readEquation(data);
+      if (!text && request === generation && canUse() &&
+          preview.width >= 16 && preview.height >= 16 && preview.width <= 1024 && preview.height <= 512) {
+        const canvas = document.createElement('canvas');
+        try {
+          const width = preview.width * 2;
+          const height = preview.height * 2;
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(preview, 0, 0, width, height);
+          text = await bridge.readEquation(canvas.toDataURL('image/png').split(',')[1]);
+        } finally {
+          canvas.width = canvas.height = 0;
+        }
+      }
     } catch {
       // The student can still type an equation if Windows OCR is unavailable.
     }
@@ -99,7 +114,7 @@ function setupCropTutor($, bridge, preview, canUse) {
     elements.readBtn.hidden = true;
     elements.work.hidden = false;
     elements.equation.value = makeCircleCoach(text) ? text.trim() : '';
-    updateStatus(elements.equation.value ? 'Check the equation before starting.' : 'Type a two-step equation with a whole-number solution.');
+    updateStatus(elements.equation.value ? 'Check the equation before starting.' : 'Type a two-step equation like 3x + 4 = 19.');
     elements.equation.focus();
   });
 
@@ -120,7 +135,7 @@ function setupCropTutor($, bridge, preview, canUse) {
     clearSteps();
     currentCoach = makeCircleCoach(elements.equation.value);
     if (!currentCoach) {
-      updateStatus('Try a form like 3x + 4 = 19 with a whole-number solution.');
+      updateStatus('Use whole numbers in the equation, like 3x + 4 = 19.');
       elements.equation.focus();
       return;
     }

@@ -172,7 +172,7 @@ body:has(#retry-settings:not([hidden])) :is(#scope, #scope + p, label[for="sourc
 #crop-overlay input:focus-visible { outline: 2px solid var(--accent); }
 #crop-overlay p:empty { display: none; }
 #crop-overlay :is(#crop-check, #crop-start, #crop-similar) { background: var(--accent); color: var(--on-accent); }
-#crop-overlay:has(#crop-similar:not([hidden])) #crop-start { background: var(--surface); color: var(--ink); }
+#crop-overlay:has(#crop-similar:not([hidden]), #crop-answer-row:not([hidden])) #crop-start { background: var(--surface); color: var(--ink); }
 #selection-help { color: var(--muted); }
 #confirm-selection:enabled { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 #select-problem { color: var(--accent); background: var(--tint); font-weight: 600; }
