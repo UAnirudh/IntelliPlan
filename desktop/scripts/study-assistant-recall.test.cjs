@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { sessionPractice, samePracticePlan, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount } = require('../src/study-assistant-recall.js');
+const { sessionPractice, samePracticePlan, recallHints, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount } = require('../src/study-assistant-recall.js');
 
 test('due badges refresh across UTC midnight, after 15 minutes or after clock rollback', () => {
   const now = Date.UTC(2026, 10, 1);
@@ -439,4 +439,33 @@ test('upcoming review skips future and unrelated cards and puts retries first', 
   ];
   const result = goalReview(items, { kind: 'next', title: 'Geometry' });
   assert.deepEqual(result, [items[2], items[1], items[3]]);
+});
+
+test('retry hints reveal only the edges of a validated word', () => {
+  assert.deepEqual(recallHints('Gravity'), [
+    '7 letters · Starts with G',
+    'G r _ _ _ _ y'
+  ]);
+
+  assert.deepEqual(recallHints('Ocean'), [
+    '5 letters · Starts with O',
+    'O c _ _ n'
+  ]);
+
+  assert.deepEqual(recallHints('e\u0301cole'), [
+    '5 letters · Starts with é',
+    'é c _ _ e'
+  ]);
+
+  const badInputs = [
+    null, 12345, '', 'Abcd',
+    'a'.repeat(49),
+    'two words',
+    'a12345',
+    'hello!'
+  ];
+
+  for (const bad of badInputs) {
+    assert.deepEqual(recallHints(bad), []);
+  }
 });

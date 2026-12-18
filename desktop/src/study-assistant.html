@@ -415,7 +415,11 @@
       <textarea id="recall-attempt" maxlength="1600" rows="2" autocomplete="off" spellcheck="false"
                 placeholder="Optional · stays in this window"></textarea>
     </div>
-    <button type="button" class="primary" id="recall-reveal" hidden>Show note</button>
+    <p id="recall-clue" role="status" hidden></p>
+    <div class="recall-options">
+      <button type="button" id="recall-hint" hidden>Hint</button>
+      <button type="button" class="primary" id="recall-reveal" hidden>Show note</button>
+    </div>
     <p id="recall-feedback" role="status" hidden></p>
     <div id="recall-actions" hidden>
       <button type="button" id="recall-again">Try again</button>

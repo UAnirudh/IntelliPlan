@@ -1992,7 +1992,40 @@ function setupRecall() {
   let round;
   let generation = 0;
 
+  const hintBtn = $('recall-hint');
+  const clue = $('recall-clue');
+  const hints = new Map();
+  let hintIndex = 0;
+
+  function clearHint() {
+    hintBtn.hidden = true;
+    clue.textContent = '';
+    clue.hidden = true;
+    hintIndex = 0;
+  }
+
+  function offerHint(item) {
+    const itemHints = hints.get(item);
+    if (itemHints && itemHints.length > 0) {
+      hintBtn.hidden = false;
+      hintBtn.textContent = 'Hint';
+    }
+  }
+
+  hintBtn.addEventListener('click', (event) => {
+    if (!event.isTrusted || !dialog.open || hintBtn.hidden || revealBtn.hidden || revealBtn.disabled) return;
+
+    const itemHints = hints.get(round.current());
+    if (!itemHints || hintIndex >= itemHints.length) return;
+    clue.hidden = false;
+    clue.textContent = itemHints[hintIndex++];
+    hintBtn.hidden = hintIndex === itemHints.length;
+    hintBtn.textContent = 'Another hint';
+    attempt.focus({ preventScroll: true });
+  });
+
   function message(title, body) {
+    clearHint();
     againBtn.classList.remove('primary');
     gotBtn.classList.add('primary');
     feedback.hidden = true;
@@ -2045,6 +2078,7 @@ function setupRecall() {
       : 'Explain this from memory, then give a new example.') :
       missingWord ? 'Which word completes this sentence?' :
       prompts[item.kind] || 'Explain it in your own words before looking.');
+    offerHint(item);
     scratch.hidden = revealBtn.disabled = revealBtn.hidden = false;
     revealBtn.focus({ preventScroll: true });
   }
@@ -2127,6 +2161,7 @@ function setupRecall() {
     if (!event.isTrusted || !dialog.open || !round?.remaining || revealBtn.disabled) return;
     const currentGen = generation;
     revealBtn.disabled = true;
+    clearHint();
     const result = await assistant.revealNote(round.current().selection).catch(() => null);
     if (currentGen !== generation || !dialog.open) return;
     if (!result?.text) {
@@ -2153,7 +2188,10 @@ function setupRecall() {
   for (const button of [againBtn, gotBtn]) {
     button.addEventListener('click', event => {
       if (!event.isTrusted || !dialog.open || actionsEl.hidden) return;
-      const { selection } = round.current();
+      const card = round.current();
+      const { selection } = card;
+      if (button === againBtn) hints.set(card, recallHints(recallAnswer(card, bodyEl.textContent)));
+      else hints.delete(card);
       grades.set(selection, button === againBtn || grades.get(selection) === true);
       round.grade(button === againBtn);
       renderNote();
@@ -2188,6 +2226,7 @@ function setupRecall() {
     round = null;
     focus.hidden = true;
     canSchedule = includeAll.disabled = false;
+    hints.clear();
     grades.clear();
     scheduleStatus.textContent = '';
     $('recall-context').textContent = '';

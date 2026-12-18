@@ -564,7 +564,10 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
 #recall-count { margin-top: 14px; font-weight: 600; color: var(--accent); font-size: .9rem; }
 #recall-title { font-size: 1.55rem; line-height: 1.2; letter-spacing: -.03em; margin-top: 6px; }
 #recall-body { margin: 12px 0 22px; white-space: pre-wrap; font-size: 1.08rem; line-height: 1.55; }
-#recall-reveal, #recall-actions button { width: 100%; min-height: 38px; text-align: center; }
+.recall-options { display: flex; gap: 8px; flex-wrap: wrap; }
+#recall-hint { flex: 1 0 auto; background: var(--tint); color: var(--accent); }
+#recall-reveal { flex: 2 1 auto; min-height: 38px; }
+#recall-actions button { width: 100%; min-height: 38px; text-align: center; }
 #manage-notes { margin: 10px auto 0; display: block; font-size: .9rem; }
 @media (prefers-reduced-transparency: reduce) {
   #calendar-warning::backdrop, #materials::backdrop, #recall::backdrop { background: var(--shell); backdrop-filter: none; }
@@ -572,7 +575,7 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
 
 #recall-focus { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--muted); font-size: .92rem; }
 #recall-all { flex: none; margin-left: auto; padding-inline: 7px; background: var(--tint); color: var(--accent); }
-#recall-feedback { margin-bottom: 12px; font-size: .95rem; font-weight: 600; color: var(--accent); overflow-wrap: anywhere; }
+#recall-clue, #recall-feedback { margin-bottom: 12px; font-size: .95rem; font-weight: 600; color: var(--accent); overflow-wrap: anywhere; }
 #recall-scratch { margin-bottom: 14px; }
 #recall-scratch label { color: var(--muted); font-size: .9rem; font-weight: 600; }
 #recall-attempt { box-sizing: border-box; width: 100%; padding: 9px; background: var(--inset); border: 1px solid var(--line); border-radius: 10px; margin-top: 5px; }

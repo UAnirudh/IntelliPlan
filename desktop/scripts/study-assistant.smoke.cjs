@@ -1249,6 +1249,7 @@ async function main() {
       await until(() => shownControl(panel, 'recall-actions'), 'actions shown');
     };
     if (process.argv.includes('--word-review-only')) {
+      assert.equal(await shownControl(panel, 'recall-hint'), false);
       const feedback = await readText(panel, '#recall-feedback');
       assert.strictEqual(feedback.trim(), '', 'Feedback should be empty before reveal');
 
@@ -1268,12 +1269,34 @@ async function main() {
       assert.equal(await readText(panel, '#recall-feedback'), '');
       assert.equal(await script(panel, 'document.querySelector("#recall-attempt").value'), '');
 
-      await click(panel, '#recall-attempt');
+      assert.equal(await shownControl(panel, 'recall-hint'), true);
+      await click(panel, '#recall-hint');
+      assert.equal(await readText(panel, '#recall-clue'), '7 letters · Starts with G');
+
+      assert.equal(await shownControl(panel, 'recall-hint'), true);
+      await click(panel, '#recall-hint');
+      assert.equal(await readText(panel, '#recall-clue'), 'G r _ _ _ _ y');
+      assert.equal(await shownControl(panel, 'recall-hint'), false);
+
+      const focusId = await script(panel, 'document.activeElement.id');
+      assert.equal(focusId, 'recall-attempt');
+
+      await pause(150);
+      await captureForReview(panel, 'study-hints.png');
+      await reveal();
+      assert.equal(await readText(panel, '#recall-clue'), '');
+      await click(panel, '#recall-again');
+      await until(() => shownControl(panel, 'recall-hint'), 'retry after blank answer');
+      assert.equal(await readText(panel, '#recall-clue'), '');
+      await click(panel, '#recall-hint');
+      assert.equal(await readText(panel, '#recall-clue'), '7 letters · Starts with G');
+      assert.deepEqual(received, []);
       panel.webContents.insertText('GRAVITY');
       await until(async () => (await script(panel, 'document.querySelector("#recall-attempt").value')) === 'GRAVITY', 'typed');
       await reveal();
 
       assert.equal(await primary(), 'recall-got');
+      assert.equal(await readText(panel, '#recall-clue'), '');
       const feedbackAfterCorrect = await readText(panel, '#recall-feedback');
       assert.strictEqual(feedbackAfterCorrect.trim(), 'Exact match', 'Feedback should show success');
 

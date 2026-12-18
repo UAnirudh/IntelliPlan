@@ -396,6 +396,11 @@ this area**. Sharing still requires separate permission and a send action.
 
 ### Spaced review
 
+After **Try again** on a missing-word card, choose **Hint** on the next
+pass for the first letter and word length. **Another hint** shows the
+first two letters and the last letter. Plani builds these clues on this
+device from the note you revealed and clears them when review closes.
+
 Finish a **Review notes** round and choose **Schedule next review** to send
 the reviewed note IDs and whether each needed another try. Typed answers
 stay in the window. Closing the round without saving leaves dates unchanged.

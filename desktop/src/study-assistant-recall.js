@@ -126,13 +126,27 @@ function makeReviewRound(items, matches, { repeatMisses = true } = {}) {
   };
 }
 
-function checkRecallWord(item, sentence, guess) {
+function recallHints(answer) {
+  if (typeof answer !== 'string') return [];
+  if (!/^\p{L}[\p{L}\p{M}]{4,47}$/u.test(answer)) return [];
+  const normalized = answer.normalize('NFC');
+  const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  const clusters = Array.from(segmenter.segment(normalized)).map(s => s.segment);
+
+  if (clusters.length < 5) return [];
+
+  const firstHint = `${clusters.length} letters · Starts with ${clusters[0]}`;
+
+  const secondHint = clusters.map((letter, i) =>
+    i < 2 || i === clusters.length - 1 ? letter : '_').join(' ');
+  return [firstHint, secondHint];
+}
+
+function recallAnswer(item, sentence) {
   if (
     item?.kind !== 'practice' ||
     typeof item.title !== 'string' ||
-    typeof sentence !== 'string' ||
-    typeof guess !== 'string' ||
-    guess.trim() === ''
+    typeof sentence !== 'string'
   ) {
     return null;
   }
@@ -165,6 +179,13 @@ function checkRecallWord(item, sentence, guess) {
     return null;
   }
 
+  return answer;
+}
+
+function checkRecallWord(item, sentence, guess) {
+  if (typeof guess !== 'string' || !guess.trim()) return null;
+  const answer = recallAnswer(item, sentence);
+  if (!answer) return null;
   return { answer, matched: normalizeQuiz(guess.trim()) === normalizeQuiz(answer) };
 }
 
@@ -284,4 +305,4 @@ function makeClozeCards(text) {
   return cards;
 }
 
-if (typeof module !== 'undefined') module.exports = { sessionPractice, samePracticePlan, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount };
+if (typeof module !== 'undefined') module.exports = { sessionPractice, samePracticePlan, recallHints, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount };
