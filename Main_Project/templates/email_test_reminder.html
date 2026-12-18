@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Test reminder email{% endblock %}
+{% block content %}
+<section class="card" style="max-width: 36rem; margin: 2rem auto; padding: 1.5rem;">
+  <h1>Test reminder email</h1>
+  {% if result == "ok" %}
+    <p role="status">Your email provider accepted one test reminder. Open it and use Mark done on the sample task.</p>
+  {% elif result == "already_sent" %}
+    <p role="status">This account already requested a test reminder this week.</p>
+  {% elif result %}
+    <p role="status">Email status {{ result | replace('_', ' ') }}.</p>
+  {% else %}
+    <p>Send one test to {{ current_user.email }} with a Mark done link for a sample task.</p>
+    <form method="post"><button type="submit" class="btn-primary">Send test reminder</button></form>
+  {% endif %}
+</section>
+{% endblock %}

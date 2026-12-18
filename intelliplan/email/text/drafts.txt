@@ -23,7 +23,7 @@ else: {{ app_url }}/settings
 
 ---
 
-You're receiving this because you turned on email reminders at {{ app_domain }}.
+{% if test_reminder %}You requested this test reminder at {{ app_domain }}.{% else %}You're receiving this because you turned on email reminders at {{ app_domain }}.{% endif %}
 Questions? Reply to this email, or reach us at {{ support_email }}
 
 Unsubscribe: {{ unsubscribe_url }}

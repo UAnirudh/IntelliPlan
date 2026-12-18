@@ -22389,6 +22389,46 @@ def admin_drafts_preview():
         return flask.jsonify({"status": "error", "message": safe_error_message(e)}), 500
 
 
+@app.route("/admin/email/test-reminder", methods=["GET", "POST"])
+@require_admin
+@limiter.limit("6 per hour", methods=["POST"])
+def admin_test_reminder():
+    """Send the signed-in admin one test of the actual reminder template."""
+    from dataclasses import asdict
+    from intelliplan.email.drafts import Draft, completion_token, weekly_key
+    from intelliplan.email.eligibility import is_transactional_eligible
+    from intelliplan.email.sender import send_lifecycle_email
+
+    result = None
+    if request.method == "POST":
+        eligible, reason = is_transactional_eligible(current_user)
+        user_id = current_user.id
+        email_key = "test_" + weekly_key()
+        if not eligible:
+            result = reason
+        elif EmailSend.query.filter_by(user_id=user_id, email_key=email_key).filter(
+            EmailSend.status.in_(("pending", "sent"))
+        ).first():
+            result = "already_sent"
+        else:
+            title = "IntelliPlan reminder test"
+            repository = task_repository(user_id)
+            sample = next((task for task in repository.list(done=False)
+                           if task.title == title and task.notes == "Email delivery test"), None)
+            if sample is None:
+                sample = repository.create({"title": title, "notes": "Email delivery test"})
+            link = "/tasks/finish/" + completion_token(user_id, {"source": "manual", "id": sample.id})
+            draft = Draft("task", title, "Sample task for checking the Mark done link", "/tasks", 0, link)
+            delivery = send_lifecycle_email(
+                user=current_user, email_key=email_key, template_name="drafts",
+                subject="[Test] IntelliPlan unfinished-work reminder", gate="transactional",
+                context_extra={"drafts": [asdict(draft)], "draft_summary": "1 test task",
+                               "draft_count": 1, "test_reminder": True},
+            )
+            result = delivery.reason
+    return _no_store(flask.make_response(render_template("email_test_reminder.html", result=result)))
+
+
 @app.route("/api/admin/email/preflight", methods=["GET", "POST"])
 @require_admin
 def admin_email_preflight():

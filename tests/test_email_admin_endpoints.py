@@ -148,3 +148,23 @@ def test_admin_panel_shows_recent_email_attempts(admin_client):
     assert "newsletter_2026_w40" in body
     assert "resend-message-123" in body
     assert "delivery, bounce, and complaint events are not recorded here" in body
+
+
+def test_admin_can_send_only_one_self_test_with_a_real_mark_done_link(admin_client, monkeypatch):
+    import re
+
+    other = make_user()
+    sent = []
+    monkeypatch.setattr(app_module, "_send_email", lambda *args, **kwargs: sent.append(args) or "test-id")
+    path = "/admin/email/test-reminder"
+    assert admin_client.get(path).status_code == 200
+    assert not sent
+    assert "accepted one test reminder" in admin_client.post(path, data={"email": other.email}).text
+    assert len(sent) == 1
+    assert sent[0][0] == "admin@example.test"
+    link = re.search(r"/tasks/finish/[-.\w]+", sent[0][2]).group()
+    assert "IntelliPlan reminder test" in admin_client.get(link).text
+    assert "Assignment marked done" in admin_client.post(link).text
+    assert "already requested" in admin_client.post(path).text
+    assert len(sent) == 1
+    assert app_module.ManualTask.query.count() == 1
