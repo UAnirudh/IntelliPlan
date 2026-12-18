@@ -219,7 +219,7 @@ test('equation practice unicode handling and progression', () => {
   const previous = p.current().equation;
   assert.strictEqual(p.check('−1').correct, true); // Unicode minus
   p.next();
-  assert.strictEqual(p.current().level, 3);
+  assert.strictEqual(p.current().level, 4);
   assert.notEqual(p.current().equation, previous);
 });
 
@@ -252,7 +252,7 @@ test('practice initialization and progression', () => {
   assert.equal(gameInvalid.current().level, 1);
 
   // Verify valid starts
-  [1, 2, 3].forEach(lvl => {
+  [1, 2, 3, 4].forEach(lvl => {
     const game = makeEquationPractice(() => 0.5, lvl);
     assert.equal(game.current().level, lvl);
   });
@@ -264,9 +264,37 @@ test('practice initialization and progression', () => {
     const game = makeEquationPractice(() => 0, level);
     assert.ok(game.check(answer).correct);
     const recommended = game.recommendedLevel();
-    assert.equal(recommended, Math.min(level + 1, 3));
+    assert.equal(recommended, Math.min(level + 1, 4));
     assert.equal(game.current().level, level);
     game.next();
     assert.equal(game.current().level, recommended);
+  }
+});
+
+test('level 4 builds hints from the reduced equation and eases after misses', () => {
+  const game = makeEquationPractice(() => 0, 4);
+  assert.equal(game.current().equation, '5x - 10 = 2x - 13');
+  const firstCheck = game.check('0');
+  assert.match(firstCheck.message, /subtract 2x/i);
+  assert.match(game.check('0').message, /3x - 10 = -13/);
+  assert.match(game.check('0').message, /divide/i);
+  const result = game.check('-1');
+  assert.equal(result.correct, true);
+  assert.equal(result.message, 'Correct. 5 × (-1) - 10 = 2 × (-1) - 13');
+  assert.equal(game.recommendedLevel(), 3);
+  game.next();
+  assert.equal(game.current().level, 3);
+});
+
+test('level 4 agrees with the screen coach and varies consecutive answers', () => {
+  const coach = require('../src/screen-circle-coach');
+  for (const seed of [0, .1, .25, .55, .999]) {
+    const game = makeEquationPractice(() => seed, 4);
+    const answer = String(-Math.floor(seed * 10) - 1);
+    assert.ok(coach(game.current().equation).checkSolo(answer).done);
+    assert.ok(game.check(answer).correct);
+    game.next();
+    assert.equal(game.current().level, 4);
+    assert.equal(game.check(answer).correct, false);
   }
 });

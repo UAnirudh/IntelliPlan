@@ -1,7 +1,7 @@
 'use strict';
 
 const styles = new Set(['hint', 'simpler', 'practice', '']);
-const levels = new Set([1, 2, 3, '']);
+const levels = new Set([1, 2, 3, 4, '']);
 
 function makePreferenceStore({ getScope, read, write }, key, values) {
   return async function preference(state, value) {

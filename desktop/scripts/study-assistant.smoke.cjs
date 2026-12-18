@@ -2666,6 +2666,38 @@ async function main() {
       await click(indicator, '#resume-level');
       assert.equal(await readText(indicator, '#equation-level'), 'Level 2');
 
+      for (const level of [2, 3]) {
+        const prompt = await readText(indicator, '#equation-prompt');
+        const match = prompt.match(/(-?\d+)x\s*([+-])\s*(\d+)\s*=\s*(-?\d+)/);
+        const coeff = parseInt(match[1]);
+        const sign = match[2] === '-' ? -1 : 1;
+        const offset = parseInt(match[3]);
+        const rhs = parseInt(match[4]);
+        const x = (rhs - (sign * offset)) / coeff;
+
+        await click(indicator, '#equation-input');
+        await indicator.webContents.insertText(String(x));
+        await click(indicator, '#equation-check');
+
+        assert.equal(await readText(indicator, '#save-level'), 'Save level ' + (level + 1));
+
+        if (level === 2) {
+          await click(indicator, '#equation-check');
+        }
+      }
+
+      await click(indicator, '#save-level');
+      await until(() => levelRecords[studyOfferScope] === 4, 'saved level 4');
+      await click(indicator, '#retry-dismiss');
+      await openMath();
+      await click(indicator, '#retry-coach');
+      await click(indicator, '#retry-coach');
+      await until(() => shownControl(indicator, 'resume-level'), 'resume');
+      await click(indicator, '#resume-level');
+
+      assert.equal(await readText(indicator, '#equation-level'), 'Level 4');
+      const promptFinal = await readText(indicator, '#equation-prompt');
+      assert.ok(/x.*x/.test(promptFinal));
       await click(indicator, '#forget-level');
       await until(() => levelRecords[studyOfferScope] === undefined, 'forgot');
       await click(indicator, '#retry-dismiss');

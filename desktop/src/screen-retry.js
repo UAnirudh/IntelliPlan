@@ -254,8 +254,26 @@ function makeGuideScratch(field, counter, stepCount = () => 3) {
   };
 }
 
+function buildPracticeEquation(a, b, x, level, random) {
+  const k = level === 4 ? Math.floor(random() * 4) + 2 : 0;
+  if (k && a * x + b === 0) b++;
+  const c = a * x + b;
+  const side = (coeff, off) => `${coeff}x ${off > 0 ? '+' : '-'} ${Math.abs(off)}`;
+  const eq = side(a + k, b) + ' = ' + (k ? side(k, c) : c);
+  return { a, b, c, x, k, eq };
+}
+
+function twoSideHint({ a, b, c, k }, attempts) {
+  if (attempts === 1) return `Subtract ${k}x from both sides.`;
+  if (attempts === 2) {
+    const eq = `${a}x ${b > 0 ? '+' : '-'} ${Math.abs(b)} = ${c}. `;
+    return eq + (b > 0 ? `Subtract ${b} from` : `Add ${Math.abs(b)} to`) + ' both sides.';
+  }
+  return `Divide both sides of ${a}x = ${c - b} by ${a}.`;
+}
+
 function makeEquationPractice(random = Math.random, start = 1) {
-  let level = [1, 2, 3].includes(start) ? start : 1;
+  let level = [1, 2, 3, 4].includes(start) ? start : 1;
   let attempts = 0;
   let lastX = null;
 
@@ -277,19 +295,17 @@ function makeEquationPractice(random = Math.random, start = 1) {
     }
 
     if (x === lastX) {
-      x = level === 3 ? (x === -1 ? -2 : -1) : (x === 2 ? 3 : 2);
+      x = level >= 3 ? (x === -1 ? -2 : -1) : (x === 2 ? 3 : 2);
     }
     lastX = x;
 
-    const c = a * x + b;
-    const eq = `${a}x ${b >= 0 ? '+' : '-'} ${Math.abs(b)} = ${c}`;
-    return { a, b, x, c, eq };
+    return buildPracticeEquation(a, b, x, level, random);
   };
 
   let state = generate();
   function recommendedLevel() {
     if (!state.solved) return level;
-    return Math.min(3, Math.max(1, level + (attempts === 0 ? 1 : attempts >= 2 ? -1 : 0)));
+    return Math.min(4, Math.max(1, level + (attempts === 0 ? 1 : attempts >= 2 ? -1 : 0)));
   }
 
   return {
@@ -311,11 +327,12 @@ function makeEquationPractice(random = Math.random, start = 1) {
         state.solved = true;
         return {
           correct: true,
-          message: 'Correct. ' + state.eq.replace('x', ' × (' + state.x + ')')
+          message: 'Correct. ' + state.eq.replaceAll('x', ' × (' + state.x + ')')
         };
       }
 
       attempts++;
+      if (state.k) return { correct: false, message: twoSideHint(state, attempts) };
       const { a, b, c } = state;
       if (attempts === 1 && val !== c - b) {
         const undo = b > 0 ? 'Subtract ' + b + ' from' : 'Add ' + Math.abs(b) + ' to';
