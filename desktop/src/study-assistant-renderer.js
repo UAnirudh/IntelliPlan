@@ -99,7 +99,7 @@ function updateControls() {
   $('send').disabled = busy || choosingAssignment || Boolean(recording || crop) || !$('voice-edit').hidden || !question.value.trim();
   const reviewBusy = busy || choosingAssignment || Boolean(recording || crop || screenshot || clip);
   $('review-notes').disabled = $('review-due').disabled = reviewBusy;
-  $('review-goal').disabled = reviewBusy || sessionBusy;
+  $('session-practice').disabled = $('review-goal').disabled = reviewBusy || sessionBusy;
   $('resume-chat').disabled = busy || Boolean(recording || assignment);
   $('mic').disabled = !recordingNow && (busy || Boolean(recording || crop || clip) ||
     !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder);
@@ -371,7 +371,7 @@ function moveShortcut(action) {
 }
 
 function updateStudyControls() {
-  $('review-goal').disabled = sessionBusy || $('review-notes').disabled;
+  $('session-practice').disabled = $('review-goal').disabled = sessionBusy || $('review-notes').disabled;
   $('offer-canvas').disabled = sessionBusy;
   $('quiz-match').disabled = $('assignment-match').disabled = busy || sessionBusy;
   studySection.setAttribute('aria-busy', String(sessionBusy));
@@ -777,6 +777,9 @@ function showSession(plan) {
   const timer = $('session-timer');
   timer.hidden = !active;
   clearInterval(sessionClock);
+  const practice = sessionPractice(plan);
+  $('session-practice').hidden = !practice;
+  $('practice-label').textContent = practice?.label || '';
   $('review-goal').hidden = true;
   if (!active) return;
   const anchor = performance.now();
@@ -789,6 +792,7 @@ function showSession(plan) {
     if ($('review-goal').hidden && goalReached(plan, total)) {
       $('session-label').textContent = plan.kind === 'paused' ? 'Goal reached · Paused' : 'Goal reached';
       $('review-goal').hidden = false;
+      $('session-practice').hidden = true;
     }
     if (!plan.managed) {
       const saved = document.createElement('span');
@@ -1993,13 +1997,18 @@ function setupRecall() {
     revealBtn.focus({ preventScroll: true });
   }
 
-  $('review-notes').addEventListener('click', event => openReview(event, false));
-  $('review-goal').addEventListener('click', event => {
-    if (!$('review-goal').hidden && !$('review-goal').disabled) openReview(event, false, sessionView);
+  $('session-practice').addEventListener('click', event => {
+    if (!event.currentTarget.hidden && !event.currentTarget.disabled && sessionPractice(sessionView)) {
+      openReview(event, { plan: sessionView });
+    }
   });
-  $('review-due').addEventListener('click', event => openReview(event, true));
+  $('review-notes').addEventListener('click', event => openReview(event));
+  $('review-goal').addEventListener('click', event => {
+    if (!$('review-goal').hidden && !$('review-goal').disabled) openReview(event, { plan: sessionView, goal: true });
+  });
+  $('review-due').addEventListener('click', event => openReview(event, { dueOnly: true }));
 
-  async function openReview(event, dueOnly, goalPlan = null) {
+  async function openReview(event, { dueOnly = false, plan = null, goal = false } = {}) {
     if (!event.isTrusted || dialog.open || (dueOnly && $('review-due').hidden)) return;
     dueRequest++;
     const currentGen = ++generation;
@@ -2007,15 +2016,17 @@ function setupRecall() {
     dialog.showModal();
     const result = await assistant.reviewNotes().catch(() => null);
     if (currentGen !== generation || !dialog.open) return;
-    if (goalPlan) {
-      if (goalPlan.sessionId !== sessionView?.sessionId || $('review-goal').hidden) {
-        message('Session changed', 'Close review and check the current timer.');
+    if (plan) {
+      if (goal ? plan.sessionId !== sessionView?.sessionId || $('review-goal').hidden :
+          !samePracticePlan(plan, sessionView)) {
+        message('Session changed', 'Close review and check your study plan.');
         return;
       }
       const cards = result?.enabled && !result.error && !result.cancelled && Array.isArray(result.items)
-        ? goalReview(result.items, goalPlan) : [];
+        ? goalReview(result.items, plan) : [];
       if (!cards.length) {
-        message('Recall without notes', 'What was the main idea from this session? Explain it in your own words, then give an example without looking back.');
+        message('Recall without notes', !goal ? plan.title.trim() + '\n' + sessionPractice(plan).prompt :
+          'What was the main idea from this session? Explain it in your own words, then give an example without looking back.');
         scratch.hidden = false;
         attempt.focus();
         return;

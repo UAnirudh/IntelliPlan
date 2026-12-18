@@ -106,7 +106,14 @@ Use the button beside the timer to pause or resume without expanding Plani.
 The ring fills as you study and freezes during breaks. Hover over the time
 to check how many minutes remain. At the planned duration the button fills
 with mint and the timer keeps running until you decide to finish.
-Open the bar and choose **Quick review** to recall up to three matching
+
+Before starting, choose **Warm up from memory** in the empty chat. During
+study or a break, **Check your understanding** offers the same short
+review for the active topic. Plani looks for matching notes only when you
+choose the action. A private writing prompt is available if no cards match.
+Neither action starts a timer or sends a tutor message.
+
+At the goal, open the bar and choose **Quick review** to recall up to three matching
 Learning notes. Due retries come first, followed by other due cards and
 unscheduled cards. Future cards wait for their review date. When no cards
 are available, write a short explanation from memory. This answer stays
@@ -431,6 +438,7 @@ Run the focused Electron checks from this directory with synthetic data:
 ```bash
 npm run test:assistant -- --study-offers-only
 npm run test:assistant -- --due-recovery-only
+npm run test:assistant -- --warmup-only
 npm run test:assistant -- --agenda-canvas-only
 npm run test:assistant -- --agenda-canvas-conflict-only
 npm run test:assistant -- --offer-course-only

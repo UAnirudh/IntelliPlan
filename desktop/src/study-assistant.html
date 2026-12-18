@@ -171,7 +171,11 @@
     </div>
     <div id="conversation" role="log" aria-label="Tutor conversation" tabindex="0">
       <div id="empty-chat">
-        <h3>How can I help?</h3>
+        <button type="button" id="session-practice" aria-haspopup="dialog" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6c-3-2-6-2-10-1v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1v14"/></svg>
+          <span id="practice-label"></span>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
+        </button>
         <div class="conversation-starters">
           <button type="button" class="quiet" data-starter="Help me get started with "><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9zM10 21h4"/></svg>Get a hint</button>
           <button type="button" class="quiet" data-starter="Quiz me on "><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2.3L12 13v1m0 3v.1"/></svg>Quiz me</button>

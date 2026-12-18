@@ -226,6 +226,12 @@ const server = http.createServer(async (req, res) => {
         ...(process.argv.includes('--retry-practice') ? { retry_due: true } : {}) },
       { id: 'c'.repeat(32), title: 'Geometry', kind: 'topic', days_until_review: 3 },
     ] });
+    if (process.argv.includes('--warmup-only')) return send(200, {
+      enabled: true, proof: 'synthetic-proof', items: [
+        { id: 'a'.repeat(32), title: 'Geometry triangles', kind: 'topic' },
+        { id: 'b'.repeat(32), title: 'Geometry circles', kind: 'topic', days_until_review: 2 }
+      ]
+    });
     if (process.argv.includes('--word-review-only')) return send(200, {
       enabled: true, proof: 'synthetic-proof', schedule_proof: 'schedule-token',
       items: [{ id: 'e'.repeat(32), title: '[Physics] _____ attracts objects.', kind: 'practice' }],
@@ -1761,6 +1767,39 @@ async function main() {
     assert.equal(goalDismissed, true);
     tray.destroy();
     console.log('PASS verified goal reminder opens review with timer running');
+    return;
+  }
+  if (process.argv.includes('--warmup-only')) {
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+    await until(() => shownControl(panel, 'session-practice'), 'warm up');
+    assert.equal((await readText(panel, '#session-practice')).trim(), 'Warm up from memory');
+    await captureForReview(panel, 'study-warmup.png');
+    await setQuestion(panel, 'Keep my draft');
+    await script(panel, '$("session-practice").click()');
+    assert.equal(await script(panel, '$("recall").open'), false);
+    await click(panel, '#session-practice');
+    await until(() => shownControl(panel, 'recall-reveal'), 'recall-reveal');
+    assert.equal(await readText(panel, '#recall-title'), 'Geometry triangles');
+    assert.equal(await readText(panel, '#recall-count'), '0 of 1 recalled');
+    await click(panel, '#recall-close');
+    assert.equal(await script(panel, '$("question").value'), 'Keep my draft');
+    active = { id: 77, title: 'Saturn', state: 'running', planned_minutes: 25 };
+    await click(panel, '#refresh-session');
+    await until(async () => (await readText(panel, '#session-practice')).trim() === 'Check your understanding', 'running practice');
+    await click(panel, '#session-practice');
+    await until(async () => (await readText(panel, '#recall-title')).trim() === 'Recall without notes', 'recall-title');
+    assert.match(await readText(panel, '#recall-body'), /Saturn/);
+    await click(panel, '#recall-attempt');
+    await panel.webContents.insertText('A private answer');
+    await click(panel, '#recall-close');
+    await until(() => script(panel, '!$("recall-attempt").value'), 'private answer cleared');
+    assert.equal(await script(panel, '$("question").value'), 'Keep my draft');
+    assert.deepEqual(received, []);
+    assert.deepEqual(studyWrites, []);
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS warmup');
     return;
   }
   if (process.argv.includes('--goal-review-only')) {

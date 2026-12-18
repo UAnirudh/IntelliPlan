@@ -56,8 +56,34 @@ function byDue(a, b) {
   return (a.daysUntilReview ?? 0.5) - (b.daysUntilReview ?? 0.5);
 }
 
+function sessionPractice(plan) {
+  if (!plan || plan.error || plan.signIn) return null;
+  if (typeof plan.title !== 'string' || !plan.title.trim()) return null;
+  if (plan.kind === 'running' || plan.kind === 'paused') {
+    if (!Number.isSafeInteger(plan.sessionId) || plan.sessionId <= 0) return null;
+    return {
+      label: 'Check your understanding',
+      prompt: 'Explain one idea from this session without looking. Where would you use it?'
+    };
+  }
+  if (plan.kind !== 'next') return null;
+  return {
+    label: 'Warm up from memory',
+    prompt: 'What do you already know about this topic? Write one idea and one question to explore.'
+  };
+}
+
+function samePracticePlan(a, b) {
+  if (!sessionPractice(a) || !sessionPractice(b)) return false;
+  const keys = ['kind', 'title', 'course', 'sessionId', 'date', 'time', 'minutes', 'dueDate'];
+  for (const key of keys) {
+    if (a[key] !== b[key]) return false;
+  }
+
+  return true;
+}
+
 function goalReview(items, plan) {
-  if (!plan || plan.kind !== 'running' && plan.kind !== 'paused' || plan.error || plan.signIn) return [];
   const matches = relatedNotes(items, plan);
   if (matches.length === 0) return [];
   return matches
@@ -258,4 +284,4 @@ function makeClozeCards(text) {
   return cards;
 }
 
-if (typeof module !== 'undefined') module.exports = { checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount };
+if (typeof module !== 'undefined') module.exports = { sessionPractice, samePracticePlan, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount };

@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount } = require('../src/study-assistant-recall.js');
+const { sessionPractice, samePracticePlan, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount } = require('../src/study-assistant-recall.js');
 
 test('due badges refresh across UTC midnight, after 15 minutes or after clock rollback', () => {
   const now = Date.UTC(2026, 10, 1);
@@ -409,4 +409,34 @@ test('checks final words and skips incomplete or ambiguous prompts', () => {
   assert.equal(check('A pine_____', 'A pineapple'), null);
   assert.equal(check('An _____...', 'An apple...'), null);
   assert.equal(check('An _____\u2026', 'An apple\u2026'), null);
+});
+
+test('warm-ups follow the selected block and stop on a stale or unavailable plan', () => {
+  const plan = { kind: 'next', title: 'Geometry', date: '2026-12-17', time: '10:00' };
+  assert.equal(sessionPractice(plan).label, 'Warm up from memory');
+  assert.equal(samePracticePlan(plan, { ...plan }), true);
+  for (const changed of [{ time: '11:00' }, { date: '2026-12-18' }, { course: 'Math' }, { title: 'History' }]) {
+    assert.equal(samePracticePlan(plan, { ...plan, ...changed }), false);
+  }
+  for (const change of [{ signIn: true }, { error: 'stale' }, { title: ' ' }, { kind: 'running' }, { kind: 'done' }]) {
+    assert.equal(sessionPractice({ ...plan, ...change }), null);
+  }
+  for (const kind of ['running', 'paused']) {
+    const active = { kind, title: 'Geometry', sessionId: 12 };
+    assert.equal(sessionPractice(active).label, 'Check your understanding');
+    assert.equal(samePracticePlan(active, { ...active, sessionId: 13 }), false);
+  }
+});
+
+test('upcoming review skips future and unrelated cards and puts retries first', () => {
+  const items = [
+    { title: 'Geometry triangles', daysUntilReview: 3 },
+    { title: 'Geometry circles', daysUntilReview: -1 },
+    { title: 'Geometry squares', daysUntilReview: 0, retryDue: true },
+    { title: 'Geometry cubes' },
+    { title: 'Geometry points' },
+    { title: 'Gravity', daysUntilReview: -10 }
+  ];
+  const result = goalReview(items, { kind: 'next', title: 'Geometry' });
+  assert.deepEqual(result, [items[2], items[1], items[3]]);
 });
