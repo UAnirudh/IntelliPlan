@@ -371,6 +371,35 @@ function moveShortcut(action, parse = studyMoveShortcut) {
   }, { extended, minDate: date.min, maxDate: date.max });
 }
 
+function refreshMovePhrase(pendingPhrase, extendedMove) {
+  const input = $('move-phrase');
+  const hint = $('move-phrase-hint');
+  hint.hidden = sessionBusy || moveReady;
+
+  if (hint.hidden) return;
+
+  if (!pendingPhrase) {
+    const platformText = navigator.platform.startsWith('Win')
+      ? 'Type a change or press Win + H to dictate.'
+      : 'Type a change or use system dictation.';
+    hint.textContent = platformText;
+    return;
+  }
+
+  const draft = moveShortcut(input.value, parseStudyMove);
+
+  if (!draft) {
+    hint.textContent = 'Try “15 minutes later” or “at five PM”.';
+  } else {
+    const parts = [
+      extendedMove ? draft.date : '',
+      draft.time,
+      draft.minutes + ' min'
+    ].filter(Boolean);
+    hint.textContent = 'Preview · ' + parts.join(' · ');
+  }
+}
+
 function updateStudyControls() {
   $('session-practice').disabled = $('review-goal').disabled = sessionBusy || $('review-notes').disabled;
   $('offer-canvas').disabled = sessionBusy;
@@ -402,6 +431,7 @@ function updateStudyControls() {
     }
   }
   const pendingPhrase = Boolean($('move-phrase').value.trim());
+  refreshMovePhrase(pendingPhrase, extendedMove);
   $('apply-phrase').disabled = sessionBusy || !pendingPhrase;
   $('move-phrase').placeholder = extendedMove ? '5pm for 30 min or 15 min later' : '5pm or 15 min later';
   const invalid = sessionBusy || pendingPhrase || !startTime.validity.valid ||

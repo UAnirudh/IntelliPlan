@@ -204,7 +204,7 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
 #agenda-refresh:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #study-review { display: grid; gap: 6px; overflow-wrap: anywhere; }
 #study-review-heading { font-size: .9rem; }
-#study-review-info, #study-move-zone, #study-move-scope, #study-move-status { font-size: .88rem; }
+#move-phrase-hint, #study-review-info, #study-move-zone, #study-move-scope, #study-move-status { font-size: .88rem; }
 body:has(#study-move:not([hidden])) .session:has(#session-timer[hidden]):has(#study-controls[hidden]) { display: none; }
 #study-move { display: grid; gap: 9px; justify-items: start; padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); }
 #study-move:has(#confirm-study-move:not([hidden])) #study-move-status {

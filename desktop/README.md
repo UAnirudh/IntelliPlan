@@ -63,6 +63,12 @@ draft** to keep working. Escape dismisses the warning without leaving Agenda.
 With study offers enabled, the compact bar counts down to the next session
 in minutes and shows **Study now** at the scheduled start. Click it to
 review the exact upcoming block in Plani. Start or reschedule it there.
+
+In **Reschedule**, type a change or use your operating system’s dictation
+(Win + H on Windows). Try “Move it to five thirty PM for half an hour”
+or “Shorten it by ten minutes”. Plani interprets English text on the device.
+Your system handles any speech processing. Check the preview, choose **Fill in**,
+then review and confirm. “Next day” means the day after the date in the form.
 In a reminder or an Agenda review, select **Find Canvas assignments when I
 start** to see materials after the selected session starts. This choice
 applies to one start. If another session is already running, Plani leaves

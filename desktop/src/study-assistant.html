@@ -124,9 +124,10 @@
       <form id="study-move" hidden>
         <div class="study-move-fields">
           <div class="move-row phrase-row">
-            <input id="move-phrase" type="text" maxlength="90" autocomplete="off" aria-label="Quick change to this session" placeholder="5pm for 30 min or 15 min later">
+            <input id="move-phrase" aria-describedby="move-phrase-hint" type="text" maxlength="90" autocomplete="off" aria-label="Quick change to this session" placeholder="5pm for 30 min or 15 min later">
             <button type="button" id="apply-phrase">Fill in</button>
           </div>
+          <p id="move-phrase-hint" role="status" class="muted" hidden></p>
           <div class="move-row" id="study-move-date-field" hidden>
             <label for="study-move-date">Date</label>
             <input type="date" id="study-move-date" required disabled aria-describedby="study-move-zone study-move-scope">

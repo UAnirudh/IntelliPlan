@@ -169,3 +169,30 @@ test('quick changes handle noon and midnight and reject partial matches', () => 
   }
   assert.equal(parseStudyMove('next day', { ...draft, date: limits.maxDate }, limits), null);
 });
+
+test('parseStudyMove normalization and leap year logic', () => {
+  const cases = [
+    ['quarter to twelve pm', '11:45', 25, draft.date],
+    ['half past five pm', '17:30', 25, draft.date],
+    ['at five thirty pm', '17:30', 25, draft.date],
+    ['a quarter past ten am', '10:15', 25, draft.date],
+    ['quarter to one pm', '12:45', 25, draft.date],
+    ['Please move it to five p.m. for half an hour.', '17:00', 30, '2028-02-28'],
+    ['Move this session fifteen minutes earlier', '14:45', 25, '2028-02-28'],
+    ['shorten it by ten minutes', '15:00', 15, '2028-02-28'],
+    ['Extend this session by a quarter of an hour', '15:00', 40, '2028-02-28'],
+    ['Make it an hour long', '15:00', 60, '2028-02-28'],
+    ['half an hour later', '15:30', 25, '2028-02-28'],
+    ['At noon for one hour', '12:00', 60, '2028-02-28'],
+    ['next day at six p.m. for forty-five minutes', '18:00', 45, '2028-02-29'], // Leap Day Check
+    ['Move it to 5:30 PM for 1 hour and 15 minutes', '17:30', 75, '2028-02-28'],
+  ];
+  for (const [phrase, time, minutes, date] of cases) {
+    assert.deepEqual(parseStudyMove(phrase, draft, limits), { time, minutes, date }, phrase);
+  }
+  for (const phrase of ['Do not move it to 5pm', 'Move it to 11:45 PM for 30 minutes',
+    'Make it 6 hours long', 'for 1 hour and 65 minutes', 'at five', 'tomorrow at noon']) {
+    assert.equal(parseStudyMove(phrase, draft, limits), null, phrase);
+  }
+  assert.equal(parseStudyMove('Extend it by ten minutes', draft, { extended: false }), null);
+});
