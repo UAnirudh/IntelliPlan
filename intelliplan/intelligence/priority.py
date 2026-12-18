@@ -76,6 +76,7 @@ class PriorityContext:
     upcoming_assessments_by_course: dict[str, tuple[Assignment, ...]] = field(
         default_factory=dict
     )
+    current_course_grades: dict[str, float] = field(default_factory=dict)
 
     @classmethod
     def from_assignments(
@@ -83,6 +84,8 @@ class PriorityContext:
         today: date,
         assignments: Iterable[Assignment],
         course_max_points: dict[str, float] | None = None,
+        *,
+        current_course_grades: dict[str, float] | None = None,
     ) -> "PriorityContext":
         """Convenience builder — derives the per-course assessment index."""
         by_course: dict[str, list[Assignment]] = {}
@@ -97,6 +100,8 @@ class PriorityContext:
         return cls(
             today=today,
             course_max_points=dict(course_max_points or {}),
+            current_course_grades={name.strip().casefold(): pct
+                                   for name, pct in (current_course_grades or {}).items()},
             upcoming_assessments_by_course={
                 k: tuple(sorted(v, key=lambda x: x.due_date or today))
                 for k, v in by_course.items()
@@ -229,6 +234,9 @@ def compute(assignment: Assignment, context: PriorityContext) -> PriorityScore:
         _effort(assignment, context),
         _dependency(assignment, context),
     )
+    grade = context.current_course_grades.get(assignment.course.strip().casefold())
+    if grade is not None and grade < 70 and assignment.points_possible > 0:
+        chips += (ReasonChip(key="course_grade", weight=6, reason="Graded work in a course below 70%"),)
     # Drop the dependency chip when it contributed nothing — the UI
     # doesn't need an empty row, but we keep it during scoring so the
     # rationale ordering stays stable for tests.

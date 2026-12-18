@@ -76,6 +76,9 @@
   <div class="onb-start__portrait" aria-hidden="true">{{ plani_motion(88, 'hello') }}</div>
   <h1 id="onbStartTitle">Your week starts here</h1>
   <p>{% if school_connected %}Open your workspace to see what’s due and decide what to start with {{ assistant_name }}.{% else %}Bring in your assignments and {{ assistant_name }} will help you decide what to do first.{% endif %}</p>
+  {% if school_connected %}
+    {% include "partials/assignment_review.html" %}
+  {% endif %}
   <form class="onb-start__actions" method="post" action="{{ url_for('onboarding') }}">
     {% if school_connected %}
     <button type="submit" class="btn-primary" name="setup_action" value="workspace">Open my workspace <span class="ip-arrow" aria-hidden="true"></span></button>

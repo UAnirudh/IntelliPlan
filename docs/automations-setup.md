@@ -101,6 +101,11 @@ One call runs four sweeps in order:
 4. **drafts** — at most one per account per ISO week, only when that
    account has unfinished work.
 
+The web worker also checks for weekly unfinished-work emails daily. A database
+lease coordinates workers, and this check shares the same weekly send ledger
+as the external endpoint. Set DRAFT_EMAIL_INPROCESS_CRON=0 if your external
+scheduler handles the full lifecycle sweep.
+
 One sweep failing does not stop the others.
 
 ## 4. Firing one by hand (Windows / PowerShell)

@@ -100,7 +100,9 @@ class TodayService:
         completion = float(self._get_completion(user_id))
 
         # ── deterministic engines ────────────────────────────────────
-        ctx = priority_engine.PriorityContext.from_assignments(today, assignments)
+        ctx = priority_engine.PriorityContext.from_assignments(
+            today, assignments, current_course_grades={g.course: g.current_pct for g in grades},
+        )
         ranked = priority_engine.rank(assignments, ctx)
 
         forecast = workload_engine.forecast(assignments, student.availability, today)
@@ -293,6 +295,9 @@ def _why_now(a: Assignment, score: PriorityScore, forecast: WorkloadForecast) ->
         if forecast.heaviest_day and a.due_date == forecast.heaviest_day:
             return f"{reason}, and it lands on your heaviest day"
         return reason
+    grade = chips.get("course_grade")
+    if grade:
+        return grade.reason
     impact = chips.get("grade_impact")
     if impact and impact.weight >= 12:
         return f"{impact.reason}, high impact on your grade"

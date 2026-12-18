@@ -296,7 +296,8 @@ def fetch_assignment_overview(base, headers, *, budget=8):
 
 
 def get_assignments(canvas_url, token):
-    """Return upcoming/ungraded assignments in StudentVue-compatible shape."""
+    """Return upcoming Canvas work in StudentVue-compatible shape."""
+    from intelliplan.services.assignment_status import canvas_is_reminder
     base = _base(canvas_url)
     headers = _headers(token)
     courses = _fetch_courses(canvas_url, token)
@@ -315,7 +316,7 @@ def get_assignments(canvas_url, token):
         except Exception:
             continue
         for a in resp:
-            if not isinstance(a, dict):
+            if not isinstance(a, dict) or canvas_is_reminder(a):
                 continue
             due_str = a.get("due_at")
             if not due_str:
@@ -382,14 +383,14 @@ def _letter_from_pct(pct):
     return "F"
 
 
-def get_grades(canvas_url, token):
+def get_grades(canvas_url, token, *, timeout=15):
     """Return per-course current grades in StudentVue-compatible shape."""
     base = _base(canvas_url)
     headers = _headers(token)
     resp = _get_list(
         f"{base}/courses?include[]=total_scores&include[]=teachers"
         f"&enrollment_state=active",
-        headers,
+        headers, timeout=timeout,
     )
 
     grades = []
@@ -659,7 +660,8 @@ def get_gradebook_detail(canvas_url, token):
 
 
 def get_missing_assignments(canvas_url, token):
-    """Return assignments that are missing or have low scores, like studentvue_helper does."""
+    """Return outstanding, past-due Canvas assignments."""
+    from intelliplan.services.assignment_status import canvas_is_reminder, submission_facts
     base = _base(canvas_url)
     headers = _headers(token)
     courses = _fetch_courses(canvas_url, token)
@@ -688,33 +690,23 @@ def get_missing_assignments(canvas_url, token):
             aid = a.get("id")
             title = a.get("name") or ""
             possible = a.get("points_possible") or 0
-            if not title or not possible:
+            if not title:
                 continue
             sub = sub_map.get(aid, {})
-            workflow = (sub.get("workflow_state") or "").lower()
-            missing_flag = sub.get("missing") is True
             score = sub.get("score")
             try:
                 earned = float(score) if score is not None else None
             except Exception:
                 earned = None
 
-            is_missing = False
-            if missing_flag:
-                is_missing = True
-            elif earned is not None and possible > 0 and (earned / possible) < 0.6:
-                is_missing = True
-            elif workflow == "unsubmitted":
-                due = a.get("due_at")
-                if due:
-                    try:
-                        due_dt = datetime.fromisoformat(due.replace("Z", "+00:00"))
-                        if due_dt < datetime.now(timezone.utc):
-                            is_missing = True
-                    except Exception:
-                        pass
-
-            if not is_missing:
+            if (canvas_is_reminder(a)
+                    or submission_facts({'submission': sub})['submission_status'] != 'needs_action'):
+                continue
+            try:
+                due_dt = datetime.fromisoformat((a.get("due_at") or "").replace("Z", "+00:00"))
+                if due_dt >= datetime.now(timezone.utc):
+                    continue
+            except (TypeError, ValueError):
                 continue
 
             due_date = (a.get("due_at") or "")[:10]

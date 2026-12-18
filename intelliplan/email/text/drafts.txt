@@ -10,7 +10,8 @@ WHERE YOU LEFT OFF
 {% for draft in drafts %}
   * {{ draft.title }}
     {{ draft.detail }}
-    {{ app_url }}{{ draft.path }}
+    {{ app_url }}{{ draft.path }}{% if draft.finish_path %}
+    Mark done: {{ app_url }}{{ draft.finish_path }}{% endif %}
 {% endfor %}
 
 If some of these are genuinely done with, mark them off or delete them —
@@ -22,7 +23,7 @@ else: {{ app_url }}/settings
 
 ---
 
-You're receiving this because you turned on email reminders at {{ app_domain }}.
+{% if test_reminder %}You requested this test reminder at {{ app_domain }}.{% else %}You're receiving this because you turned on email reminders at {{ app_domain }}.{% endif %}
 Questions? Reply to this email, or reach us at {{ support_email }}
 
 Unsubscribe: {{ unsubscribe_url }}

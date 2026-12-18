@@ -200,7 +200,7 @@ class AssignmentRepository:
         title = (raw.get("title") or "").strip() or "Untitled task"
         course = (raw.get("course") or "Class").strip() or "Class"
         due = parse_due_date(raw.get("due_date"))
-        kind = classify_kind(title)
+        kind = AssignmentKind.TEST if raw.get("is_quiz") else classify_kind(title)
         try:
             est_minutes = int(raw.get("estimated_time") or 60)
         except (TypeError, ValueError):

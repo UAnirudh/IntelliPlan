@@ -8190,8 +8190,12 @@ def onboarding():
             "workspace": "/command-center",
         }.get(request.form.get("setup_action"))
         if destination:
+            if destination == "/connect":
+                session["onboarding_review_pending"] = True
             if not identity.completed:
                 identities().save(current_user.id, {"completed": True})
+            if destination == "/command-center":
+                session.pop("onboarding_review_pending", None)
             for key in ("onb_mode", "onb_step", "onb_messages"):
                 session.pop(key, None)
             return redirect(destination, code=303)
@@ -8233,6 +8237,116 @@ def onboarding():
         grade_choices=GRADE_LEVEL_CHOICES,
         focus_choices=FOCUS_AREA_CHOICES,
     )
+
+
+def _review_assignments_for_user(user_id, *, status=None, use_cache=True):
+    from intelliplan.scheduler_clock import now_for, timezone_for
+    from time_utils import to_local
+    from command_center_glue import _planner_allowed
+
+    if not _planner_allowed(user_id):
+        return [], []
+    now = now_for(user_id)
+    zone, offset = timezone_for(user_id)
+    rows = collect_lms_assignments_for_user(user_id, include_reminders=True, use_cache=use_cache,
+                                           preserve_distinct=True, sync_status=status,
+                                           observe_grade_pulse=False)
+    overdue, reminders = [], []
+    for row in rows:
+        if row.get('is_reminder'):
+            if now.date().isoformat() <= (row.get('due_date') or '') <= (now.date() + timedelta(days=7)).isoformat():
+                reminders.append(row)
+            continue
+        if row.get('source') == 'canvas' and row.get('submission_status') != 'needs_action':
+            continue
+        try:
+            if row.get('due_at'):
+                due = datetime.fromisoformat(row['due_at'].replace('Z', '+00:00'))
+                due_utc = due.astimezone(timezone.utc).replace(tzinfo=None) if due.tzinfo else due
+                past_due = to_local(due_utc, zone, offset) < now
+            else:
+                past_due = date.fromisoformat(row['due_date']) < now.date()
+        except (KeyError, TypeError, ValueError):
+            continue
+        if past_due:
+            overdue.append(row)
+    overdue.sort(key=lambda row: row['due_date'], reverse=True)
+    reminders.sort(key=lambda row: row['due_date'])
+    return overdue, reminders
+
+
+@app.get('/api/onboarding/assignment-review')
+@limiter.limit('30 per minute')
+def onboarding_assignment_review():
+    if not current_user.is_authenticated:
+        return jsonify(error='auth required'), 401
+    status = {}
+    overdue, reminders = _review_assignments_for_user(current_user.id, status=status)
+    if request.args.get('reminders_only') == '1':
+        return _no_store(jsonify(reminders=[
+            {key: row[key] for key in ('title', 'course', 'due_date')} for row in reminders
+        ]))
+    from intelliplan.email.drafts import completion_token
+    from command_center_glue import _filter_stored_tasks, _planner_allowed
+    from intelliplan.scheduler_clock import now_for
+    from intelliplan.repositories.assignments import parse_due_date
+
+    if _planner_allowed(current_user.id):
+        today = now_for(current_user.id).date()
+        for task in _filter_stored_tasks(current_user.id, task_repository(current_user.id).list(done=False)):
+            due = parse_due_date(task.due_date)
+            if due and due < today:
+                overdue.append({'source': 'manual', 'id': task.id, 'title': task.title,
+                                'course': task.course, 'due_date': due.isoformat()})
+    overdue.sort(key=lambda row: row['due_date'], reverse=True)
+    fields = ('title', 'course', 'due_date')
+    return _no_store(jsonify(
+        overdue=[{**{key: row[key] for key in fields},
+                  'token': None if row.get('submission_reopened')
+                  else completion_token(current_user.id, row)}
+                 for row in overdue],
+        reminders=[{key: row[key] for key in fields} for row in reminders],
+        incomplete=any(status.values()),
+    ))
+
+
+@app.route('/tasks/finish/<token>', methods=['GET', 'POST'])
+@limiter.limit('60 per minute')
+def finish_task_link(token):
+    from intelliplan.email.drafts import read_completion_token
+    from command_center_glue import _filter_stored_tasks, _planner_allowed
+
+    if not current_user.is_authenticated:
+        return redirect(url_for('login_account', finish_task=request.path))
+    ref = read_completion_token(token)
+    if not ref or ref[0] != current_user.id or not _planner_allowed(current_user.id):
+        return _no_store(flask.make_response(render_template('finish_task.html'), 404))
+    _, source, identity = ref
+    if source == 'manual':
+        manual = task_repository(current_user.id).get(identity)
+        row = {'title': manual.title} if manual and _filter_stored_tasks(current_user.id, [manual]) else None
+    else:
+        sync_status = {}
+        rows, _ = _review_assignments_for_user(current_user.id, status=sync_status,
+                                               use_cache=request.method == 'GET')
+        row = next((item for item in rows if item['source'] == source
+                    and _assignment_submission_key(item) == identity), None)
+        if row is None and any(sync_status.values()):
+            return _no_store(jsonify(error='School sync is incomplete. Try again shortly.')), 503
+    if request.method == 'GET':
+        return _no_store(flask.make_response(render_template('finish_task.html', task=row)))
+    if row:
+        if source == 'manual':
+            task_repository(current_user.id).update(identity, {'done': True})
+        else:
+            result = flask.make_response(_record_assignment_submission(row, 'submitted'))
+            if result.status_code >= 400:
+                return result
+        from intelliplan.api.command_center import invalidate_today
+        invalidate_today(current_user.id)
+    if request.is_json:
+        return _no_store(jsonify(ok=True))
+    return _no_store(flask.make_response(render_template('finish_task.html', finished=True)))
 
 
 @app.route("/identity", methods=["POST"])
@@ -8678,6 +8792,9 @@ def login_account():
                 joined_gid = _apply_pending_group_join()
                 if joined_gid:
                     return redirect(url_for("groups_page") + f"?open={joined_gid}")
+                finish_path = request.form.get('finish_task', '')
+                if re.fullmatch(r'/tasks/finish/[a-zA-Z0-9_.-]{1,512}', finish_path):
+                    return redirect(finish_path)
                 try:
                     acct = linked_accounts_repository().active(user.id)
                 except Exception:
@@ -8698,7 +8815,8 @@ def login_account():
         return render_template("parent_auth.html", mode="login", error=error,
                                recaptcha_required=bool(error))
     return render_template("login_account.html", active_page="login",
-                           error=error, recaptcha_required=bool(error))
+                           error=error, recaptcha_required=bool(error),
+                           finish_task=request.values.get('finish_task', ''))
 
 @app.route("/forgot-password", methods=["GET", "POST"])
 @limiter.limit("5 per hour;20 per day", methods=["POST"])
@@ -8849,6 +8967,10 @@ def _invalidate_other_sessions(user):
 def connect_account():
     from intelliplan.api import todoist
 
+    if (current_user.is_authenticated and session.get("onboarding_review_pending")
+            and request.args.get("lms_connected")):
+        return redirect(url_for("onboarding"))
+
     return render_template("connect.html", active_page="login",
                            blackboard_ready=all(_blackboard_credentials()),
                            todoist_ready=todoist.configured() and todoist.allowed(current_user))
@@ -8983,7 +9105,7 @@ def login_calendar_feed():
         session.permanent = True
         session["feed_url"] = stored_url
         session["login_type"] = "calendar_feed"
-    return redirect("/command-center")
+    return redirect(url_for("onboarding") if session.get("onboarding_review_pending") else "/command-center")
 
 
 # ── CANVAS OAUTH ──────────────────────────────────────────────
@@ -9156,6 +9278,8 @@ def oauth_canvas_callback():
         # obvious way home.
         session.modified = True
         return redirect(app_link.deep_link("connected", provider="canvas"))
+    if teacher_user_id is None and session.get("onboarding_review_pending"):
+        return redirect(url_for("onboarding"))
     return redirect("/teacher" if teacher_user_id is not None else "/command-center")
 
 
@@ -12514,7 +12638,7 @@ def canvas_assignment_url(canvas_base, course_id, assignment_id):
         return None
 
 
-def _assignment_display_rows(rows, *, include_waiting=False, user_id=None):
+def _assignment_display_rows(rows, *, include_waiting=False, include_reminders=False, user_id=None):
     """Keep waiting work inspectable while withholding it from new-work queues.
 
     Student reports live in the existing owner-bound metadata table. They never
@@ -12522,6 +12646,9 @@ def _assignment_display_rows(rows, *, include_waiting=False, user_id=None):
     when the provider's individual submission evidence changes.
     """
     rows = [annotate_assignment(row) for row in rows if isinstance(row, dict)]
+    def visible(row):
+        return (row['requires_action'] or (include_waiting and row['awaiting_grade'])
+                or (include_reminders and row['submission_status'] == 'reminder'))
     if not rows:
         return []
     if user_id is None and has_request_context() and current_user.is_authenticated:
@@ -12533,7 +12660,7 @@ def _assignment_display_rows(rows, *, include_waiting=False, user_id=None):
     elif has_request_context():
         query = query.filter_by(user_id=None, guest_session_id=get_guest_session_id())
     else:
-        return [row for row in rows if row['requires_action'] or (include_waiting and row['awaiting_grade'])]
+        return [row for row in rows if visible(row)]
     overrides = {}
     for note in query.order_by(CustomDescription.id.asc()).all():
         try:
@@ -12552,7 +12679,7 @@ def _assignment_display_rows(rows, *, include_waiting=False, user_id=None):
                        student_submission_override=True,
                        status_label='You marked submitted · waiting for grade')
         row['submission_key'] = _assignment_submission_key(row)
-    return [row for row in rows if row['requires_action'] or (include_waiting and row['awaiting_grade'])]
+    return [row for row in rows if visible(row)]
 
 
 @app.route('/api/assignment/submission', methods=['POST'])
@@ -12578,11 +12705,15 @@ def api_assignment_submission():
     row['submission'] = {key: evidence.get(key) for key in (
         'workflow_state', 'submitted_at', 'redo_request', 'reopened', 'requires_resubmission', 'missing')
         if isinstance(evidence.get(key), (str, bool, type(None)))}
+    return _record_assignment_submission(row, body['action'])
+
+
+def _record_assignment_submission(row, action):
     key = _assignment_submission_key(row)
-    if body['action'] == 'submitted' and submission_facts(row)['submission_reopened']:
+    if action == 'submitted' and submission_facts(row)['submission_reopened']:
         return jsonify(status='error', message='Your teacher has requested more work. Finish that work before marking submitted.'), 409
     payload = json.dumps({
-        'submitted': body['action'] == 'submitted',
+        'submitted': action == 'submitted',
         'evidence_key': _submission_evidence_key(row),
         'reported_at': utcnow().isoformat(),
     })
@@ -12608,7 +12739,7 @@ def api_assignment_submission():
     db.session.commit()
     if current_user.is_authenticated:
         invalidate_lms_cache_for_user(current_user.id)
-    return jsonify(status='ok', submission_status='student_reported' if body['action'] == 'submitted' else 'needs_action')
+    return jsonify(status='ok', submission_status='student_reported' if action == 'submitted' else 'needs_action')
 
 
 def _sized_estimate(assignment, kind, saved_description=None):
@@ -13216,7 +13347,7 @@ def generate_schedule():
     review_draft = data.get("review_draft") is True
     assignments = _assignment_display_rows(data.get("assignments", []))
     hours_per_day = data.get("hours_per_day", 2)
-    preferred_time = data.get("preferred_time", "evening")
+    preferred_time = data.get("preferred_time", "auto")
     custom_tasks = data.get("custom_tasks", [])
     study_start_time = str(data.get("study_start_time") or "").strip()
     study_end_time = str(data.get("study_end_time") or "").strip()
@@ -14037,7 +14168,7 @@ def _scheduler_assignments_for_user(user_id, *, include_waiting=False, use_cache
     return rows
 
 
-def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, include_waiting: bool = False, sync_status=None, include_canvas_resources: bool = False, observe_grade_pulse: bool = True, preserve_distinct: bool = False) -> list[dict]:
+def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, include_waiting: bool = False, sync_status=None, include_canvas_resources: bool = False, observe_grade_pulse: bool = True, preserve_distinct: bool = False, include_reminders: bool = False) -> list[dict]:
     """Return canonical LMS-source task dicts for the given user.
 
     Pulls live data from Canvas / StudentVue / Schoology / Classroom /
@@ -14096,7 +14227,7 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
             from intelliplan.api.todoist import filter_assignments
             cached = filter_assignments(owner, cached)
             cached = _filter_notion_planner_rows(user_id, cached)
-            cached = _assignment_display_rows(cached, include_waiting=include_waiting, user_id=user_id)
+            cached = _assignment_display_rows(cached, include_waiting=include_waiting, include_reminders=include_reminders, user_id=user_id)
             return cached if include_canvas_resources else [
                 {key: value for key, value in row.items() if key != 'resource_links'} for row in cached]
 
@@ -14173,6 +14304,7 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                 base = f"{acct_dict['canvas_url']}/api/v1"
                 headers = {"Authorization": f"Bearer {token}"}
                 from canvas_helper import fetch_assignment_overview, fetch_course_assignment_lists
+                from intelliplan.services.assignment_status import canvas_is_reminder
                 courses, planner_checked = fetch_assignment_overview(base, headers)
                 if planner_checked is None:
                     canvas_checklist_incomplete = True
@@ -14215,6 +14347,8 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                                 "points_possible": points,
                                 "source": "canvas",
                                 "study_medium": _canvas_study_medium(a),
+                                "is_reminder": canvas_is_reminder(a),
+                                "is_quiz": bool(a.get("quiz_id") or a.get("is_quiz_assignment")),
                                 "estimated_time": est_minutes,
                                 "description": description,
                                 "difficulty": infer_task_difficulty(points, priority, due_str),
@@ -14361,7 +14495,7 @@ def collect_lms_assignments_for_user(user_id: int, *, use_cache: bool = True, in
                 {key: value for key, value in row.items() if key != 'resource_links'} for row in grade_rows])
     except Exception as e:
         print(f"[grade-pulse] assignment observe failed: {e}")
-    displayed = _assignment_display_rows(deduped, include_waiting=include_waiting, user_id=user_id)
+    displayed = _assignment_display_rows(deduped, include_waiting=include_waiting, include_reminders=include_reminders, user_id=user_id)
     return displayed if include_canvas_resources else [
         {key: value for key, value in row.items() if key != 'resource_links'} for row in displayed]
 
@@ -14466,6 +14600,7 @@ def unified_tasks():
                 base = f"{canvas_url}/api/v1"
                 headers = {"Authorization": f"Bearer {token}"}
                 from canvas_helper import planner_completed_assignments
+                from intelliplan.services.assignment_status import canvas_is_reminder
                 planner_checked = planner_completed_assignments(base, headers)
                 course_response = requests.get(f"{base}/courses", headers=headers, timeout=20)
                 courses = course_response.json()
@@ -14496,6 +14631,7 @@ def unified_tasks():
                             "submission": a.get('submission'),
                             "canvas_planner_complete": str(a["id"]) in planner_checked,
                             "course_id": str(a["course_id"]),
+                            "is_reminder": canvas_is_reminder(a),
                             "assignment_url": canvas_assignment_url(canvas_url, course_id, a["id"]),
                             "title": title,
                             "course": course_map.get(a["course_id"], "Unknown"),
@@ -14619,7 +14755,9 @@ def unified_tasks():
         tasks = [task for task in tasks if (
             learning_policy.source_capability(task.get('source')) is None or
             permitted[learning_policy.source_capability(task.get('source'))])]
-    tasks = _assignment_display_rows(tasks, include_waiting=include_waiting)
+    include_reminders = request.args.get('include_reminders') == '1'
+    tasks = _assignment_display_rows(tasks, include_waiting=include_waiting,
+                                     include_reminders=include_reminders)
     # Grade Pulse: a teacher's new assignment is noticed on the read that
     # already happens, slotted into the plan, and announced. Manual tasks
     # are skipped inside (the student typed those; telling them is noise).
@@ -14632,7 +14770,14 @@ def unified_tasks():
     result = {"today": [], "upcoming": [], "overdue": []}
     if include_waiting:
         result['waiting'] = []
+    if include_reminders:
+        result['reminders'] = []
     for t in tasks:
+        if t.get('is_reminder'):
+            due = t.get('due_date') or ''
+            if today.isoformat() <= due <= (today + timedelta(days=7)).isoformat():
+                result['reminders'].append({key: t[key] for key in ('title', 'course', 'due_date')})
+            continue
         if t['awaiting_grade']:
             result['waiting'].append(t)
             continue
@@ -14668,6 +14813,12 @@ def missing_data():
         if login_type == "hac":
             return flask.jsonify(hac_helper.get_missing_assignments(*_hac_args(acct)))
         if login_type == "canvas":
+            if current_user.is_authenticated:
+                rows, _ = _review_assignments_for_user(current_user.id)
+                return _no_store(jsonify([
+                    {**row, "is_missing": True, "display_score": "Missing"}
+                    for row in rows if row.get('source') == 'canvas'
+                ]))
             from canvas_helper import get_missing_assignments as get_canvas_missing
             return flask.jsonify(get_canvas_missing(
                 acct.get("canvas_url", "https://canvas.instructure.com"),
@@ -22236,6 +22387,46 @@ def admin_drafts_preview():
         )
     except Exception as e:
         return flask.jsonify({"status": "error", "message": safe_error_message(e)}), 500
+
+
+@app.route("/admin/email/test-reminder", methods=["GET", "POST"])
+@require_admin
+@limiter.limit("6 per hour", methods=["POST"])
+def admin_test_reminder():
+    """Send the signed-in admin one test of the actual reminder template."""
+    from dataclasses import asdict
+    from intelliplan.email.drafts import Draft, completion_token, weekly_key
+    from intelliplan.email.eligibility import is_transactional_eligible
+    from intelliplan.email.sender import send_lifecycle_email
+
+    result = None
+    if request.method == "POST":
+        eligible, reason = is_transactional_eligible(current_user)
+        user_id = current_user.id
+        email_key = "test_" + weekly_key()
+        if not eligible:
+            result = reason
+        elif EmailSend.query.filter_by(user_id=user_id, email_key=email_key).filter(
+            EmailSend.status.in_(("pending", "sent"))
+        ).first():
+            result = "already_sent"
+        else:
+            title = "IntelliPlan reminder test"
+            repository = task_repository(user_id)
+            sample = next((task for task in repository.list(done=False)
+                           if task.title == title and task.notes == "Email delivery test"), None)
+            if sample is None:
+                sample = repository.create({"title": title, "notes": "Email delivery test"})
+            link = "/tasks/finish/" + completion_token(user_id, {"source": "manual", "id": sample.id})
+            draft = Draft("task", title, "Sample task for checking the Mark done link", "/tasks", 0, link)
+            delivery = send_lifecycle_email(
+                user=current_user, email_key=email_key, template_name="drafts",
+                subject="[Test] IntelliPlan unfinished-work reminder", gate="transactional",
+                context_extra={"drafts": [asdict(draft)], "draft_summary": "1 test task",
+                               "draft_count": 1, "test_reminder": True},
+            )
+            result = delivery.reason
+    return _no_store(flask.make_response(render_template("email_test_reminder.html", result=result)))
 
 
 @app.route("/api/admin/email/preflight", methods=["GET", "POST"])

@@ -233,6 +233,15 @@ def events_to_assignments(events, today=None, lookback_days=DEFAULT_LOOKBACK_DAY
             continue
         seen.add(key)
 
+        url = _unescape(ev.get("URL", ({}, ""))[1])
+        assignment_uid = re.match(r"^(?:event[-_:])?assignment[-_:]", uid, re.I)
+        assignment_link = re.search(r"/assignments/\d+(?:[/?#]|$)", url, re.I)
+        calendar_event = re.match(r"^(?:event[-_:]|calendar_event[-_:])", uid, re.I)
+        coursework_title = re.search(
+            r"\b(?:assignment|essay|exam|homework|lab report|problem set|quiz|test|worksheet)\b",
+            title, re.I,
+        )
+        is_assignment = assignment_uid or assignment_link or (not calendar_event and coursework_title)
         days = (due - today).days
         priority = _priority_for(days)
         out.append({
@@ -252,6 +261,7 @@ def events_to_assignments(events, today=None, lookback_days=DEFAULT_LOOKBACK_DAY
             "quiz_id": None,
             "is_quiz": False,
             "source": "calendar_feed",
+            "is_reminder": not is_assignment or due < today,
         })
 
     return sorted(out, key=lambda a: a["due_date"])

@@ -71,18 +71,30 @@ def _get_student(user_id: int) -> StudentInfo:
 
 
 def _get_grades(user_id: int) -> tuple[CourseGrade, ...]:
-    from App import ImportedGrade
+    from App import ImportedGrade, linked_accounts_repository
+    from math import isfinite
 
     try:
         if not _grade_sources_allowed(user_id):
             return ()
         rows = ImportedGrade.query.filter_by(user_id=user_id).all()
-        grades = tuple(
-            CourseGrade(course=r.course, current_pct=float(r.percentage))
-            for r in rows
-            if r.percentage is not None
-        )
-        return grades if _grade_sources_allowed(user_id) else ()
+        grades = {r.course.casefold(): CourseGrade(course=r.course, current_pct=float(r.percentage))
+                  for r in rows if r.percentage is not None and isfinite(float(r.percentage))}
+        account = linked_accounts_repository().active(user_id)
+        if account and account.login_type == 'canvas':
+            from canvas_helper import get_grades
+            creds = account.get_credentials() or {}
+            if not creds.get('canvas_teacher_read_only') and creds.get('canvas_token'):
+                canvas_grades = []
+                try:
+                    canvas_grades = get_grades(creds['canvas_url'], creds['canvas_token'], timeout=4)
+                except Exception:
+                    pass
+                for row in canvas_grades:
+                    pct = row['percentage']
+                    if pct is not None and isfinite(pct):
+                        grades[row['course'].casefold()] = CourseGrade(course=row['course'], current_pct=pct)
+        return tuple(grades.values()) if _grade_sources_allowed(user_id) else ()
     except Exception:
         return ()
 

@@ -771,6 +771,10 @@ body.has-tabbar:has(.ipd-modal-overlay[style*="flex"]) .ip-tabbar { visibility: 
          is the symbol for finished, which is the one thing this state is
          not, and a centred caption makes the list jump when real rows
          replace it. #}
+      <section id="ipdSchoolReminders" hidden>
+        <h3>School reminders this week</h3>
+        <ul></ul>
+      </section>
       <div id="ipdTaskList" class="ipd-task-list" aria-busy="true">
         <div class="skeleton-group" aria-hidden="true">
           <div class="ipd-task-skeleton"><span class="skeleton skel-avatar"></span><span class="ipd-task-skeleton-lines"><span class="skeleton skel-line" style="width:62%"></span><span class="skeleton skel-line" style="width:34%"></span></span></div>
@@ -1305,7 +1309,7 @@ async function loadDashboard() {
   _ipdCacheAge = null;
   try {
     var [tasksRes, schedRes] = await Promise.all([
-      ipdRead('/tasks/unified', null, loadId),
+      ipdRead('/tasks/unified?include_reminders=1', null, loadId),
       ipdRead('/schedule/saved', {}, loadId)
     ]);
     if (loadId !== _ipdLoadId) return;
@@ -1317,6 +1321,16 @@ async function loadDashboard() {
       overdue: tasksRes.overdue || []
     };
     _ipdState.savedSchedule = schedRes;
+    const reminders = tasksRes.reminders || [];
+    const reminderSection = document.getElementById('ipdSchoolReminders');
+    const reminderList = reminderSection.querySelector('ul');
+    reminderList.replaceChildren();
+    for (const reminder of reminders) {
+      const item = document.createElement('li');
+      item.textContent = [reminder.title, reminder.course, reminder.due_date].filter(Boolean).join(' · ');
+      reminderList.appendChild(item);
+    }
+    reminderSection.hidden = !reminders.length;
 
     autoDashMarkTests(_ipdState.unifiedTasks.today);
     renderTaskList();

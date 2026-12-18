@@ -353,3 +353,77 @@ def test_lms_to_repository_to_real_clock_plan_excludes_waiting_and_schedules_red
     assert {'Unsubmitted practice', 'Essay reopened'} <= {b['assignment'] for b in blocks}
     assert 'Essay awaiting grade' not in {b['assignment'] for b in blocks}
     assert all(b['start_iso'] < b['end_iso'] for b in blocks)
+
+
+@pytest.mark.parametrize("types, points, grading, reminder", [
+    (["none"], 0, "points", True),
+    ([], None, "not_graded", True),
+    (["online_upload"], 0, "points", False),
+    (["on_paper"], 0, "points", False),
+    (["none"], 20, "points", False),
+    (None, None, None, False),
+])
+def test_canvas_reminder_evidence(types, points, grading, reminder):
+    from intelliplan.services.assignment_status import canvas_is_reminder
+
+    assert canvas_is_reminder({
+        "submission_types": types, "points_possible": points, "grading_type": grading,
+    }) is reminder
+
+
+def test_review_shows_real_work_and_quick_done_is_post_only(client, monkeypatch):
+    rows = _canvas_feed(monkeypatch)
+    rows[1].update(submission_types=['online_upload'], points_possible=0)
+    rows.extend([
+        {'id': 13, 'course_id': 1, 'name': 'Read the announcement', 'due_at': _due(1),
+         'points_possible': 0, 'submission_types': ['none'],
+         'submission': {'workflow_state': 'unsubmitted', 'missing': True}},
+        {'id': 14, 'course_id': 1, 'name': 'Bring your textbook', 'due_at': _due(-2),
+         'points_possible': 0, 'submission_types': ['not_graded']},
+    ])
+    uid = _canvas_student()
+    _signin(client, uid)
+    monkeypatch.setattr('canvas_helper.planner_completed_assignments', lambda *args, **kwargs: set())
+    response = client.get('/api/onboarding/assignment-review')
+    assert response.status_code == 200
+    body = response.get_json()
+    assert {row['title'] for row in body['overdue']} == {'Unsubmitted practice', 'Essay reopened'}
+    assert [row['title'] for row in body['reminders']] == ['Bring your textbook']
+    token = next(row['token'] for row in body['overdue'] if row['title'] == 'Unsubmitted practice')
+    path = '/tasks/finish/' + token
+    from intelliplan.email.drafts import completion_token, overdue_school_tasks
+
+    with App.app.app_context():
+        digest = overdue_school_tasks(uid, utcnow())
+        assert {draft.title for draft in digest} == {'Unsubmitted practice', 'Essay reopened'}
+        assert next(draft for draft in digest if draft.title == 'Unsubmitted practice').finish_path.startswith('/tasks/finish/')
+        wrong_owner = completion_token(uid + 1, {'source': 'manual', 'id': 1})
+    _signin(client, uid)
+    wrong_response = client.get('/tasks/finish/' + wrong_owner)
+    assert wrong_response.status_code == 404, wrong_response.location
+    assert client.get(path).status_code == 200
+    assert any(row['token'] for row in client.get('/api/onboarding/assignment-review').get_json()['overdue'])
+    assert client.post(path, json={}).get_json() == {'ok': True}
+    assert [row['title'] for row in client.get('/api/onboarding/assignment-review').get_json()['overdue']] == ['Essay reopened']
+    assert client.post(path, json={}).get_json() == {'ok': True}
+
+
+def test_live_canvas_grade_is_used_in_daily_priority(client, monkeypatch):
+    import canvas_helper
+    import command_center_glue
+    from intelliplan.domain.assignment import Assignment, AssignmentKind, AssignmentStatus
+    from intelliplan.intelligence.priority import PriorityContext, compute
+
+    uid = _canvas_student()
+    monkeypatch.setattr(canvas_helper, "get_grades", lambda *args, **kwargs: [
+        {"course": "History", "percentage": 62.5},
+    ])
+    with App.app.app_context():
+        grades = command_center_glue._get_grades(uid)
+    assert [(grade.course, grade.current_pct) for grade in grades] == [("History", 62.5)]
+    task = Assignment("1", "Essay", "History", date.today(), AssignmentKind.PROJECT,
+                      AssignmentStatus.NOT_STARTED, 25, 40, "canvas")
+    context = PriorityContext.from_assignments(
+        date.today(), [task], current_course_grades={g.course: g.current_pct for g in grades},
+    )
+    assert any(chip.key == "course_grade" for chip in compute(task, context).rationale)
