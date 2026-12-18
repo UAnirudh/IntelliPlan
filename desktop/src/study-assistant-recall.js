@@ -100,6 +100,48 @@ function makeReviewRound(items, matches, { repeatMisses = true } = {}) {
   };
 }
 
+function checkRecallWord(item, sentence, guess) {
+  if (
+    item?.kind !== 'practice' ||
+    typeof item.title !== 'string' ||
+    typeof sentence !== 'string' ||
+    typeof guess !== 'string' ||
+    guess.trim() === ''
+  ) {
+    return null;
+  }
+
+  const title = item.title.replace(/^\[[^\[\]]{1,48}\] /u, '');
+  if (/\u2026|\.\.\./.test(title)) return null;
+  const parts = title.split('_____');
+
+  if (parts.length !== 2) {
+    return null;
+  }
+
+  const [prefix, suffix] = parts;
+
+  if (
+    !(prefix + suffix).trim() ||
+    /[\p{L}\p{M}_]$/u.test(prefix) ||
+    /^[\p{L}\p{M}_]/u.test(suffix)
+  ) {
+    return null;
+  }
+
+  if (!sentence.startsWith(prefix) || !sentence.endsWith(suffix)) {
+    return null;
+  }
+
+  const answer = sentence.slice(prefix.length, sentence.length - suffix.length);
+
+  if (!/^\p{L}[\p{L}\p{M}]{4,47}$/u.test(answer)) {
+    return null;
+  }
+
+  return { answer, matched: normalizeQuiz(guess.trim()) === normalizeQuiz(answer) };
+}
+
 function definitionTerm(sentence) {
   const patterns = [
     /^\s*(?:(?:a|an|the)\s+)?([\p{L}\p{M}]+)\s+(?:is (?:a|an|the)|means|refers to|describes)\s/iu,
@@ -216,4 +258,4 @@ function makeClozeCards(text) {
   return cards;
 }
 
-if (typeof module !== 'undefined') module.exports = { goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount };
+if (typeof module !== 'undefined') module.exports = { checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount };

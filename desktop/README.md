@@ -103,6 +103,12 @@ unscheduled cards. Future cards wait for their review date. When no cards
 are available, write a short explanation from memory. This answer stays
 in the window and clears when you close the review.
 
+For a saved fill-in-the-blank card, type one word and choose **Show note**.
+Plani compares your answer on this device, ignoring capitalization and
+surrounding spaces. If the wording differs, **Try again** brings the card
+back in this round. You can still choose **Got it** for a valid alternative.
+Edited or shortened prompts without a clear match stay self-rated.
+
 Shared timers remain read-only. The bar receives the clock state, elapsed
 seconds, planned minutes and a temporary control token for a local timer. Its microphone shortcut
 focuses **Record** and its screen shortcut opens the source picker. Neither

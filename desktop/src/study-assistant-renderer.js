@@ -1913,6 +1913,7 @@ function setupRecall() {
   const bodyEl = $('recall-body');
   const actionsEl = $('recall-actions');
 
+  const feedback = $('recall-feedback');
   const scratch = $('recall-scratch');
   const attempt = $('recall-attempt');
   const focus = $('recall-focus');
@@ -1926,6 +1927,10 @@ function setupRecall() {
   let generation = 0;
 
   function message(title, body) {
+    againBtn.classList.remove('primary');
+    gotBtn.classList.add('primary');
+    feedback.hidden = true;
+    feedback.textContent = '';
     schedule.hidden = true;
     titleEl.textContent = title;
     bodyEl.textContent = body;
@@ -2061,7 +2066,14 @@ function setupRecall() {
     scratch.hidden = !attempt.value.trim();
     revealBtn.hidden = true;
     actionsEl.hidden = false;
-    againBtn.focus({ preventScroll: true });
+    const check = checkRecallWord(round.current(), result.text, attempt.value);
+    if (check) {
+      feedback.textContent = check.matched ? 'Exact match' : `The source uses “${check.answer}”.`;
+      feedback.hidden = false;
+      againBtn.classList.toggle('primary', !check.matched);
+      gotBtn.classList.toggle('primary', check.matched);
+    }
+    (check?.matched ? gotBtn : againBtn).focus({ preventScroll: true });
     dialog.scrollTop = 0;
   });
 

@@ -219,6 +219,10 @@ const server = http.createServer(async (req, res) => {
         ...(process.argv.includes('--retry-practice') ? { retry_due: true } : {}) },
       { id: 'c'.repeat(32), title: 'Geometry', kind: 'topic', days_until_review: 3 },
     ] });
+    if (process.argv.includes('--word-review-only')) return send(200, {
+      enabled: true, proof: 'synthetic-proof', schedule_proof: 'schedule-token',
+      items: [{ id: 'e'.repeat(32), title: '[Physics] _____ attracts objects.', kind: 'practice' }],
+    });
     if (scheduledReviews.length) return send(200, { enabled: true, proof: 'synthetic-proof', items: [
       { id: 'a'.repeat(32), title: 'Gravity', kind: 'concept', days_until_review: 2 },
       { id: 'b'.repeat(32), title: 'Orbits', kind: 'topic', days_until_review: 0 },
@@ -237,6 +241,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.url.startsWith('/api/learning-notes/review?note_id=')) {
     if (req.headers['x-review-proof'] !== 'synthetic-proof') return send(409, {});
+    if (req.url.endsWith('e'.repeat(32))) return send(200, { text: 'Gravity attracts objects.' });
     if (req.url.endsWith('c'.repeat(32))) return send(200, { text: 'Multiply the base by the perpendicular height, then divide by two.' });
     return send(200, { text: req.url.endsWith('a'.repeat(32)) ? 'Synthetic <b>answer</b>' : 'Motion' });
   }
@@ -1154,7 +1159,7 @@ async function main() {
     console.log('PASS focused note ranking, private answer comparison and extending a finished round');
     return;
   }
-  if (process.argv.includes('--recall-only')) {
+  if (process.argv.includes('--recall-only') || process.argv.includes('--word-review-only')) {
     assistant.toggle();
     const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
     await until(async () => (await readText(panel, '#session-label')) === 'Up next', 'next course loaded');
@@ -1162,12 +1167,54 @@ async function main() {
     await setQuestion(panel, 'Preserve this draft');
     await click(panel, '#review-notes');
     await until(() => shownControl(panel, 'recall-reveal'), 'ready');
-    assert.equal(await readText(panel, '#recall-title'), 'Gravity');
     const reveal = async () => {
       assert.doesNotMatch(await readText(panel, '#recall-body'), /Synthetic|Motion/);
       await click(panel, '#recall-reveal');
       await until(() => shownControl(panel, 'recall-actions'), 'actions shown');
     };
+    if (process.argv.includes('--word-review-only')) {
+      const feedback = await readText(panel, '#recall-feedback');
+      assert.strictEqual(feedback.trim(), '', 'Feedback should be empty before reveal');
+
+      await click(panel, '#recall-attempt');
+      panel.webContents.insertText('gravty');
+      await until(async () => (await script(panel, 'document.querySelector("#recall-attempt").value')) === 'gravty', 'typed');
+      await reveal();
+
+      const feedbackAfterTypo = await readText(panel, '#recall-feedback');
+      assert.match(feedbackAfterTypo, /Gravity/, 'Feedback should show correct answer on typo');
+      const primary = () => script(panel, 'document.querySelector("#recall-actions .primary").id');
+      assert.equal(await primary(), 'recall-again');
+      await captureForReview(panel, 'study-word.png');
+
+      await click(panel, '#recall-again');
+      await until(() => shownControl(panel, 'recall-reveal'), 'ready');
+      assert.equal(await readText(panel, '#recall-feedback'), '');
+      assert.equal(await script(panel, 'document.querySelector("#recall-attempt").value'), '');
+
+      await click(panel, '#recall-attempt');
+      panel.webContents.insertText('GRAVITY');
+      await until(async () => (await script(panel, 'document.querySelector("#recall-attempt").value')) === 'GRAVITY', 'typed');
+      await reveal();
+
+      assert.equal(await primary(), 'recall-got');
+      const feedbackAfterCorrect = await readText(panel, '#recall-feedback');
+      assert.strictEqual(feedbackAfterCorrect.trim(), 'Exact match', 'Feedback should show success');
+
+      await click(panel, '#recall-got');
+      await until(() => shownControl(panel, 'recall-save'), 'ready');
+      assert.deepEqual(scheduledReviews, []);
+      await click(panel, '#recall-save');
+
+      await until(() => scheduledReviews.length, 'schedule saved');
+      assert.deepStrictEqual(scheduledReviews, [{proof: 'schedule-token', grades: [{id: 'e'.repeat(32), again: true}]}]);
+      assert.deepEqual(received, []);
+      assistant.suspend();
+      tray.destroy();
+      console.log('PASS word review');
+      return;
+    }
+    assert.equal(await readText(panel, '#recall-title'), 'Gravity');
     await captureForReview(panel, 'study-recall.png');
     assert.deepEqual(received, [], 'review does not ask the tutor');
     assert.equal(await script(panel, "window.studyAssistant.revealNote('a'.repeat(32)).then(r => !!r.error)"),

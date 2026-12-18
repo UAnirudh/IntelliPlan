@@ -528,6 +528,7 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
 
 #recall-focus { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--muted); font-size: .92rem; }
 #recall-all { flex: none; margin-left: auto; padding-inline: 7px; background: var(--tint); color: var(--accent); }
+#recall-feedback { margin-bottom: 12px; font-size: .95rem; font-weight: 600; color: var(--accent); overflow-wrap: anywhere; }
 #recall-scratch { margin-bottom: 14px; }
 #recall-scratch label { color: var(--muted); font-size: .9rem; font-weight: 600; }
 #recall-attempt { box-sizing: border-box; width: 100%; padding: 9px; background: var(--inset); border: 1px solid var(--line); border-radius: 10px; margin-top: 5px; }

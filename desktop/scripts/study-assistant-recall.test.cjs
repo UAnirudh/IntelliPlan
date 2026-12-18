@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount } = require('../src/study-assistant-recall.js');
+const { checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount } = require('../src/study-assistant-recall.js');
 
 test('due badges refresh across UTC midnight, after 15 minutes or after clock rollback', () => {
   const now = Date.UTC(2026, 10, 1);
@@ -342,4 +342,71 @@ test('retry cards respect the highlighted passage and retain saved or pending ca
   assert.equal(buildRetryCards([card], 'The height is perpendicular to the base.')[0], card);
   assert.equal(buildRetryCards([make()], text)[0].newExample, true);
   assert.deepEqual(buildRetryCards([card], text), []);
+});
+
+test('matches correct guess with extra spaces', () => {
+  const item = { kind: 'practice', title: '[Physics] _____ attracts objects.' };
+  const sentence = 'Gravity attracts objects.';
+  const guess = ' GRAVITY ';
+  assert.deepEqual(checkRecallWord(item, sentence, guess), { answer: 'Gravity', matched: true });
+});
+
+test('returns matched: false for incorrect guess', () => {
+  const item = { kind: 'practice', title: '[Physics] _____ attracts objects.' };
+  const sentence = 'Gravity attracts objects.';
+  const guess = 'friction';
+  assert.deepEqual(checkRecallWord(item, sentence, guess), { answer: 'Gravity', matched: false });
+});
+
+test('skips null guess', () => {
+  const item = { kind: 'practice', title: '[Physics] _____ attracts objects.' };
+  const sentence = 'Gravity attracts objects.';
+  const guess = null;
+  assert.deepEqual(checkRecallWord(item, sentence, guess), null);
+});
+
+test('skips changed title', () => {
+  const item = { kind: 'practice', title: '[Physics] _____ repels objects.' };
+  const sentence = 'Gravity attracts objects.';
+  const guess = 'Gravity';
+  assert.deepEqual(checkRecallWord(item, sentence, guess), null);
+});
+
+test('skips multiple masks', () => {
+  const item = { kind: 'practice', title: '[Biology] _____ and _____ are cells.' };
+  const sentence = 'Plant and animal are cells.';
+  const guess = 'Plant and animal';
+  assert.deepEqual(checkRecallWord(item, sentence, guess), null);
+});
+
+test('skips changed kind', () => {
+  const item = { kind: 'exam', title: '[Physics] _____ attracts objects.' };
+  const sentence = 'Gravity attracts objects.';
+  const guess = 'Gravity';
+  assert.deepEqual(checkRecallWord(item, sentence, guess), null);
+});
+
+test('skips multiple words as answer', () => {
+  const item = { kind: 'practice', title: '[Chemistry] _____ is a gas.' };
+  const sentence = 'Carbon dioxide is a gas.';
+  const guess = 'Carbon dioxide';
+  assert.deepEqual(checkRecallWord(item, sentence, guess), null);
+});
+
+test('handles Unicode and decomposed characters with NFKC', () => {
+  const item = { kind: 'practice', title: 'A _____.' };
+  const sentence = 'A résumé.';
+  const guess = 're\u0301sume\u0301';
+  assert.deepEqual(checkRecallWord(item, sentence, guess), { answer: 'résumé', matched: true });
+});
+
+test('checks final words and skips incomplete or ambiguous prompts', () => {
+  const check = (title, sentence, guess = 'apple') =>
+    checkRecallWord({ kind: 'practice', title }, sentence, guess);
+  assert.deepEqual(check('An _____', 'An apple'), { answer: 'apple', matched: true });
+  assert.equal(check('An _____', 'An apple', '   '), null);
+  assert.equal(check('An _____', 'An egg'), null);
+  assert.equal(check('A pine_____', 'A pineapple'), null);
+  assert.equal(check('An _____...', 'An apple...'), null);
+  assert.equal(check('An _____\u2026', 'An apple\u2026'), null);
 });
