@@ -134,3 +134,13 @@ def test_extra_time_on_a_day_with_none_uses_the_preferred_hour():
 def test_extra_time_is_never_in_the_past():
     late = datetime(2026, 3, 2, 22, 50)
     assert scheduler_engine.extend_windows([], TODAY, 90, "evening", now=late) == []
+
+
+def test_extra_study_time_uses_open_gaps_without_crossing_class_or_calendar():
+    day = TODAY + timedelta(days=1)
+    base = _windows(day)
+    busy = {day: [(20 * 60, 21 * 60), (22 * 60, 23 * 60)]}
+    out = scheduler_engine.extend_windows(
+        base, day, 120, "evening", now=NOW, commitments="Class Tue 14:00–15:00", busy_by_date=busy,
+    )
+    assert [(w.start.hour, w.end.hour) for w in out] == [(15, 20), (21, 22)]

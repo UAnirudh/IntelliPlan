@@ -4901,6 +4901,7 @@ def reflow_schedule(schedule_data, availability=None, commitments=None, dna=None
             if extra_by_day.get(day_date.isoformat()):
                 windows = scheduler_engine.extend_windows(
                     windows, day_date, extra_by_day[day_date.isoformat()], preferred_time,
+                    commitments=commitments, busy_by_date=busy_by_date,
                 )
             placed, spilled = scheduler_engine.place_day_blocks(
                 carry + blocks, windows, dna, preserve_order=True,
