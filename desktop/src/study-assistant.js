@@ -4,6 +4,7 @@ const { BrowserWindow, desktopCapturer, ipcMain, screen, session, systemPreferen
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { makeGoalReminder } = require('./study-goal-reminder');
 const { studyClock, studyCounters, studyTransition } = require('./study-clock');
 const { makeScreenObservation } = require('./screen-observation');
 const { makeStyleStore, makeLevelStore } = require('./screen-style-store');
@@ -65,7 +66,7 @@ function makeStudyAssistant({
   readTextSize = () => undefined, writeTextSize = () => false,
   readStyles = () => undefined, writeStyles = () => false,
   readLevels = () => undefined, writeLevels = () => false,
-  onScheduledStart = () => {},
+  onScheduledStart = () => {}, onStudyGoal = () => {},
   readProactive = () => undefined, writeProactive = () => false,
   canNotifyStudyOffer = () => false, notifyStudyOffer = () => undefined,
 }) {
@@ -84,6 +85,25 @@ function makeStudyAssistant({
   let preparedSessionId;
   let dismissScheduled;
   const barVisible = () => panel?.mode === 'bar' && !panel.window.isDestroyed() && panel.window.isVisible();
+  const goalReminder = makeGoalReminder({
+    read: readProactive,
+    verifyScope: async () => {
+      const target = origin();
+      const result = await api(activeContext, OFFER_ROUTE);
+      if (origin() === target && result.available === true) return result.scope;
+    },
+    notify: open => panel?.mode === 'panel' ? undefined : onStudyGoal(open),
+    open: async (id, valid) => {
+      const target = origin();
+      const latest = await api(activeContext, ACTIVE_API + '/current');
+      if (!valid() || origin() !== target || managed?.id !== id || !sameClock(latest.session) ||
+          managed.state !== 'running' || latest.session.planned_minutes !== managed.minutes ||
+          studyClock(latest.session).activeSeconds < managed.minutes * 60) return;
+      if (panel?.mode === 'panel') {
+        if (!panel.window.isDestroyed()) panel.window.focus();
+      } else show('panel', panel?.displayId);
+    },
+  });
   const proactive = makeStudyOffers({
     read: readProactive, write: writeProactive, barVisible,
     canNotify: canNotifyStudyOffer, notify: notifyStudyOffer,
@@ -406,6 +426,7 @@ function makeStudyAssistant({
   }
 
   function stopManaging() {
+    goalReminder.clear();
     clearInterval(clockTimer);
     managed = null;
     publishBarClock();
@@ -433,6 +454,8 @@ function makeStudyAssistant({
 
   function manage(row, now) {
     cancelSharedClock();
+    if (managed?.id !== row.id) goalReminder.clear();
+    else goalReminder.cancel();
     managed = studyClock(row, now);
     publishBarClock();
     clearInterval(clockTimer);
@@ -447,6 +470,7 @@ function makeStudyAssistant({
 
   function cancelScheduled() {
     accountGeneration++;
+    goalReminder.cancel();
     cancelSharedClock();
     if (!managed) publishBarClock();
     proactive.cancel();
@@ -547,6 +571,8 @@ function makeStudyAssistant({
         manage(result.session, now);
       } else if (!sameClock(result.session)) {
         stopManaging();
+      } else if (operation === 'pulse' && result.session.planned_minutes === clock.minutes) {
+        void goalReminder.check(clock, result.session.active_seconds, panel?.mode === 'panel');
       }
       return result.session?.title ? { view: activeView(result.session) } : { refresh: true };
     } finally {
@@ -1520,7 +1546,9 @@ function makeStudyAssistant({
 
   return { toggle, dismiss, handoff, releaseSession: stopManaging,
     hasManagedSession: () => Boolean(managed),
-    restoreBar, reposition, setBar, suspend, checkScheduled, cancelScheduled, cancelProactive: proactive.cancel };
+    restoreBar, reposition, setBar, suspend, checkScheduled, cancelScheduled,
+    cancelProactive() { proactive.cancel(); goalReminder.cancel(); },
+  };
 }
 
 module.exports = { makeStudyAssistant };

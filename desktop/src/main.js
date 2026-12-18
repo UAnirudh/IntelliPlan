@@ -72,6 +72,11 @@ const studyAssistant = makeStudyAssistant({
   openApp: showWindow,
   hideBar: () => setStudyBar(false),
   onScheduledStart: notifyScheduledStudyStart,
+  onStudyGoal: open => notifyStudySession(open, {
+    title: 'Study goal reached',
+    body: 'Your timer is still running. Open Plani to review what you learned or finish.',
+    silent: true,
+  }),
   readProactive: () => readSetting(OFFER_SETTING)?.[targetOrigin()],
   writeProactive: record => writeSetting(OFFER_SETTING, { ...readSetting(OFFER_SETTING), [targetOrigin()]: record }),
   canNotifyStudyOffer: () => Notification.isSupported(),
@@ -617,11 +622,15 @@ async function pollNext() {
 }
 
 function notifyScheduledStudyStart(openSession) {
-  if (!Notification.isSupported()) return;
-  const notification = new Notification({
+  return notifyStudySession(openSession, {
     title: 'Plani started a scheduled study session',
     body: 'Open Plani for study materials and timer controls.',
   });
+}
+
+function notifyStudySession(openSession, options) {
+  if (!Notification.isSupported()) return;
+  const notification = new Notification(options);
   notification.once('click', openSession);
   notification.show();
   return () => {

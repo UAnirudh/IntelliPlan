@@ -154,7 +154,7 @@ const server = http.createServer(async (req, res) => {
   if (req.url === '/api/active/scheduled-start' && req.method === 'POST') {
     if (studyOfferCandidate || process.argv.includes('--shared-clock-only') || process.argv.includes('--shared-panel-only')) return send(200, { started: false });
     active = { id: 823, state: 'running', title: courseSession ? 'Prepare for the midterm' : 'Synthetic automatic session' + (splitSession ? ' (part 2 of 3)' : ''),
-      active_seconds: process.argv.includes('--goal-review-only') ? 1500 : process.argv.includes('--bar-clock-only') ? 750 : 0,
+      active_seconds: process.argv.includes('--goal-reminder-only') ? 1490 : process.argv.includes('--goal-review-only') ? 1500 : process.argv.includes('--bar-clock-only') ? 750 : 0,
       planned_minutes: 25, due_date: splitSession ? '2026-12-18' : null,
       course: 'Synthetic Algebra' };
     return send(201, { started: true, session: active });
@@ -917,6 +917,8 @@ async function main() {
   const opened = [];
   let selectedTextSize;
   let scheduledClick;
+  const goalClicks = [];
+  let goalDismissed = false;
   let proactiveSetting;
   let styleRecords = {};
   let levelRecords = {};
@@ -938,6 +940,7 @@ async function main() {
       selectedTextSize = value;
       return true;
     },
+    onStudyGoal: open => { goalClicks.push(open); return () => { goalDismissed = true; }; },
     onScheduledStart: open => { scheduledClick = open; },
     readProactive: () => proactiveSetting,
     writeProactive: value => { proactiveSetting = value; return true; },
@@ -1622,6 +1625,26 @@ async function main() {
     assistant.suspend();
     tray.destroy();
     console.log('PASS compact bar displays saved companion time without taking over');
+    return;
+  }
+  if (process.argv.includes('--goal-reminder-only')) {
+    proactiveSetting = { mode: 'active', scope: studyOfferScope };
+    assistant.setBar(true);
+    const bar = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'bar');
+    await assistant.checkScheduled();
+    assert.equal(goalClicks.length, 0);
+    await pause(19500);
+    await until(() => goalClicks.length === 1, 'goal after heartbeat');
+    assert.equal(studyWrites.length, 1);
+    assert.equal(studyWrites[0].route, 'heartbeat');
+    await goalClicks[0]();
+    await until(() => shownControl(bar, 'review-goal'), 'goal review');
+    assert.equal(active.state, 'running');
+    assert.equal(received.length, 0);
+    assistant.suspend();
+    assert.equal(goalDismissed, true);
+    tray.destroy();
+    console.log('PASS verified goal reminder opens review with timer running');
     return;
   }
   if (process.argv.includes('--goal-review-only')) {

@@ -62,6 +62,12 @@ picker after the session starts. Plani suggests a unique course and title
 match. You choose whether to open its materials. Upcoming study offers in system
 notifications open the full Active Study view.
 
+With **Active** study offers, Plani can send one silent reminder when a
+desktop timer reaches its planned length while the panel is closed. The
+next successful timer update checks the goal. The reminder omits course
+and assignment names. Click it to return to the running session, then
+choose whether to review or finish. Gentle and Off skip these reminders.
+
 If you move a study block later the same day, Plani can remind you again
 at the new time once the cooldown ends (60 minutes for Gentle, 30 for
 Active). Changing the title alone keeps a dismissed reminder dismissed.
