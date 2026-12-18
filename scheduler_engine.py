@@ -296,8 +296,9 @@ def windows_for_date(
     now = now or datetime.now()
     floor_minute = 0
     if target == now.date():
+        midnight = datetime.combine(target, datetime.min.time())
         soonest = now + timedelta(minutes=15)
-        floor_minute = soonest.hour * 60 + (soonest.minute // 5) * 5
+        floor_minute = int((soonest - midnight).total_seconds() // 300) * 5
 
     windows: list[Window] = []
     for base in bases:

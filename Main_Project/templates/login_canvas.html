@@ -15,10 +15,26 @@
     <p class="login-error" role="status">Your school has not enabled IntelliPlan’s Canvas sign-in. You can still import due dates with a calendar link.</p>
     {% endif %}
 
+    <form class="login-form canvas-connect__section" id="canvasOauthForm" method="GET" action="/oauth/canvas">
+      <h2>Sync Canvas assignments and grades</h2>
+      <p>School sign-in gives IntelliPlan submission status and current grades when Canvas shares them. It can tell what still needs doing and what you’ve already turned in.</p>
+      {% if canvas_oauth_available %}
+      <div class="form-group">
+        <label class="form-label" for="canvasOauthBase">Canvas school address</label>
+        <input type="text" inputmode="url" id="canvasOauthBase" name="canvas_base" class="form-input"
+               placeholder="https://school.instructure.com" value="{{ request.args.get('canvas_base', '') }}" required>
+      </div>
+      <button type="submit" id="canvasOauthBtn" class="ip-action ip-action--primary">Continue with Canvas</button>
+      <p id="canvasOauthHint" role="status">Available when your school has approved IntelliPlan.</p>
+      {% else %}
+      <p>Ask your school’s Canvas admin to enable IntelliPlan’s sign-in. The calendar link below can import due dates in the meantime.</p>
+      {% endif %}
+    </form>
+
     {% if canvas_token_testing %}
     <form class="login-form" id="canvasTokenForm" method="POST" action="/login/canvas">
       <h2>Test with an access token</h2>
-      <p>Use your developer test account and sample coursework.</p>
+      <p>In your Canvas test account, open Account → Settings → Approved Integrations → New Access Token. Copy it here once, then connect.</p>
       <div class="form-group">
         <label class="form-label" for="canvasTestUrl">Canvas address</label>
         <input id="canvasTestUrl" type="text" name="canvas_url" class="form-input"
@@ -50,21 +66,6 @@
         <p id="canvasDemoResult" role="status" hidden></p>
       </div>
     </details>
-
-    <form class="login-form canvas-connect__section" id="canvasOauthForm" method="GET" action="/oauth/canvas">
-      <h2>Sign in through your school</h2>
-      {% if canvas_oauth_available %}
-      <div class="form-group">
-        <label class="form-label" for="canvasOauthBase">Canvas address</label>
-        <input type="url" id="canvasOauthBase" name="canvas_base" class="form-input"
-               placeholder="https://school.instructure.com" value="{{ request.args.get('canvas_base', '') }}" required>
-      </div>
-      <button type="submit" id="canvasOauthBtn" class="ip-action ip-action--primary">Continue with Canvas</button>
-      <p id="canvasOauthHint" role="status">Available when your school has approved IntelliPlan.</p>
-      {% else %}
-      <p>Ask your school’s Canvas admin to enable IntelliPlan’s sign-in. The calendar link below can import due dates in the meantime.</p>
-      {% endif %}
-    </form>
 
     <details class="canvas-connect__section">
       <summary>For Canvas admins</summary>
@@ -103,11 +104,32 @@
   const status = document.getElementById('canvasOauthHint');
   if (!input || !button) return;
   let timer;
+  function schoolAddress(value) {
+    if (!value) return '';
+    try {
+      const address = new URL(value.includes('://') ? value : 'https://' + value);
+      if (address.protocol === 'https:' && !address.username && !address.password && !address.port) {
+        return address.origin;
+      }
+    } catch (_) {}
+    return '';
+  }
+  input.form.addEventListener('submit', (event) => {
+    const base = schoolAddress(input.value.trim());
+    if (!base) {
+      event.preventDefault();
+      status.textContent = 'Enter your school’s Canvas web address.';
+      input.focus();
+      return;
+    }
+    input.value = base;
+  });
   async function checkSchool() {
     const address = input.value.trim();
-    if (!address || !input.validity.valid) return;
+    const base = schoolAddress(address);
+    if (!base) return;
     try {
-      const response = await fetch('/oauth/canvas/check?canvas_base=' + encodeURIComponent(address));
+      const response = await fetch('/oauth/canvas/check?canvas_base=' + encodeURIComponent(base));
       const school = await response.json();
       if (input.value.trim() !== address) return;
       status.textContent = school.available

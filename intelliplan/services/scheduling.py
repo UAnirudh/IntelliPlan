@@ -167,11 +167,17 @@ class StudentContext:
         # the fallback away from a slot but never marks that time unavailable.
         unchecked = recurring_unchecked_slot(self.outcome_rows, now.date())
         local_slots = []
+        first_hour = scheduler_engine.SLOT_WINDOWS['morning'][0]
+        last_hour = scheduler_engine.SLOT_WINDOWS['evening'][1]
         for row in self.session_rows:
             started = row.get("started_at")
             if not isinstance(started, datetime):
                 continue
             local = to_local(started, self.timezone_name, self.timezone_offset_minutes)
+            # Explicit availability can include early or late hours. An
+            # night session is outside the automatic study windows.
+            if not first_hour <= local.hour < last_hour:
+                continue
             slot = slot_for_hour(local.hour)
             if slot != unchecked:
                 local_slots.append({**row, "slot": slot})

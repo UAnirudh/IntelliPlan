@@ -9043,7 +9043,7 @@ def login_canvas():
                     creds = {"canvas_token": token, "canvas_url": canvas_url}
                     linked_accounts_repository().create_active(
                         current_user.id, profile_name, "canvas", creds)
-                    return redirect("/command-center")
+                    return redirect(url_for("onboarding") if session.get("onboarding_review_pending") else "/command-center")
                 elif test is not None:
                     error = "Invalid token or Canvas URL."
     return render_template(

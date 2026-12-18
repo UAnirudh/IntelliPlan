@@ -441,6 +441,17 @@
     box.hidden = !message;
   }
 
+  function recoverStart(error) {
+    if (error.session) return Promise.resolve({ session: error.session, recovered: true, concurrent: true });
+    if (error.status && error.status < 500) return Promise.reject(error);
+    // A dropped response can arrive after the server saved the session.
+    // Read the current session once before inviting the student to retry.
+    return api('/api/active/current').then(function (data) {
+      if (!data.session) throw error;
+      return Object.assign({ recovered: true }, data);
+    }, function () { throw error; });
+  }
+
   function adhocStart() {
     var start = $('ipaAdhocStart');
     if (start.disabled) return;
@@ -459,12 +470,15 @@
         planned_minutes: minutes,
         course: '',
         kind: 'study',
+        if_no_active: true
       }),
-    }).then(function (data) {
+    }).catch(recoverStart).then(function (data) {
       if (!data.session) throw new Error('No session came back.');
       var form = $('ipaAdhoc');
       if (form) form.hidden = true;
+      if (!data.concurrent) syncMediaPermission(data);
       resume(data.session);
+      if (data.recovered) status('Picked up your active session.');
     }).catch(function (err) {
       adhocError('Could not start that session: ' + err.message);
       if ($('ipaAssignmentSelect')) $('ipaAssignmentSelect').disabled = false;
@@ -565,14 +579,15 @@
       kind: plan.kind,
       difficulty: (plan.difficulty || 'medium').toLowerCase(),
       due_date: plan.due_date,
+      if_no_active: true,
       focus_enabled: $('ipaFocusToggle').checked
     };
     api('/api/active/start', {
       method: 'POST',
       body: JSON.stringify(startData)
-    }).then(function (data) {
+    }).catch(recoverStart).then(function (data) {
       if (!data.session) throw new Error('Could not start the session.');
-      syncMediaPermission(data);
+      if (!data.concurrent) syncMediaPermission(data);
       resume(data.session);
       if (String(data.session.task_id || '') === String(plan.task_id || '') && data.session.title === plan.title) {
         IPA.plan.assignment_url = plan.assignment_url;
@@ -582,15 +597,11 @@
         paintCanvasTools();
         paintInstructions();
       }
-      status('Session started.');
+      status(data.concurrent ? 'A study session is already in progress.'
+        : data.recovered ? 'Picked up your active session.' : 'Session started.');
     }).catch(function (err) {
-      if (reviewedBlock && err.status === 409) {
-        if (err.session) {
-          resume(err.session);
-          status('A study session is already in progress.');
-          return;
-        }
-        if (err.message === 'study_block_changed') return showChangedReview();
+      if (reviewedBlock && err.status === 409 && err.message === 'study_block_changed') {
+        return showChangedReview();
       }
       if ($('ipaAssignmentSelect')) $('ipaAssignmentSelect').disabled = false;
       status(err.message, true);
@@ -1095,17 +1106,18 @@
   function cameraOptions() {
     var select = $('ipaCameraSource');
     var value = select ? select.value : '';
-    if (value === 'network') return { source: 'network', url: $('ipaNetworkUrl').value.trim(),
+    var paperStudy = currentStudyMedium() === 'paper';
+    if (value === 'network') return { source: 'network', paperStudy: paperStudy, url: $('ipaNetworkUrl').value.trim(),
       username: $('ipaNetworkUser').value, password: $('ipaNetworkPassword').value };
-    if (value === 'phone') return { source: 'phone', onInvite: function (url) {
+    if (value === 'phone') return { source: 'phone', paperStudy: paperStudy, onInvite: function (url) {
       var wrap = $('ipaPhoneInvite');
       var input = $('ipaPhoneLink');
       if (input) input.value = url || '';
       if (wrap) wrap.hidden = !url;
       if (url && $('ipaCameraMenu')) $('ipaCameraMenu').open = true;
     } };
-    return value.indexOf('device:') === 0 ? { deviceId: value.slice(7) }
-      : { facingMode: value === 'rear' ? 'environment' : 'user' };
+    return value.indexOf('device:') === 0 ? { deviceId: value.slice(7), paperStudy: paperStudy }
+      : { facingMode: value === 'rear' ? 'environment' : 'user', paperStudy: paperStudy };
   }
 
   var cameraListGeneration = 0;
@@ -1216,14 +1228,10 @@
       summary: focus,
       onState: function (evt) {
         paintFocus(evt.state);
-        // The tracker's state is the enforcer's only input. "present" is
-        // the all-clear; anything else is the student not being here.
-        // Driving it from state rather than from onDistraction matters:
-        // onDistraction is rate-limited to one nudge every five minutes,
-        // which is right for a suggestion and useless for enforcement.
+        // Uncertain camera input must never start a focus penalty.
         if (IPA.enforcer) {
-          if (evt.state === 'present') IPA.enforcer.onReturn();
-          else IPA.enforcer.onAway();
+          if (evt.state === 'away' || evt.state === 'absent') IPA.enforcer.onAway();
+          else IPA.enforcer.onReturn();
         }
       },
       onBucket: function (bucket) {
@@ -1243,6 +1251,7 @@
       onFraming: paintFraming,
       onCameraStatus: function (info) {
         $('ipaFocusNote').textContent = info.message;
+        window.IPStudyTimelapse?.cameraChanged(info.ok && info.source === 'local' ? window.IPFocus.activeCamera()?.video : null);
         /* The toggle used to be forced back on whenever the camera failed,
            because cameraSupported() asked for an API that is almost never
            present — so a refusal left the switch on with nothing behind it.
@@ -1277,7 +1286,7 @@
         } else if (info.ok) {
           method.textContent = 'Using your study browser\'s on-device face detection. '
             + (info.source === 'phone' ? 'Video comes only from your paired phone; it is not recorded.'
-              : 'Frames are examined and discarded, never stored or sent.');
+              : 'Check-in frames are discarded. You can separately capture a timelapse on this device.');
           method.hidden = false;
         } else {
           method.hidden = true;
@@ -1321,6 +1330,7 @@
   }
 
   function stopTracker() {
+    window.IPStudyTimelapse?.cameraChanged(null);
     cameraPolicyGeneration += 1;
     // Always tear the enforcer down, even if the tracker is already gone —
     // an alarm that outlives the session it belongs to is the single worst
@@ -1519,7 +1529,7 @@
     video.hidden = false;
     if (note) {
       note.textContent = 'This is the picture being checked, on your device. '
-        + 'It is not recorded. A paired phone sends video only to this study browser.';
+        + 'Check-ins do not record video. A paired phone sends video only to this study browser.';
       note.hidden = false;
     }
     btn.textContent = 'Hide the camera view';

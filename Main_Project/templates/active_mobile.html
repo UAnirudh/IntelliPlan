@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/ip-enforce.css') }}?v={{ asset_v }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/study-camera.css') }}?v={{ asset_v }}">
 <script src="{{ url_for('static', filename='js/ip-enforce.js') }}?v={{ asset_v }}" defer></script>
+<script src="{{ url_for('static', filename='js/ip-study-timelapse.js') }}?v={{ asset_v }}" defer></script>
 <script src="{{ url_for('static', filename='js/ip-active.js') }}?v={{ asset_v }}" defer></script>
 <style>
 /* ═══════════════════════════════════════════════════════════════════
@@ -512,7 +513,7 @@
         {% if focus_requires_sign_in %}Camera check-ins stay off for guest sessions. Sign in before turning them on.
         {% else %}
         Summary counts reach your account. For a paired camera, encrypted connection details also pass through IntelliPlan temporarily.
-        Video is never recorded or uploaded to IntelliPlan; frames are
+        Timelapse frames stay in this tab until you download them. Video is never uploaded to IntelliPlan; frames are
         checked in your study browser and discarded. Camera frames are not sent to Groq or another AI provider. The counts record how many
         checks saw someone, how many didn't. No images, no face data.
         {% endif %}
@@ -551,6 +552,8 @@
 
     <div class="ipa-learned" id="ipaLearned" hidden></div>
   </section>
+
+  {% if focus_allowed %}{% include "partials/study_timelapse.html" %}{% endif %}
 
   <section class="ipa-upnext" id="ipaUpNext" hidden>
     <h2>After this</h2>

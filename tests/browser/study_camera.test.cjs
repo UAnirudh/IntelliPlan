@@ -274,3 +274,17 @@ test('a late paired stream cannot revive a stopped monitor', async () => {
   assert.equal(late.track.stopped, true);
   assert.ok(stopped > 0);
 });
+
+test('paper study accepts a face to the side and does not treat uncertainty as absence', async () => {
+  const h = harness();
+  const camera = new h.api.CameraMonitor();
+  await camera.start({ paperStudy: true });
+  const sample = camera._classify({ boundingBox: {
+    x: 0, y: 0, width: camera.canvas.width / 4, height: camera.canvas.height / 2,
+  } });
+  assert.equal(sample.state, 'present');
+  const tracker = h.tracker();
+  tracker.camera = camera;
+  assert.equal(tracker._fuse({ state: 'away', confidence: 0.55 }, { state: 'unknown', confidence: 0 }).state, 'unknown');
+  camera.stop();
+});
