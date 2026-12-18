@@ -57,10 +57,14 @@ draft** to keep working. Escape dismisses the warning without leaving Agenda.
 With study offers enabled, the compact bar counts down to the next session
 in minutes and shows **Study now** at the scheduled start. Click it to
 review the exact upcoming block in Plani. Start or reschedule it there.
-Select **Find Canvas assignments when I start** to open the assignment
-picker after the session starts. Plani suggests a unique course and title
-match. You choose whether to open its materials. Upcoming study offers in system
-notifications open the full Active Study view.
+In a reminder or an Agenda review, select **Find Canvas assignments when I
+start** to see materials after the selected session starts. This choice
+applies to one start. If another session is already running, Plani leaves
+it alone and skips the lookup. You can open a matching reading, start a
+quick quiz or browse all assignments. When the title is ambiguous, choose
+a deadline. When no title matches, Plani suggests upcoming work from
+the same course if available. Your unsent question stays in the composer.
+Upcoming study offers in system notifications open the full Active Study view.
 
 With **Active** study offers, Plani can send one silent reminder when a
 desktop timer reaches its planned length while the panel is closed. The
@@ -427,6 +431,10 @@ Run the focused Electron checks from this directory with synthetic data:
 ```bash
 npm run test:assistant -- --study-offers-only
 npm run test:assistant -- --due-recovery-only
+npm run test:assistant -- --agenda-canvas-only
+npm run test:assistant -- --agenda-canvas-conflict-only
+npm run test:assistant -- --offer-course-only
+npm run test:assistant -- --offer-deadline-only
 npm run test:assistant -- --scheduled-materials-retry-only
 npm run test:assistant -- --scheduled-materials-denied-only
 npm run test:assistant -- --scheduled-materials-limited-only

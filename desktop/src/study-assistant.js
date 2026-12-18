@@ -628,7 +628,7 @@ function makeStudyAssistant({
       return { refresh: true, error: 'Refresh the plan to check whether the session started.' };
     }
     manage(result.session);
-    return { view: activeView(result.session), notice: 'Study session started.' };
+    return { started: true, view: activeView(result.session), notice: 'Study session started.' };
   }
 
   // A background read must not replace the Start offer or take timer ownership.

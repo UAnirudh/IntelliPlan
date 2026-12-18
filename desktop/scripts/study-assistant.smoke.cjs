@@ -25,6 +25,10 @@ const reminderReads = [];
 const agendaReads = [];
 const moveRequests = [];
 const assignmentReads = [];
+const agendaConflict = process.argv.includes('--agenda-canvas-conflict-only');
+const agendaCanvas = agendaConflict || process.argv.includes('--agenda-canvas-only');
+const offerCourse = process.argv.includes('--offer-course-only');
+const offerDeadline = process.argv.includes('--offer-deadline-only');
 const limitedSession = process.argv.includes('--scheduled-materials-limited-only');
 const deniedSession = limitedSession || process.argv.includes('--scheduled-materials-denied-only');
 const retrySession = deniedSession || process.argv.includes('--scheduled-materials-retry-only');
@@ -256,7 +260,13 @@ const server = http.createServer(async (req, res) => {
       { id: '823', course_id: '413', title: 'Synthetic <b>geometry</b>', course: 'Synthetic math',
         due_date: '2026-12-12', private_field: 'ignored' },
       { id: 'malformed', course_id: '413', title: 'Malformed assignment' },
-      ...(process.argv.includes('--study-offers-only') ? [
+      ...(offerCourse ? [
+        { id: '27', course_id: '98', title: 'Practice exam', course: selectedStudy.course, due_date: '2099-12-08' },
+        { id: '25', course_id: '98', title: 'Vectors', course: selectedStudy.course, due_date: '2099-12-07' },
+      ] : offerDeadline ? [
+        { id: '25', course_id: '98', title: selectedStudy.title, course: selectedStudy.course, due_date: '2099-12-07' },
+        { id: '26', course_id: '98', title: selectedStudy.title, course: selectedStudy.course, due_date: '2099-12-09' },
+      ] : agendaCanvas || process.argv.includes('--study-offers-only') ? [
         { id: '25', course_id: '98', title: selectedStudy.title, course: selectedStudy.course },
       ] : []),
       ...(process.argv.some(flag => flag.startsWith('--scheduled-materials')) ? [
@@ -320,7 +330,7 @@ const server = http.createServer(async (req, res) => {
       title: 'Triangle area and height',
       supports_course_labels: true,
       ...(!splitSession ? { supports_card_review: true } : {}),
-      content: (splitSession || courseQuiz || deadlineQuiz || process.argv.includes('--scheduled-materials-quiz-only') ?
+      content: (offerCourse || splitSession || courseQuiz || deadlineQuiz || process.argv.includes('--scheduled-materials-quiz-only') ?
         'A triangle is a polygon with three sides. ' : '') + 'Assignment directions: Draw a triangle and label its base.\n\nGeometry guide: The height is perpendicular to the base.\n\nCompare <b>two triangles</b> with the same area.' +
         (splitSession ? ' A wall can be perpendicular to a flat base.' : ''),
       skipped_count: 1,
@@ -954,8 +964,48 @@ async function main() {
     readProactive: () => proactiveSetting,
     writeProactive: value => { proactiveSetting = value; return true; },
   });
+  if (agendaCanvas) {
+    active = null;
+    agendaState = 'ready';
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+    await until(() => shownControl(panel, 'show-agenda'), 'agenda ready');
+    await setQuestion(panel, 'Keep my draft');
+    await click(panel, '#show-agenda');
+    await until(() => shownControl(panel, 'agenda-items'), 'items');
+    await click(panel, '.agenda-review');
+    await until(() => shownControl(panel, 'offer-materials'), 'materials option');
+    const isChecked = await script(panel, 'document.querySelector("#offer-canvas").checked');
+    assert.equal(isChecked, false);
+    await click(panel, '#offer-canvas');
+    assert.deepEqual(assignmentReads, []);
+    concurrentStart = agendaConflict;
+    await click(panel, '#start-reviewed-study');
+    if (agendaConflict) {
+      await until(async () => (await readText(panel, '#session-title')) === 'Synthetic concurrent session' &&
+        await shownControl(panel, 'agenda-items'), 'existing session');
+      assert.equal(assistant.hasManagedSession(), false);
+      assert.deepEqual(assignmentReads, []);
+      assert.equal(await shownControl(panel, 'assignment-picker'), false);
+      assistant.suspend();
+      tray.destroy();
+      console.log('PASS no Canvas lookup for concurrent start');
+      return;
+    }
+    await until(() => shownControl(panel, 'assignment-match'), 'match');
+    const matchTitle = await readText(panel, '#assignment-match-title');
+    assert.equal(matchTitle, selectedStudy.title);
+    await click(panel, '#cancel-assignment');
+    const currentDraft = await script(panel, 'document.querySelector("#question").value');
+    assert.equal(currentDraft, 'Keep my draft');
+    assert.deepEqual(assignmentReads, ['GET']);
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS agenda Canvas');
+    return;
+  }
   const earlyOffer = process.argv.includes('--early-offer-only');
-  if (earlyOffer || process.argv.includes('--study-offers-only') || process.argv.includes('--stale-offer-only')) {
+  if (offerDeadline || offerCourse || earlyOffer || process.argv.includes('--study-offers-only') || process.argv.includes('--stale-offer-only')) {
     active = null;
     supportsReviewedMove = supportsReviewedReschedule = true;
     agendaState = 'ready';
@@ -1035,8 +1085,23 @@ async function main() {
     assert.equal(studyWrites[0].body.reviewed_block.revision, agendaRevision);
 
     await until(() => shownControl(bar, 'tutor-panel'), 'tutor ready');
-    await until(() => shownControl(bar, 'assignment-match'), 'Canvas match offered');
-    assert.equal(await readText(bar, '#assignment-match-title'), selectedStudy.title);
+    if (offerCourse) {
+      await until(() => shownControl(bar, 'course-options'), 'course suggestions');
+      assert.deepEqual(await script(bar, 'Array.from(document.querySelectorAll("#course-options strong"), el => el.textContent)'), ['Vectors', 'Practice exam']);
+      assert.equal(await script(bar, '!document.querySelector("#course-options input:checked") && $("quiz-deadline").disabled'), true);
+      await captureForReview(bar, 'offer-course.png');
+      await click(bar, '#course-options input');
+      await click(bar, '#quiz-deadline');
+      await until(() => shownControl(bar, 'drill'), 'course quiz');
+    } else if (offerDeadline) {
+      await until(() => shownControl(bar, 'deadline-choice'), 'choose deadline');
+      assert.equal(await script(bar, '$("deadline-choice").options.length === 3 && $("read-deadline").disabled'), true);
+      await click(bar, '#browse-assignments');
+      assert.equal(await shownControl(bar, 'assignment-options'), true);
+    } else {
+      await until(() => shownControl(bar, 'assignment-match'), 'Canvas match offered');
+      assert.equal(await readText(bar, '#assignment-match-title'), selectedStudy.title);
+    }
     assert.deepEqual(assignmentReads, ['GET']);
     assert.equal(await readText(bar, '#session-title'), selectedStudy.title);
     assert.equal(studyWrites.length, 1);
