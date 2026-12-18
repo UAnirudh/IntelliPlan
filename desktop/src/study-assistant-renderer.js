@@ -259,7 +259,7 @@ function renderCourseOptions(choices) {
     label.appendChild(title);
 
     const due = document.createElement('small');
-    due.textContent = choice.due;
+    due.textContent = (choice.topicMatch ? 'Related topic · ' : '') + choice.due;
     label.appendChild(due);
 
     input.addEventListener('change', updateControls);
@@ -284,7 +284,8 @@ function showDeadlinePicker(choices, courseChoices = []) {
   $('quiz-deadline').disabled = $('read-deadline').disabled = true;
   if (picker.hidden) return;
   if (select.hidden) {
-    $('deadline-label').textContent = 'Coming up in this course';
+    $('deadline-label').textContent = courseChoices.some(choice => choice.topicMatch)
+      ? 'Suggested for this session' : 'Coming up in this course';
     return;
   }
   $('deadline-label').textContent = choices.length + ' Canvas assignments share this title';
@@ -299,8 +300,8 @@ function fillAssignmentOptions(select, assignments, sessionView, targetId) {
   const currentSelection = sessionView?.kind === 'next' ? 'Matches your next block' : 'Matches your session';
 
   const { matches, others, match, part, byDate, choices, courseChoices } =
-    groupCanvasAssignments(assignments, sessionView, targetId ? new Date().toISOString().slice(0, 10) : null);
-  showDeadlinePicker(targetId ? choices : [], courseChoices);
+    groupCanvasAssignments(assignments, sessionView, new Date().toISOString().slice(0, 10));
+  showDeadlinePicker(targetId ? choices : [], targetId ? courseChoices : []);
   assignmentMatch = match;
   $('assignment-match-title').textContent = match?.title || '';
   const due = byDate ? 'Due ' + new Date(match.dueDate).toLocaleDateString(undefined, {

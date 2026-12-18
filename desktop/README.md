@@ -97,8 +97,10 @@ you reopen the overlay. It rechecks the account, setting and running timer.
 Access denials and rate limits stop automatic lookups for that session.
 
 If the title has no match, Plani lists up to three assignments from the
-same course due today or later (UTC), nearest first. Entries with the
-same title and due date are omitted. Choose an assignment before opening
+same course due today or later (UTC). **Related topic** suggestions come
+first when titles share two topic words or one distinctive long word.
+Plani compares titles on this device and breaks ties by deadline.
+Entries with the same title and due date are omitted. Choose an assignment before opening
 its materials or starting a quiz. **Choose another** opens the full list.
 
 If multiple assignments match and Plani cannot identify a single one,

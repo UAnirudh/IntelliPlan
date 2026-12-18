@@ -136,3 +136,69 @@ test('only a running course without a title match gets alternatives', () => {
   assert.deepEqual(group(rows, { ...session, kind: 'paused' }, base.dueDate).courseChoices, []);
   assert.deepEqual(group([...rows, base, base], session, base.dueDate).courseChoices, []);
 });
+
+test('A related assignment outside the nearest three comes first', () => {
+  const session = { kind: 'running', course: 'Biology', title: 'Review cell division' };
+  const items = [
+    { title: 'Photosynthesis lab', course: 'Biology', dueDate: '2027-01-02', selection: 'a' },
+    { title: 'Cell division lab', course: 'Biology', dueDate: '2027-01-10', selection: 'b' },
+    { title: 'Mitosis notes', course: 'Biology', dueDate: '2027-01-03', selection: 'c' },
+    { title: 'Generic task', course: 'Biology', dueDate: '2027-01-04', selection: 'd' }
+  ];
+
+  const topThree = group(items, session, '2027-01-01').courseChoices;
+
+  assert.strictEqual(topThree[0].selection, 'b', 'Cell division lab should be first');
+  assert.strictEqual(topThree[0].topicMatch, true);
+});
+
+test('Two shared terms preserve deadline order on ties', () => {
+  const session = { kind: 'running', course: 'Biology', title: 'Review cell division' };
+  const items = [
+    { title: 'Cell division study', course: 'Biology', dueDate: '2027-01-02', selection: 'a' },
+    { title: 'Cell division notes', course: 'Biology', dueDate: '2027-01-03', selection: 'b' },
+    { title: 'Unrelated task', course: 'Biology', dueDate: '2027-01-04', selection: 'c' }
+  ];
+
+  const topThree = group(items, session, '2027-01-01').courseChoices;
+
+  assert.strictEqual(topThree[0].selection, 'a');
+  assert.strictEqual(topThree[1].selection, 'b');
+  assert.strictEqual(topThree[0].topicMatch, true);
+  assert.strictEqual(topThree[1].topicMatch, true);
+});
+
+test('Generic session labels do not suggest a topic', () => {
+  const session = { kind: 'running', course: 'Biology', title: 'Review' };
+  const items = [
+    { title: 'Cell division', course: 'Biology', dueDate: '2027-01-02', selection: 'a' }
+  ];
+
+  const results = group(items, session, '2027-01-01').courseChoices;
+  assert.strictEqual(results[0].topicMatch, false);
+});
+
+test('a distinctive word reorders the picker without selecting an assignment', () => {
+  const session = { kind: 'next', course: 'Biology', title: 'Review Photosynthesis' };
+  const date = '2027-01-01';
+
+  const rows = [
+    { title: 'Cell theory', course: 'Biology', dueDate: '2027-01-05', selection: 'a' },
+    { title: 'Photosynthesis lab', course: 'Biology', dueDate: '2027-01-06', selection: 'b' }
+  ];
+  const result = group(rows, session, date);
+  assert.equal(result.matches[0].title, 'Photosynthesis lab');
+  assert.equal(result.matches[1].title, 'Cell theory');
+  assert.equal(result.match, null);
+  assert.deepEqual(result.courseChoices, []);
+
+  const active = { ...session, kind: 'running' };
+  const mixed = [...rows,
+    { ...rows[1], course: 'Chemistry', selection: 'c' },
+    { ...rows[1], dueDate: '2020-01-01', selection: 'd' },
+  ];
+  assert.deepEqual(group(mixed, active, date).courseChoices.map(x => [x.selection, x.topicMatch]),
+    [['b', true], ['a', false]]);
+  const repeated = [...rows, { ...rows[1], title: 'Photosynthesis basics', selection: 'e' }];
+  assert.deepEqual(group(repeated, active, date).courseChoices.map(x => x.topicMatch), [false, false, false]);
+});
