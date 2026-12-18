@@ -1268,6 +1268,8 @@ def test_all_day_dates_are_reviewed_and_sent_with_exclusive_end(browser_page, pr
     assert page.locator("[name=lastDay]").input_value() == "2026-12-03"
     assert page.locator("#eventShorter").inner_text() == '1 day shorter'
     assert page.locator("#eventLonger").inner_text() == '1 day longer'
+    assert page.locator("#eventMoveEarlier").is_hidden()
+    assert page.locator("#eventMoveLater").is_hidden()
     page.locator("#eventEditorReview").click()
     page.locator("#eventShorter").click()
     assert page.locator("#eventEditorSave").is_hidden()
@@ -1489,3 +1491,61 @@ def test_quick_lengthen_requires_review(browser_page):
     page.locator('#eventEditorSave').click()
     page.locator('#eventEditorStatus').get_by_text('Event updated.').wait_for()
     assert calls[0]['end'] == '2026-12-02T15:15:00-08:00'
+
+
+def test_quick_minute_shifts_require_review(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    assert page.locator("#eventShorter").inner_text() == '15 minutes shorter'
+    assert page.locator("#eventLonger").inner_text() == '15 minutes longer'
+    page.locator("#eventEditorReview").click()
+    page.locator("#eventMoveEarlier").click()
+    assert page.locator("[name=start]").input_value() == "2026-12-02T13:45"
+    assert page.locator("[name=end]").input_value() == "2026-12-02T14:45"
+    assert page.locator("#eventEditorSave").is_hidden()
+    page.locator("#eventMoveLater").click()
+    page.locator("#eventMoveLater").click()
+    page.locator("#eventShorter").click()
+    assert page.locator("[name=start]").input_value() == "2026-12-02T14:15"
+    assert page.locator("[name=end]").input_value() == "2026-12-02T15:00"
+    assert not calls
+    page.locator("#eventEditorReview").click()
+    page.locator("#eventEditorSave").click()
+    page.locator("#eventEditorStatus").get_by_text("Event updated.").wait_for()
+    assert calls[0]["start"] == "2026-12-02T14:15:00-08:00"
+    assert calls[0]["end"] == "2026-12-02T15:00:00-08:00"
+
+
+def test_quick_move_later_then_earlier_shifts_endpoints(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("[name=start]").fill("2026-12-31T23:50")
+    page.locator("[name=end]").fill("2027-01-01T00:35")
+    page.locator("#eventMoveLater").click()
+    assert page.locator("[name=start]").input_value() == "2027-01-01T00:05"
+    assert page.locator("[name=end]").input_value() == "2027-01-01T00:50"
+    page.locator("#eventMoveEarlier").click()
+    assert page.locator("[name=start]").input_value() == "2026-12-31T23:50"
+    assert page.locator("[name=end]").input_value() == "2027-01-01T00:35"
+    assert not calls
+
+
+def test_quick_move_rejects_ambiguous_dst_time_in_la(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+    page.locator("[name=start]").fill("2026-11-01T00:50")
+    page.locator("[name=end]").fill("2026-11-01T02:45")
+    page.locator("#eventMoveLater").click()
+    assert "occurs twice" in page.locator("#eventEditorStatus").inner_text()
+    assert page.locator("[name=start]").input_value() == "2026-11-01T00:50"
+    assert page.locator("[name=end]").input_value() == "2026-11-01T02:45"
+    assert not calls

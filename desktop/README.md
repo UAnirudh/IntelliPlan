@@ -46,6 +46,10 @@ search on the following date with the full requested length and original
 search time. If that search fails, the shorter draft remains editable.
 Review it again before saving.
 For a busy slot, **Find event to edit** opens the connected calendar editor.
+For editable timed Google and Outlook events, **15 minutes earlier** and
+**15 minutes later** shift both ends together. Shorten or extend the
+event separately, then review the proposed time before saving. For
+recurring events these adjustments apply to the selected occurrence.
 Opening that editor or Planner closes the overlay. If you have an unsent
 question, recording, screenshot or selected assignment, choose **Return to
 draft** to keep working. Escape dismisses the warning without leaving Agenda.

@@ -60,6 +60,8 @@
   const seriesDaysPreview = document.getElementById('eventSeriesDaysPreview');
   const timedFields = document.getElementById('eventEditorTimedFields');
   const allDayFields = document.getElementById('eventEditorAllDayFields');
+  const moveEarlier = document.getElementById('eventMoveEarlier');
+  const moveLater = document.getElementById('eventMoveLater');
   const earlier = document.getElementById('eventEarlier');
   const later = document.getElementById('eventLater');
   const shorter = document.getElementById('eventShorter');
@@ -167,6 +169,8 @@
     const isAllDay = editable && !!selected().all_day;
     fields.start.disabled = fields.end.disabled = value || !editable || isAllDay;
     fields.firstDay.disabled = fields.lastDay.disabled = value || !isAllDay;
+    moveEarlier.hidden = moveLater.hidden = !editable || isAllDay;
+    moveEarlier.disabled = moveLater.disabled = value || !editable || isAllDay;
     earlier.disabled = later.disabled = shorter.disabled = longer.disabled = value || !editable;
     shorter.textContent = isAllDay ? '1 day shorter' : '15 minutes shorter';
     longer.textContent = isAllDay ? '1 day longer' : '15 minutes longer';
@@ -576,10 +580,11 @@
     const { provider, account: identity, calendar } = busyWindow ? item : activeCalendar();
     return { provider, account: identity, calendar, event: item.id, version: item.version, tz: zone };
   }
-  function quickAdjust(days, minutes) {
+  function quickAdjust(days, minutes, shiftMinutes = 0) {
     if (busy || !canReview()) return;
     try {
       if (selected().all_day) {
+        if (shiftMinutes !== 0) return;
         const first = shiftDate(fields.firstDay.value, days);
         const last = shiftDate(fields.lastDay.value, days + Math.sign(minutes));
         if (last < first) throw new Error('An all-day event must be at least one day.');
@@ -591,8 +596,11 @@
         const end = new Date(offsetTime(fields.end.value));
         const duration = end - start;
         if (duration <= 0) throw new Error('Choose an end time after the start.');
-        const nextStartValue = days ? shiftDate(fields.start.value.slice(0, 10), days) + fields.start.value.slice(10) : fields.start.value;
-        const nextStart = new Date(offsetTime(nextStartValue));
+        const base = days ? new Date(offsetTime(shiftDate(fields.start.value.slice(0, 10), days) +
+          fields.start.value.slice(10))) : start;
+        const nextStart = new Date(base.getTime() + shiftMinutes * 60000);
+        const nextStartValue = localValue(nextStart);
+        if (new Date(offsetTime(nextStartValue)).getTime() !== nextStart.getTime()) throw new Error('Choose an unambiguous start time.');
         const nextEnd = new Date(nextStart.getTime() + duration + minutes * 60000);
         if (nextEnd <= nextStart) throw new Error('The event must be longer than 15 minutes to shorten it.');
         const nextEndValue = localValue(nextEnd);
@@ -609,6 +617,8 @@
   later.addEventListener('click', () => quickAdjust(1, 0));
   shorter.addEventListener('click', () => quickAdjust(0, -15));
   longer.addEventListener('click', () => quickAdjust(0, 15));
+  moveEarlier.addEventListener('click', () => quickAdjust(0, 0, -15));
+  moveLater.addEventListener('click', () => quickAdjust(0, 0, 15));
   restore.addEventListener('click', () => {
     if (busy || !canReview()) return;
     fillEventFields(selected());
