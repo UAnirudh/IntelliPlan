@@ -1581,6 +1581,28 @@ async function main() {
     })()`);
 
     if (process.argv.includes('--earlier-opening')) {
+      await script(panel, `
+        $("move-phrase").value = "next day at 5pm for 30 minutes";
+        $("move-phrase").dispatchEvent(new Event("input"));
+      `);
+      await click(panel, '#apply-phrase');
+
+      // Assertions for updated values
+      assert.equal(await script(panel, '$("study-move-time").value'), '17:00');
+      assert.equal(await script(panel, '$("study-move-date").value'), '2026-12-07');
+      assert.equal(await script(panel, '$("study-move-duration").value'), '30');
+      assert.equal(moveRequests.length, 0);
+
+      // Restore via "at 2pm for 15 min"
+      await script(panel, `
+        $("move-phrase").value = "at 2pm for 15 min";
+        $("move-phrase").dispatchEvent(new Event("input"));
+      `);
+      await click(panel, '#apply-phrase');
+      await click(panel, '#move-previous');
+
+      // Assert original date restored
+      assert.equal(await script(panel, '$("study-move-date").value'), '2026-12-06');
       moveOutcome = 'both-full';
       await click(panel, '#find-earlier');
       await until(async () => (await readText(panel, '#study-move-status')).includes('No opening'), 'blocked');

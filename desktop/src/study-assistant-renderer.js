@@ -360,11 +360,11 @@ const moveFields = {
   previous: 'date', next: 'date', earlier: 'time', later: 'time', shorter: 'duration', longer: 'duration',
 };
 
-function moveShortcut(action) {
+function moveShortcut(action, parse = studyMoveShortcut) {
   if (!reviewSelection || sessionBusy) return null;
   const date = $('study-move-date');
   const extended = reviewSelection.canChangeDateDuration;
-  return studyMoveShortcut(action, {
+  return parse(action, {
     date: date.value, time: $('study-move-time').value,
     minutes: extended ? Number($('study-move-duration').value) : reviewSelection.minutes,
   }, { extended, minDate: date.min, maxDate: date.max });
@@ -378,7 +378,7 @@ function updateStudyControls() {
   for (const id of ['refresh-session', 'retry-session', 'start-study', 'open-active', 'pause-study',
     'finish-study', 'complete-study', 'end-study', 'cancel-finish', 'study-sign-in', 'open-study-planner',
     'start-reviewed-study', 'open-reviewed-study', 'cancel-study-review', 'begin-study-move', 'quick-study-opening',
-    'study-move-time', 'cancel-study-move']) {
+    'study-move-time', 'move-phrase', 'cancel-study-move']) {
     $(id).disabled = sessionBusy;
   }
   const startTime = $('study-move-time');
@@ -400,7 +400,10 @@ function updateStudyControls() {
         (proposed ? ' to ' + proposed.minutes + ' minutes' : ' session'));
     }
   }
-  const invalid = sessionBusy || !startTime.validity.valid ||
+  const pendingPhrase = Boolean($('move-phrase').value.trim());
+  $('apply-phrase').disabled = sessionBusy || !pendingPhrase;
+  $('move-phrase').placeholder = extendedMove ? '5pm for 30 min or 15 min later' : '5pm or 15 min later';
+  const invalid = sessionBusy || pendingPhrase || !startTime.validity.valid ||
     (extendedMove && (!date.validity.valid || !duration.validity.valid));
   $('preview-study-move').disabled = invalid || !changed;
   $('find-study-opening').hidden = !reviewSelection?.canFindOpening || Boolean(fullNext);
@@ -1616,6 +1619,8 @@ function beginMove(event, findOpening) {
     $('study-move-duration').value = reviewSelection.minutes;
   }
   $('study-review-actions').hidden = true;
+  movePhrase.value = '';
+  movePhrase.setCustomValidity('');
   $('study-move').hidden = false;
   updateStudyControls();
   updateControls();
@@ -1642,6 +1647,45 @@ for (const [action, field] of Object.entries(moveFields)) {
     input.dispatchEvent(new Event('input'));
   });
 }
+const movePhrase = $('move-phrase');
+const applyPhraseBtn = $('apply-phrase');
+
+function applyMovePhrase(event) {
+  if (!event.isTrusted || sessionBusy || !reviewSelection || $('study-move').hidden) return;
+  const result = moveShortcut(movePhrase.value, parseStudyMove);
+  if (!result) {
+    movePhrase.setCustomValidity('Check the date and length, or try “15 min later”.');
+    movePhrase.reportValidity();
+    return;
+  }
+  const timeInput = $('study-move-time');
+  const dateInput = $('study-move-date');
+  const durationInput = $('study-move-duration');
+
+  timeInput.value = result.time;
+  if (reviewSelection.canChangeDateDuration) {
+    dateInput.value = result.date;
+    durationInput.value = result.minutes;
+  }
+
+  movePhrase.value = '';
+  movePhrase.dispatchEvent(new Event('input', { bubbles: true }));
+  timeInput.focus();
+}
+
+movePhrase.addEventListener('input', () => {
+  movePhrase.setCustomValidity('');
+  const timeInput = $('study-move-time');
+  timeInput.dispatchEvent(new Event('input', { bubbles: true }));
+});
+
+applyPhraseBtn.addEventListener('click', applyMovePhrase);
+movePhrase.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  event.preventDefault();
+  applyMovePhrase(event);
+});
+
 for (const id of ['study-move-time', 'study-move-date', 'study-move-duration']) {
   $(id).addEventListener('input', () => {
     if (reviewSelection) assistant.cancelMove(reviewSelection.token);

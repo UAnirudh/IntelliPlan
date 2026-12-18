@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { studyMoveShortcut: move } = require('../src/study-assistant-shortcuts');
+const { studyMoveShortcut: move, parseStudyMove } = require('../src/study-assistant-shortcuts');
 const draft = Object.freeze({ time: '15:00', minutes: 25, date: '2028-02-28' });
 const limits = { extended: true, minDate: '2028-02-01', maxDate: '2028-03-01' };
 
@@ -61,4 +61,111 @@ test('round trip and boundary consistency', () => {
   const moved = move('later', start, limits);
   assert.equal(moved.time, '12:15');
   assert.equal(move('earlier', moved, limits).time, '12:00');
+});
+
+test('parseStudyMove - Valid Inputs', () => {
+  const cases = [
+    {
+      input: ['30 min later', draft, limits],
+      expected: { date: '2028-02-28', time: '15:30', minutes: 25 }
+    },
+    {
+      input: ['15 minutes earlier', draft, limits],
+      expected: { date: '2028-02-28', time: '14:45', minutes: 25 }
+    },
+    {
+      input: ['10 min shorter', draft, limits],
+      expected: { date: '2028-02-28', time: '15:00', minutes: 15 }
+    },
+    {
+      input: ['20 minutes longer', draft, limits],
+      expected: { date: '2028-02-28', time: '15:00', minutes: 45 }
+    },
+    {
+      input: ['for 25 min', draft, limits],
+      expected: { date: '2028-02-28', time: '15:00', minutes: 25 }
+    },
+    {
+      input: ['at 5pm', draft, limits],
+      expected: { date: '2028-02-28', time: '17:00', minutes: 25 }
+    },
+    {
+      input: ['5:30 pm for 45 minutes', draft, limits],
+      expected: { date: '2028-02-28', time: '17:30', minutes: 45 }
+    },
+    {
+      input: ['17:30', draft, limits],
+      expected: { date: '2028-02-28', time: '17:30', minutes: 25 }
+    },
+    {
+      input: ['next day at 6pm for 30 min', draft, limits],
+      expected: { date: '2028-02-29', time: '18:00', minutes: 30 }
+    },
+    {
+      input: ['30 min later.', draft, limits], // Optional period
+      expected: { date: '2028-02-28', time: '15:30', minutes: 25 }
+    }
+  ];
+
+  for (const { input, expected } of cases) {
+    assert.deepEqual(parseStudyMove(...input), expected, `Failed on: ${input[0]}`);
+  }
+});
+
+test('parseStudyMove - Invalid Inputs and Constraints', () => {
+  const cases = [
+    {
+      input: ['at 5', draft, limits], // Ambiguous bare hour
+      expected: null
+    },
+    {
+      input: ['for 4 min', draft, limits], // Duration < 5
+      expected: null
+    },
+    {
+      input: ['for 301 min', draft, limits], // Duration > 300
+      expected: null
+    },
+    {
+      input: ['0 min later', draft, limits], // 0 offset
+      expected: null
+    },
+    {
+      input: ['at 23:00 for 120 min', draft, limits], // Crosses midnight
+      expected: null
+    },
+    {
+      input: ['at 23:00 for 60 min', draft, limits], // Ends exactly at midnight (OK)
+      expected: { date: '2028-02-28', time: '23:00', minutes: 60 }
+    },
+    {
+      input: ['at 2028-03-05', draft, limits], // Out of bounds date
+      expected: null
+    },
+    {
+      input: ['next day at 10:00', draft, { extended: false }], // Time-only mode rejects date commands
+      expected: null
+    },
+    {
+      input: ['invalid string', draft, limits],
+      expected: null
+    }
+  ];
+
+  for (const { input, expected } of cases) {
+    assert.deepEqual(parseStudyMove(...input), expected, `Failed on: ${input[0]}`);
+  }
+});
+
+test('quick changes handle noon and midnight and reject partial matches', () => {
+  assert.equal(parseStudyMove(' 12 AM. ', draft, limits).time, '00:00');
+  assert.equal(parseStudyMove('12pm', draft, limits).time, '12:00');
+  assert.equal(parseStudyMove('15 min later', draft, { extended: false }).time, '15:15');
+  for (const phrase of ['for 30 min', '5 min longer', 'next day', 'at 8pm for 30 minutes']) {
+    assert.equal(parseStudyMove(phrase, draft, { extended: false }), null);
+  }
+  for (const phrase of ['13pm', '0am', '5:70pm', 'do not move 30 min later', '5pm or 6pm', '']) {
+    assert.equal(parseStudyMove(phrase, draft, limits), null);
+  }
+  assert.equal(parseStudyMove('next day', { ...draft, date: limits.maxDate }, limits), null);
 });

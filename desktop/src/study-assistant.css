@@ -257,6 +257,10 @@ body:has(#study-move:not([hidden])) .session:has(#session-timer[hidden]):has(#st
   color: var(--accent);
 }
 
+.move-row.phrase-row { grid-template-columns: minmax(0, 1fr) 3.6rem; }
+.phrase-row #move-phrase { font-size: .9rem; }
+#move-phrase::placeholder { color: var(--muted); }
+
 @container (max-width: 24rem) {
   .move-row {
     grid-template-columns: minmax(0, 1fr) 3.6rem 3.6rem;
@@ -267,6 +271,8 @@ body:has(#study-move:not([hidden])) .session:has(#session-timer[hidden]):has(#st
 }
 
 @container (max-width: 19rem) {
+  .phrase-row #move-phrase { grid-row: 1; }
+  .phrase-row button { grid-column: 1 / -1; }
   .move-row label { grid-column: 1; }
   .move-row input { grid-column: 1 / -1; grid-row: 2; }
 }
