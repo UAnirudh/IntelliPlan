@@ -226,12 +226,12 @@ permission checks and display captures do not get this option. In this mode
 the overlay hides sharing controls and leaves the question draft empty.
 **Review equation area** on a study tip opens an adjustable crop.
 
-For a printed two-step equation like **3x + 12 = 27**, choose **Read equation
+For a printed equation like **3x + 12 = 27** or **5x + 3 = 2x + 15**, choose **Read equation
 on device**. Windows tries to recognize just the crop in memory. If it
-cannot recognize a small crop, Plani retries once at twice the size
-using the same image. Check the
+cannot recognize a small crop, Plani retries at twice the size. For dark
+print on white, it can also narrow wide spaces in a temporary copy. Check the
 numbers and signs, or type the equation if recognition misses it. Choose
-**Guide me** to work through both operations and check your solution.
+**Guide me** to work through the operations and check your solution.
 After solving it, choose **Try a similar problem** to find x independently.
 Practice changes the solution while keeping the coefficient, operation and
 reduced denominator. For example, after solving **6x + 2 = 6**, you get
@@ -241,8 +241,11 @@ stays on this device and leaves the original screen crop and cloud draft intact.
 Enter a fraction like **4/6** or an exact decimal for the final answer. Plani
 shows the reduced fraction and checks it by substitution. Rounded answers
 such as **0.666667** for two thirds get a hint.
-The equation needs a positive integer coefficient from 2 to 99 and
-a nonzero integer offset up to 999 in magnitude. The local coach does not
+With x on one side, the coefficient must be 2 to 99. With x on both sides,
+use different positive whole-number coefficients up to 99. A plain x counts
+as 1. Each variable term needs a nonzero integer offset up to 999 in
+magnitude. Plani first helps you collect x terms, then checks your answer
+in the original equation. The local coach does not
 send a frame or use cloud sharing. Clearing or expiring the crop clears the steps.
 
 With sharing enabled, **Send question and selected area** includes the same

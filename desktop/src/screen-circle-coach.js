@@ -35,15 +35,87 @@ function makeCircleCoach(text) {
   const regex = /^(?<a_val>[1-9]\d?)\s*x\s*(?<op>[+-])\s*(?<b_val>[1-9]\d{0,2})\s*=\s*(?<c_val>-?\d{1,4})$/i;
   const match = text.match(regex);
 
-  if (!match) return null;
+  if (!match) return makeBothSidesCoach(text);
 
   const a = parseInt(match.groups.a_val);
   const op = match.groups.op;
   const b = parseInt(match.groups.b_val);
   const c = parseInt(match.groups.c_val);
 
+  return a < 2 ? null : makeLinearCoach(a, op, b, c);
+}
+
+function makeBothSidesCoach(text) {
+  const sides = text.split('=');
+  if (sides.length !== 2) return null;
+  const parseSide = str => {
+    const match = str.trim().match(/^([1-9]\d?)?\s*x\s*([+-])\s*([1-9]\d{0,2})$/i);
+    return match && { coeff: Number(match[1] || 1), offset: Number(match[2] + match[3]) };
+  };
+  const left = parseSide(sides[0]);
+  const right = parseSide(sides[1]);
+  if (!left || !right || left.coeff === right.coeff) return null;
+
+  let high, low;
+  if (left.coeff > right.coeff) {
+    high = left;
+    low = right;
+  } else {
+    high = right;
+    low = left;
+  }
+
+  const diff = high.coeff - low.coeff;
+  const inner = makeLinearCoach(diff, high.offset > 0 ? '+' : '-', Math.abs(high.offset), low.offset);
+  const format = (side, variable) => (side.coeff === 1 ? '' : side.coeff) + variable +
+    (side.offset > 0 ? ' + ' : ' - ') + Math.abs(side.offset);
+
+  function verified(result) {
+    if (!result.done) return result;
+    const x = coachFraction(low.offset - high.offset, diff);
+    const value = '(' + x + ')';
+    return { ...result, message: 'Correct! ' + format(left, value) + ' = ' + format(right, value) };
+  }
+
+  function similar(random = Math.random) {
+    // Moving one constant by a multiple of the coefficient difference
+    // changes the solution by whole units, preserving its denominator.
+    const deltas = [diff, -diff, 2 * diff, -2 * diff];
+    const choices = deltas.map(d => low.offset + d).filter(v => v !== 0 && Math.abs(v) <= 999);
+    const offset = choices[Math.floor(random() * choices.length)];
+    return [left, right].map(side => format(side === low ? { ...side, offset } : side, 'x')).join(' = ');
+  }
+
+  let collected = false;
+  return {
+    similar,
+    prompt() {
+      if (collected) {
+        return inner.prompt(1, diff === 1 ? 2 : 3, format({ ...high, coeff: diff }, 'x') + ' = ' + low.offset);
+      }
+      const total = diff === 1 ? 2 : 3;
+      const side = high === left ? 'left' : 'right';
+      return `Step 1 of ${total} · Subtract ${low.coeff === 1 ? '' : low.coeff}x from both sides. What coefficient remains on the ${side}?`;
+    },
+    check(input) {
+      const trimmed = typeof input === 'string' ? input.trim() : '';
+      if (!collected) {
+        if (/^\d+$/.test(trimmed) && parseInt(trimmed, 10) === diff) {
+          collected = true;
+          return { correct: true, done: false, message: 'Correct.' };
+        }
+        return { correct: false, done: false, message: `Subtract ${low.coeff} from ${high.coeff}.` };
+      }
+      return verified(diff === 1 ? inner.checkSolo(input) : inner.check(input));
+    },
+    checkSolo(input) {
+      return verified(inner.checkSolo(input));
+    }
+  };
+}
+
+function makeLinearCoach(a, op, b, c) {
   const simplifiedC = op === '+' ? c - b : c + b;
-  if (a < 2) return null;
   const fractional = simplifiedC % a !== 0;
 
   let step = 1;
@@ -90,12 +162,12 @@ function makeCircleCoach(text) {
   return {
     similar,
     checkSolo,
-    prompt: () => {
+    prompt: (prior = 0, total = 2, reduced = '') => {
       if (step === 1) {
-        return `Step 1 of 2 · ${op === '+' ? 'Subtract ' + b + ' from' : 'Add ' + b + ' to'} both sides. What is ${c} ${op === '+' ? '−' : '+'} ${b}?`;
+        return `Step ${prior + 1} of ${total} · ${reduced ? reduced + '. ' : ''}${op === '+' ? 'Subtract ' + b + ' from' : 'Add ' + b + ' to'} both sides. What is ${c} ${op === '+' ? '−' : '+'} ${b}?`;
       } else {
         const simplifiedEq = `${a}x = ${simplifiedC}`;
-        return `Step 2 of 2 · ${simplifiedEq}. Divide both sides by ${a}. What is ${simplifiedC} ÷ ${a}?${fractional ? ' Use an exact fraction or decimal.' : ''}`;
+        return `Step ${prior + 2} of ${total} · ${simplifiedEq}. Divide both sides by ${a}. What is ${simplifiedC} ÷ ${a}?${fractional ? ' Use an exact fraction or decimal.' : ''}`;
       }
     },
     check: (input) => {

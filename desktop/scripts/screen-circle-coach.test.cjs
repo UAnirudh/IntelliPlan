@@ -164,3 +164,69 @@ test('practice keeps fraction denominator and sign', () => {
     });
   });
 });
+
+test('two sides', () => {
+  for (const [text, answers] of [
+    ['5x + 3 = 2x + 15', ['3', '12', '4']],
+    ['2x − 4 = 5x + 6', ['3', '-10', '-20/6']],
+    ['x + 2 = 4x - 7', ['3', '9', '3']]
+  ]) {
+    const coach = makeCircleCoach(text);
+
+    assert.equal(coach.checkSolo(answers.at(-1)).done, true);
+
+    answers.forEach((answer, index) => {
+      assert.ok(coach.prompt().includes('Step ' + (index + 1) + ' of 3'));
+      assert.equal(coach.check('foo').correct, false);
+      const result = coach.check(answer);
+      assert.equal(result.correct, true);
+      assert.equal(result.done, index === 2);
+    });
+
+    const similarCoach = makeCircleCoach(coach.similar(() => 0.5));
+    assert.equal(similarCoach.checkSolo(answers.at(-1)).done, false);
+  }
+});
+
+test('unit difference finishes without dividing by one and rejects ambiguous crops', () => {
+  const coach = makeCircleCoach('2x + 1 = x - 3');
+  assert.equal(coach.check('1').correct, true);
+  assert.match(coach.prompt(), /Step 2 of 2/);
+  assert.equal(coach.check('-4').done, true);
+  for (const text of ['x+3=x+2','1 2x+4=3x+6','2x+1=3x+1000','2x+3=3x+5=4','2x+1=0x+5']) {
+    assert.equal(makeCircleCoach(text), null);
+  }
+});
+
+test('CircleCoach linear equation consistency', () => {
+  const seeds = [0, 0.25, 0.99];
+  const inputs = ['99x + 999 = 2x - 999', '2x - 999 = 99x + 999'];
+
+  inputs.forEach(text => {
+    seeds.forEach(seed => {
+      const next = makeCircleCoach(text).similar(() => seed);
+
+      // Anchored regex to capture ax + b = cx + d
+      const match = next.toString().match(/^(\d+)x\s*([+-]\s*\d+)\s*=\s*(\d+)x\s*([+-]\s*\d+)$/);
+      assert.ok(match, `Failed to parse: ${next}`);
+
+      const [_, aStr, bStr, cStr, dStr] = match;
+      const a = parseInt(aStr);
+      const b = parseInt(bStr.replace(/\s+/g, ''));
+      const c = parseInt(cStr);
+      const d = parseInt(dStr.replace(/\s+/g, ''));
+
+      // Equation: ax + b = cx + d  => (a-c)x = d-b
+      let num = d - b;
+      let den = a - c;
+
+      if (den < 0) { num = -num; den = -den; }
+
+      const solution = num + '/' + den;
+      const coach = makeCircleCoach(next);
+      assert.equal(coach.checkSolo(solution).done, true);
+
+      assert.equal(coach.checkSolo('-1998/97').done, false);
+    });
+  });
+});

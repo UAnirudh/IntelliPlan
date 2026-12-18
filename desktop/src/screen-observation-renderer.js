@@ -1,5 +1,58 @@
 'use strict';
 
+function compactEquation(source, target) {
+  const sCtx = source.getContext('2d', { willReadFrequently: true });
+  const tCtx = target.getContext('2d');
+  const w = source.width;
+  const h = source.height;
+
+  if (!sCtx?.getImageData || !tCtx || w > 1024 || h > 512) return false;
+
+  const imgData = sCtx.getImageData(0, 0, w, h).data;
+  const columns = [];
+
+  // Identify ink columns
+  for (let x = 0; x < w; x++) {
+    let hasInk = false;
+    for (let y = 0; y < h; y++) {
+      const i = (y * w + x) * 4;
+      const r = imgData[i], g = imgData[i + 1], b = imgData[i + 2];
+      const avg = (r + g + b) / 3;
+      // Check for dark ink on white background
+      if (avg < 160) {
+        hasInk = true;
+        break;
+      }
+    }
+    if (hasInk) columns.push(x);
+  }
+
+  if (columns.length === 0) return false;
+
+  // Bail out if corners are not white (simple check)
+  const corners = [0, w - 1, w * h - 1, (h - 1) * w];
+  for (let i = 0; i < 4; i++) {
+    const idx = corners[i] * 4;
+    if (imgData[idx + 3] !== 255 || imgData[idx] < 230 || imgData[idx + 1] < 230 || imgData[idx + 2] < 230) return false;
+  }
+
+  if (!columns.some((x, i) => i && x - columns[i - 1] > 5)) return false;
+  target.width = w;
+  target.height = h;
+  tCtx.fillStyle = 'white';
+  tCtx.fillRect(0, 0, w, h);
+  let start = columns[0], dest = start;
+  for (let i = 1; i <= columns.length; i++) {
+    const end = columns[i - 1] + 1;
+    if (i < columns.length && columns[i] - end <= 3) continue;
+    tCtx.drawImage(source, start, 0, end - start, h, dest, 0, end - start, h);
+    dest += end - start + 3;
+    start = columns[i];
+  }
+  return true;
+}
+
+
 const bridge = window.screenObservation;
 const $ = id => document.getElementById(id);
 const video = document.createElement('video');
@@ -101,6 +154,9 @@ function setupCropTutor($, bridge, preview, canUse) {
           const ctx = canvas.getContext('2d');
           ctx.drawImage(preview, 0, 0, width, height);
           text = await bridge.readEquation(canvas.toDataURL('image/png').split(',')[1]);
+          if (!text && request === generation && canUse() && compactEquation(preview, canvas)) {
+            text = await bridge.readEquation(canvas.toDataURL('image/png').split(',')[1]);
+          }
         } finally {
           canvas.width = canvas.height = 0;
         }
@@ -114,7 +170,7 @@ function setupCropTutor($, bridge, preview, canUse) {
     elements.readBtn.hidden = true;
     elements.work.hidden = false;
     elements.equation.value = makeCircleCoach(text) ? text.trim() : '';
-    updateStatus(elements.equation.value ? 'Check the equation before starting.' : 'Type a two-step equation like 3x + 4 = 19.');
+    updateStatus(elements.equation.value ? 'Check the equation before starting.' : 'Type an equation like 3x + 4 = 19 or 5x + 3 = 2x + 15.');
     elements.equation.focus();
   });
 
