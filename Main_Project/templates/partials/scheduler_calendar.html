@@ -62,6 +62,19 @@
         </div>
         <p id="eventEditorNote"></p>
         <div class="agenda-actions" role="group" aria-label="Quick event adjustments">
+          <label>Move to
+            <select class="form-input" id="eventMoveWeekday" disabled>
+              <option value="">Choose a day</option>
+              <option value="1">Next Monday</option>
+              <option value="2">Next Tuesday</option>
+              <option value="3">Next Wednesday</option>
+              <option value="4">Next Thursday</option>
+              <option value="5">Next Friday</option>
+              <option value="6">Next Saturday</option>
+              <option value="0">Next Sunday</option>
+              <option value="-7">One week earlier</option>
+            </select>
+          </label>
           <button type="button" class="btn-secondary" id="eventMoveEarlier" disabled hidden>15 minutes earlier</button>
           <button type="button" class="btn-secondary" id="eventMoveLater" disabled hidden>15 minutes later</button>
           <button type="button" class="btn-secondary" id="eventEarlier" disabled>1 day earlier</button>

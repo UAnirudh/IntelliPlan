@@ -62,6 +62,7 @@
   const allDayFields = document.getElementById('eventEditorAllDayFields');
   const moveEarlier = document.getElementById('eventMoveEarlier');
   const moveLater = document.getElementById('eventMoveLater');
+  const weekdayMove = document.getElementById('eventMoveWeekday');
   const earlier = document.getElementById('eventEarlier');
   const later = document.getElementById('eventLater');
   const lengthSelect = document.getElementById('eventLength');
@@ -172,7 +173,7 @@
     fields.firstDay.disabled = fields.lastDay.disabled = value || !isAllDay;
     moveEarlier.hidden = moveLater.hidden = !editable || isAllDay;
     moveEarlier.disabled = moveLater.disabled = value || !editable || isAllDay;
-    earlier.disabled = later.disabled = shorter.disabled = longer.disabled = value || !editable;
+    weekdayMove.disabled = earlier.disabled = later.disabled = shorter.disabled = longer.disabled = value || !editable;
     shorter.textContent = isAllDay ? '1 day shorter' : '15 minutes shorter';
     longer.textContent = isAllDay ? '1 day longer' : '15 minutes longer';
     const lockSeries = value || requiresRefresh();
@@ -669,6 +670,18 @@
       status.textContent = 'Adjustment ready. Review the change before saving.';
     } catch (error) { status.textContent = error.message; }
   }
+  weekdayMove.addEventListener('change', (e) => {
+    const val = e.target.value;
+    weekdayMove.value = '';
+    if (busy || !canReview() || !/^(?:[0-6]|-7)$/.test(val)) return;
+    try {
+      const dateStr = selected().all_day ? fields.firstDay.value : fields.start.value.slice(0, 10);
+      const dateObj = new Date(shiftDate(dateStr, 0) + 'T00:00:00Z');
+      const currentWeekday = dateObj.getUTCDay();
+      const days = val === '-7' ? -7 : ((Number(val) - currentWeekday + 7) % 7 || 7);
+      quickAdjust(days, 0);
+    } catch (error) { status.textContent = error.message; }
+  });
   earlier.addEventListener('click', () => quickAdjust(-1, 0));
   later.addEventListener('click', () => quickAdjust(1, 0));
   shorter.addEventListener('click', () => quickAdjust(0, -15));

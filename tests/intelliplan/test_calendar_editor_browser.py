@@ -1272,6 +1272,16 @@ def test_all_day_dates_are_reviewed_and_sent_with_exclusive_end(browser_page, pr
     page.add_style_tag(path=str(ROOT / "static/css/scheduler-agenda.css"))
     assert page.locator("#eventLength").is_hidden()
     assert page.locator("#eventLength").is_disabled()
+    page.locator("#eventMoveWeekday").select_option("1")
+    assert page.locator("[name=firstDay]").input_value() == "2026-12-07"
+    assert page.locator("[name=lastDay]").input_value() == "2026-12-08"
+    page.locator("#eventEditorReview").click()
+    page.locator("#eventMoveWeekday").select_option("3")
+    assert page.locator("#eventEditorSave").is_hidden()
+    page.locator("#eventMoveWeekday").select_option("-7")
+    assert page.locator("[name=firstDay]").input_value() == "2026-12-02"
+    assert page.locator("[name=lastDay]").input_value() == "2026-12-03"
+    assert not calls
     assert page.locator("#eventShorter").inner_text() == '1 day shorter'
     assert page.locator("#eventLonger").inner_text() == '1 day longer'
     assert page.locator("#eventMoveEarlier").is_hidden()
@@ -1612,3 +1622,44 @@ def test_event_shorter_duration(browser_page):
     page.locator("#eventShorter").click()
 
     assert "22" in page.locator("#eventLength option:checked").text_content()
+
+
+def test_weekday_move_preserves_elapsed_length_across_spring_forward(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+
+    page.locator("[name=start]").fill("2026-03-07T01:30")
+    page.locator("[name=end]").fill("2026-03-07T03:30")
+    page.locator("#eventMoveWeekday").select_option("0")
+
+    assert page.locator("[name=start]").input_value() == "2026-03-08T01:30"
+    assert page.locator("[name=end]").input_value() == "2026-03-08T04:30"
+
+    assert page.locator("#eventMoveWeekday").input_value() == ""
+
+    page.locator("#eventMoveWeekday").select_option("0")
+    assert page.locator("[name=start]").input_value() == "2026-03-15T01:30"
+    assert page.locator("[name=end]").input_value() == "2026-03-15T03:30"
+
+    page.locator("#eventMoveWeekday").select_option("-7")
+    assert page.locator("[name=start]").input_value() == "2026-03-08T01:30"
+    assert page.locator("[name=end]").input_value() == "2026-03-08T04:30"
+    assert len(calls) == 0
+
+def test_weekday_move_rejects_nonexistent_start_without_changing_draft(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+
+    page.locator("[name=start]").fill("2026-03-07T02:30")
+    page.locator("[name=end]").fill("2026-03-07T03:30")
+    page.locator("#eventMoveWeekday").select_option("0")
+
+    assert page.locator("[name=start]").input_value() == "2026-03-07T02:30"
+    assert page.locator("[name=end]").input_value() == "2026-03-07T03:30"
+    assert len(calls) == 0

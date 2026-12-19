@@ -54,6 +54,9 @@ search on the following date with the full requested length and original
 search time. If that search fails, the shorter draft remains editable.
 Review it again before saving.
 For a busy slot, **Find event to edit** opens the connected calendar editor.
+For timed and all-day events, **Move to** shifts the draft to the next
+chosen weekday or one week earlier. Choosing the current weekday moves
+the event forward seven days. Review the proposed dates before saving.
 For editable timed Google and Outlook events, **15 minutes earlier** and
 **15 minutes later** shift both ends together. Shorten or extend the
 event separately, then review the proposed time before saving. For

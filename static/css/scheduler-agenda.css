@@ -154,6 +154,23 @@
 .agenda-pack-option { display: flex; gap: 8px; align-items: center; font-size: .88rem; align-self: center; }
 
 @media (max-width: 600px) {
+  #eventEditorAdjustment .agenda-actions[role="group"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+  #eventEditorAdjustment .agenda-actions[role="group"] label {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+  }
+  #eventEditorAdjustment .agenda-actions[role="group"] button {
+    min-width: 0;
+    padding: 10px 6px;
+    white-space: normal;
+  }
   #eventEditor .agenda-activity-time { display: grid; grid-template-columns: minmax(0, 1fr); }
   .agenda-item { grid-template-columns: 94px minmax(0, 1fr); gap: 5px 12px; }
   .agenda-item-start { grid-column: 2; }
