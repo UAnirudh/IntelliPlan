@@ -142,7 +142,7 @@
 #eventEditor select[name="event"] { height: auto; white-space: normal; overflow-wrap: anywhere; }
 #eventEditor select[name="event"]::picker(select) { max-inline-size: min(660px, calc(100vw - 28px)); }
 #eventEditor select[name="event"] option { white-space: normal; overflow-wrap: anywhere; }
-#eventEditor label[hidden] { display: none; }
+#eventEditor [hidden] { display: none !important; }
 #eventEditorSource, #eventEditorSearchWarning { margin: 0; overflow-wrap: anywhere; }
 #eventEditorAdjustment:not([hidden]) { display: grid; gap: 12px; }
 #eventEditorNote { margin: 0; font-size: .88rem; color: var(--text-secondary); }

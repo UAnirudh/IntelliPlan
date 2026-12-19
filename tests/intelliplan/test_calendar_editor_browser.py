@@ -587,6 +587,9 @@ def test_changing_start_preserves_elapsed_duration_across_spring_clock_change(br
     page.locator("[name=end]").fill("2026-03-07T03:30")
     page.locator("[name=start]").fill("2026-03-08T01:30")
     assert page.locator("[name=end]").input_value() == "2026-03-08T04:30"
+    assert page.locator("#eventLength").input_value() == "120"
+    page.locator("#eventLength").select_option("45")
+    assert page.locator("[name=end]").input_value() == "2026-03-08T03:15"
     assert not calls
 
 
@@ -1266,6 +1269,9 @@ def test_all_day_dates_are_reviewed_and_sent_with_exclusive_end(browser_page, pr
     page.locator("[name=calendar]").select_option("primary")
     page.locator("[name=event]").select_option("0")
     assert page.locator("[name=lastDay]").input_value() == "2026-12-03"
+    page.add_style_tag(path=str(ROOT / "static/css/scheduler-agenda.css"))
+    assert page.locator("#eventLength").is_hidden()
+    assert page.locator("#eventLength").is_disabled()
     assert page.locator("#eventShorter").inner_text() == '1 day shorter'
     assert page.locator("#eventLonger").inner_text() == '1 day longer'
     assert page.locator("#eventMoveEarlier").is_hidden()
@@ -1544,8 +1550,65 @@ def test_quick_move_rejects_ambiguous_dst_time_in_la(browser_page):
     page.locator("[name=event]").select_option("0")
     page.locator("[name=start]").fill("2026-11-01T00:50")
     page.locator("[name=end]").fill("2026-11-01T02:45")
+    page.locator("#eventLength").select_option("25")
+    assert "occurs twice" in page.locator("#eventEditorStatus").inner_text()
+    assert page.locator("[name=end]").input_value() == "2026-11-01T02:45"
+    assert page.locator("#eventLength").input_value() == ""
     page.locator("#eventMoveLater").click()
     assert "occurs twice" in page.locator("#eventEditorStatus").inner_text()
     assert page.locator("[name=start]").input_value() == "2026-11-01T00:50"
     assert page.locator("[name=end]").input_value() == "2026-11-01T02:45"
     assert not calls
+
+
+@pytest.mark.parametrize('provider', ['google', 'outlook'])
+def test_event_duration_change(browser_page, provider):
+    page, calls = browser_page
+    page.route('**/api/calendar/editor/accounts', lambda route: route.fulfill(
+        json={'accounts': [{'id': '7', 'name': 'Example', 'provider': provider}]}))
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+
+    page.add_style_tag(path=str(ROOT / "static/css/scheduler-agenda.css"))
+    page.set_viewport_size({"width": 375, "height": 760})
+    assert page.locator("#eventLength").is_visible()
+    assert page.locator("[name=firstDay]").is_hidden()
+    assert page.locator("#eventLength").input_value() == "60"
+
+    page.locator("#eventLength").select_option("25")
+    page.locator("#eventEditorReview").click()
+
+    assert page.locator("[name=end]").input_value() == "2026-12-02T14:25"
+
+    page.locator("#eventLength").select_option("10")
+    assert page.locator("#eventEditorSave").is_hidden()
+    assert len(calls) == 0
+
+    page.locator("#eventEditorReview").click()
+    page.locator("#eventEditorSave").click()
+
+    page.locator("#eventEditorStatus").get_by_text("Event updated.").wait_for()
+    assert len(calls) == 1
+    assert calls[0]['provider'] == provider
+    assert calls[0]['event'] == 'example'
+    assert calls[0]['start'] == '2026-12-02T14:00:00-08:00'
+    assert calls[0]['end'] == '2026-12-02T14:10:00-08:00'
+
+
+def test_event_shorter_duration(browser_page):
+    page, calls = browser_page
+    page.locator("summary").click()
+    page.locator("[name=account]").select_option("0")
+    page.locator("[name=calendar]").select_option("primary")
+    page.locator("[name=event]").select_option("0")
+
+    page.locator("[name=end]").fill("2026-12-02T14:37")
+
+    assert page.locator("#eventLength").input_value() == ""
+    assert "37" in page.locator("#eventLength option:checked").text_content()
+
+    page.locator("#eventShorter").click()
+
+    assert "22" in page.locator("#eventLength option:checked").text_content()

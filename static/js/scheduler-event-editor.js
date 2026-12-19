@@ -64,6 +64,7 @@
   const moveLater = document.getElementById('eventMoveLater');
   const earlier = document.getElementById('eventEarlier');
   const later = document.getElementById('eventLater');
+  const lengthSelect = document.getElementById('eventLength');
   const shorter = document.getElementById('eventShorter');
   const longer = document.getElementById('eventLonger');
   const fields = form.elements;
@@ -167,7 +168,7 @@
     refresh.disabled = value || (!busyWindow && (!hasSelection(fields.account) || !fields.calendar.value));
     showAll.disabled = saving;
     const isAllDay = editable && !!selected().all_day;
-    fields.start.disabled = fields.end.disabled = value || !editable || isAllDay;
+    lengthSelect.disabled = fields.start.disabled = fields.end.disabled = value || !editable || isAllDay;
     fields.firstDay.disabled = fields.lastDay.disabled = value || !isAllDay;
     moveEarlier.hidden = moveLater.hidden = !editable || isAllDay;
     moveEarlier.disabled = moveLater.disabled = value || !editable || isAllDay;
@@ -559,6 +560,7 @@
       fields.start.value = localValue(start);
       fields.end.value = localValue(end);
       previousTimedStart = fields.start.value;
+      syncLength();
     }
   }
   function draft() {
@@ -580,6 +582,59 @@
     const { provider, account: identity, calendar } = busyWindow ? item : activeCalendar();
     return { provider, account: identity, calendar, event: item.id, version: item.version, tz: zone };
   }
+  function syncLength() {
+    lengthSelect.value = '';
+    lengthSelect.options[0].textContent = 'Custom';
+    const start = fields.start.value;
+    const end = fields.end.value;
+
+    try {
+      const startTime = new Date(offsetTime(start));
+      const endTime = new Date(offsetTime(end));
+
+      const diffMs = endTime - startTime;
+      const minutes = diffMs / 60000;
+      if (!Number.isInteger(minutes) || minutes <= 0) return;
+      const option = Array.from(lengthSelect.options).find(opt => opt.value === String(minutes));
+      if (option) lengthSelect.value = option.value;
+      else lengthSelect.options[0].textContent = minutes + (minutes === 1 ? ' minute' : ' minutes') + ' (custom)';
+    } catch {
+      // An incomplete or ambiguous date cannot determine a length.
+    }
+  }
+
+  function applyLength() {
+    if (busy || !canReview() || selected().all_day) return;
+    if (!lengthSelect.value) {
+      syncLength();
+      fields.end.focus();
+      return;
+    }
+    resetReview();
+    const minutes = Number(lengthSelect.value);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) return;
+    try {
+      const startStr = fields.start.value;
+      const startTime = new Date(offsetTime(startStr));
+
+      const newEndTime = new Date(startTime.getTime() + minutes * 60000);
+      const newEndStr = localValue(newEndTime);
+
+      if (new Date(offsetTime(newEndStr)).getTime() !== newEndTime.getTime()) {
+        throw new Error('Choose an unambiguous end time.');
+      }
+      fields.end.step = newEndTime.getMilliseconds() ? '0.001' : newEndTime.getSeconds() ? '1' : '60';
+      previousTimedStart = fields.start.value;
+      fields.end.value = newEndStr;
+      status.textContent = 'Length updated. Review before saving.';
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      syncLength();
+    }
+  }
+  lengthSelect.addEventListener('change', applyLength);
+
   function quickAdjust(days, minutes, shiftMinutes = 0) {
     if (busy || !canReview()) return;
     try {
@@ -608,6 +663,7 @@
         fields.start.value = nextStartValue;
         fields.end.value = nextEndValue;
         previousTimedStart = fields.start.value;
+        syncLength();
       }
       resetReview();
       status.textContent = 'Adjustment ready. Review the change before saving.';
@@ -714,6 +770,8 @@
     if (button) button.addEventListener('click', reloadForAgendaDate);
   });
   fields.start.addEventListener('input', resetReview);
+  fields.start.addEventListener('input', syncLength);
+  fields.end.addEventListener('input', syncLength);
   fields.end.addEventListener('input', resetReview);
   fields.firstDay.addEventListener('input', resetReview);
   fields.lastDay.addEventListener('input', resetReview);
@@ -736,6 +794,7 @@
       status.textContent = error.message + ' Check the end time before reviewing.';
     }
   });
+  fields.start.addEventListener('change', syncLength);
   fields.firstDay.addEventListener('change', () => {
     if (busy || !canReview() || !previousFirstDay || fields.firstDay.value === previousFirstDay) return;
     try {
