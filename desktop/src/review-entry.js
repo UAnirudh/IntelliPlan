@@ -1,6 +1,6 @@
 'use strict';
 
-const skillNames = ['', 'addition', 'subtraction', 'negative solutions', 'x on both sides', 'parentheses'];
+const skillNames = ['', 'addition', 'subtraction', 'negative solutions', 'x on both sides', 'parentheses', 'division'];
 
 function createReviewEntry(button, bridge, openGuide) {
   let generation = 0, currentLevel = null;

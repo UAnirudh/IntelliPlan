@@ -264,6 +264,11 @@ Choose **Guide me** for the steps on that same practice problem. After two
 different incorrect numbers, Plani starts those steps automatically. Choose
 **Try solo** to keep working independently for the rest of that problem. Practice
 stays on this device and leaves the original screen crop and cloud draft intact.
+After solving a circled or similar equation, choose **Schedule review** to save
+the skill for this account on this computer. A guided solution or retry makes
+the skill due now. A first-try solo solution advances the review interval when
+the skill is due. The schedule never stores the crop, equation or answer.
+
 Enter a fraction like **4/6** or an exact decimal for the final answer. Plani
 shows the reduced fraction and checks it by substitution. Rounded answers
 such as **0.666667** for two thirds get a hint.
@@ -399,7 +404,7 @@ it after two or more misses. The first three levels cover addition, subtraction 
 negative solutions. Level 4 puts x on both sides. If you get stuck, Plani
 shows how to collect terms before isolating x. Level 5 introduces parentheses. If you divide correctly
 but miss the last step, Plani shows how to undo the constant inside the
-parentheses. Choose **Save level** to keep the suggested difficulty
+parentheses. Level 6 practices division with a fresh equation. Choose **Save level** to keep the suggested difficulty
 for your account on this device. The next walkthrough starts at level 1
 and offers to resume a higher saved level before you type. **Forget level** removes it without changing the current
 problem. Only the level is saved. Practice works without a verified
@@ -412,7 +417,7 @@ If you needed another attempt, the skill is due now. Before typing a new
 answer, choose **Review** for the earliest due skill. When you open the
 Windows monitoring panel, a due skill also appears above the walkthrough.
 Select it to go straight to a fresh problem without starting screen capture. **Clear reviews**
-deletes all five skills’ schedules for this account and keeps the saved level.
+deletes all six skills’ schedules for this account and keeps the saved level.
 Freeform writing and reading responses are ungraded.
 Use **Back** and **Next** to revisit your optional scratch answers. Switching
 guides or closing the walkthrough clears them. Opening a guide leaves

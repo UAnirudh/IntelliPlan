@@ -28,7 +28,7 @@ test('Level 3 independent false at 112', () => {
 test('Invalid inputs', () => {
   assert.deepStrictEqual(updateReviews(undefined, undefined, 100), []);
   assert.deepStrictEqual(updateReviews(undefined, '', 100), []);
-  assert.strictEqual(updateReviews(undefined, { level: 6, independent: true }, 100), null);
+  assert.strictEqual(updateReviews(undefined, { level: 7, independent: true }, 100), null);
   assert.strictEqual(updateReviews(undefined, { level: '2', independent: true }, 100), null);
   assert.strictEqual(updateReviews(undefined, { level: 2, independent: 'true' }, 100), null);
   assert.strictEqual(updateReviews(undefined, { level: 2, independent: true, extra: 1 }, 100), null);
@@ -65,4 +65,17 @@ test('reviews require verified account before writes or clearing', async () => {
 
   assert.deepStrictEqual((await store(state)).records, []);
   assert.deepStrictEqual(data, { ['a'.repeat(64)]: res2.records });
+});
+
+test('six review skills survive reload and division advances only once per day', () => {
+  let records = [];
+  for (let level = 1; level <= 6; level++) {
+    records = updateReviews(records, { level, independent: false }, 100);
+  }
+  const saved = updateReviews(records, undefined, 100);
+  assert.deepEqual(saved.map(r => r.level), [1, 2, 3, 4, 5, 6]);
+  const next = updateReviews(saved, { level: 6, independent: true }, 100);
+  assert.deepEqual(next.find(r => r.level === 6), { level: 6, due: 101, stage: 1 });
+  assert.deepEqual(updateReviews(next, { level: 6, independent: true }, 100), next);
+  assert.deepEqual(updateReviews(next, '', 100), []);
 });

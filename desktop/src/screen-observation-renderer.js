@@ -96,6 +96,50 @@ function setupCropTutor($, bridge, preview, canUse) {
   let lastMiss = null;
   const soloBtn = $('crop-solo');
   let completed = null;
+  let missed = false;
+
+  const scheduleBtn = $('crop-schedule');
+  let scheduleBusy = false;
+
+  function syncSchedule() {
+    scheduleBtn.disabled = scheduleBusy;
+    scheduleBtn.hidden = !completed?.level || Boolean(completed.scheduled);
+  }
+
+  syncSchedule();
+
+  scheduleBtn.addEventListener('click', async event => {
+    const snapshot = completed;
+
+    if (event.isTrusted && canUse() && !scheduleBusy && !scheduleBtn.hidden && completed?.level) {
+      scheduleBusy = true;
+      syncSchedule();
+
+      try {
+        const { level, independent } = snapshot;
+        const result = await reviewRequest({ level, independent });
+        const record = result?.records?.find(item => item.level === level);
+
+        if (!record) throw new Error('No record found');
+
+        reviewEntry.show(result);
+
+        if (completed !== snapshot) return;
+
+        snapshot.scheduled = true;
+        const days = record.due - result.today;
+        const when = days <= 0 ? 'now' : days === 1 ? 'tomorrow' : `in ${days} days`;
+        updateStatus(`Review saved \u00b7 ${skillNames[level]} due ${when}.`);
+      } catch (error) {
+        if (completed === snapshot) {
+          updateStatus('Could not save review. Check your account and try again.');
+        }
+      } finally {
+        scheduleBusy = false;
+        syncSchedule();
+      }
+    }
+  });
 
   const similarBtn = $('crop-similar');
   similarBtn.hidden = true;
@@ -184,6 +228,8 @@ function setupCropTutor($, bridge, preview, canUse) {
     elements.startBtn.hidden = false;
     solo = false;
     completed = null;
+    missed = false;
+    syncSchedule();
     similarBtn.hidden = true;
     currentCoach = null;
     elements.answerRow.hidden = true;
@@ -222,10 +268,12 @@ function setupCropTutor($, bridge, preview, canUse) {
     if (!e.isTrusted || !canUse() || !currentCoach) return;
     const { correct, done, message } = solo
       ? currentCoach.checkSolo(elements.answer.value) : currentCoach.check(elements.answer.value);
+    if (!correct) missed = true;
     if (done) {
-      const tempCoach = currentCoach;
+      const tempCoach = { ...currentCoach, independent: solo && !missed };
       clearSteps();
       completed = tempCoach;
+      syncSchedule();
       similarBtn.hidden = false;
       similarBtn.focus();
     }

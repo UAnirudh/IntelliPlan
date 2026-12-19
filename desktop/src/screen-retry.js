@@ -254,6 +254,20 @@ function makeGuideScratch(field, counter, stepCount = () => 3) {
   };
 }
 
+function quotientPractice(a, b, q) {
+  const c = q + b;
+  const x = a * q;
+  const eq = `x / ${a} ${b > 0 ? '+' : '-'} ${Math.abs(b)} = ${c}`;
+  return { a, b, c, x, quotient: true, eq };
+}
+
+function quotientHint(state, attempts, val) {
+  if (attempts === 1 && val !== state.c - state.b) {
+    return (state.b > 0 ? 'Subtract ' + state.b + ' from' : 'Add ' + Math.abs(state.b) + ' to') + ' both sides.';
+  }
+  return `x / ${state.a} = ${state.x / state.a}. Multiply both sides by ${state.a}.`;
+}
+
 function distributionPractice(a, b, x) {
   const c = a * (x + b);
   const sign = b >= 0 ? '+' : '-';
@@ -301,7 +315,7 @@ function twoSideHint({ a, b, c, k }, attempts) {
 }
 
 function makeEquationPractice(random = Math.random, start = 1) {
-  let level = [1, 2, 3, 4, 5].includes(start) ? start : 1;
+  let level = [1, 2, 3, 4, 5, 6].includes(start) ? start : 1;
   let attempts = 0;
   let lastX = null;
 
@@ -322,6 +336,12 @@ function makeEquationPractice(random = Math.random, start = 1) {
       x = -(Math.floor(random() * 10) + 1);
     }
 
+    if (level === 6) {
+      if (a * x === lastX) x--;
+      const problem = quotientPractice(a, b, x);
+      lastX = problem.x;
+      return problem;
+    }
     if (x === lastX) {
       x = level >= 3 ? (x === -1 ? -2 : -1) : (x === 2 ? 3 : 2);
     }
@@ -334,7 +354,7 @@ function makeEquationPractice(random = Math.random, start = 1) {
   let state = generate();
   function recommendedLevel() {
     if (!state.solved) return level;
-    return Math.min(5, Math.max(1, level + (attempts === 0 ? 1 : attempts >= 2 ? -1 : 0)));
+    return Math.min(6, Math.max(1, level + (attempts === 0 ? 1 : attempts >= 2 ? -1 : 0)));
   }
 
   return {
@@ -357,11 +377,13 @@ function makeEquationPractice(random = Math.random, start = 1) {
         state.solved = true;
         return {
           correct: true,
-          message: state.distribution ? distributionProof(state) : 'Correct. ' + state.eq.replaceAll('x', ' × (' + state.x + ')')
+          message: state.quotient ? 'Correct. ' + state.eq.replace('x', '(' + state.x + ')') :
+            state.distribution ? distributionProof(state) : 'Correct. ' + state.eq.replaceAll('x', ' × (' + state.x + ')')
         };
       }
 
       attempts++;
+      if (state.quotient) return { correct: false, message: quotientHint(state, attempts, val) };
       if (state.distribution) return { correct: false, message: distributionHint(state, attempts, val) };
       if (state.k) return { correct: false, message: twoSideHint(state, attempts) };
       const { a, b, c } = state;

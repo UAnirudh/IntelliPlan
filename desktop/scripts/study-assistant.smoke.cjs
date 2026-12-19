@@ -3100,6 +3100,19 @@ async function main() {
           await indicator.webContents.insertText(correctAnswer);
           await click(indicator, '#crop-check');
           assert.match(await readText(indicator, '#crop-status'), /Correct/);
+          await click(indicator, '#crop-schedule');
+          await until(() => reviewRecords[studyOfferScope]?.some(r => r.level === 6 && r.stage === 0), 'division review saved');
+          assert.match(await readText(indicator, '#crop-status'), /division due now/);
+          await pause(150);
+          await captureForReview(indicator, 'crop-scheduled.png');
+          await click(indicator, '#crop-similar');
+          const fresh = await script(indicator, '$("crop-equation").value');
+          await click(indicator, '#crop-answer');
+          await indicator.webContents.insertText(String((Number(fresh.split('=')[1]) - 4) * 3));
+          await click(indicator, '#crop-check');
+          await click(indicator, '#crop-schedule');
+          await until(async () => /division due tomorrow/.test(await readText(indicator, '#crop-status')), 'division review advanced');
+          assert.equal(reviewRecords[studyOfferScope].find(r => r.level === 6).stage, 1);
         } else if (distribute) assert.ok(['3(x + 4) = 18', '3(x + 4) = 24'].includes(result));
         else assert.equal(result.match(/x/g).length, 2);
       } else if (fraction) {

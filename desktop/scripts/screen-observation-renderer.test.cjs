@@ -589,3 +589,83 @@ test('Solo practice switches to steps after two distinct misses and respects Try
   await app.expireCrop();
   assert.strictEqual($('crop-answer').value, '');
 });
+
+test('scheduling a circled skill sends only level and outcome', async () => {
+  const actions = [];
+  const app = await fixture({
+    readEquation: async () => 'x / 3 + 4 = 9',
+    reviews: async action => {
+      if (action) actions.push({ ...action });
+      return {
+        today: 100,
+        records: action ? [
+          { level: 1, due: 100, stage: 0 },
+          { ...action, due: action.independent ? 101 : 100, stage: 0 }
+        ] : []
+      };
+    }
+  });
+
+  const $ = app.element;
+  app.selectCrop();
+  await $('crop-read').dispatch('click');
+  $('crop-start').dispatch('click');
+
+  const submit = value => {
+    $('crop-answer').value = value;
+    $('crop-check').dispatch('click');
+  };
+
+  submit('5');
+  submit('15');
+  assert.equal(actions.length, 0);
+
+  await $('crop-schedule').dispatch('click');
+  assert.deepEqual(actions, [{ level: 6, independent: false }]);
+  assert.match($('crop-status').textContent, /division.*now/);
+  assert.strictEqual($('crop-schedule').hidden, true);
+
+  $('crop-similar').dispatch('click');
+  const solution = String((Number($('crop-equation').value.split('=')[1]) - 4) * 3);
+  submit(solution);
+
+  await $('crop-schedule').dispatch('click');
+  assert.equal(actions[1].level, 6);
+  assert.equal(actions[1].independent, true);
+  assert.match($('crop-status').textContent, /division.*tomorrow/);
+
+  app.expireCrop();
+});
+
+test('crop review retries errors and never overwrites a newer equation', async () => {
+  let resolveSave;
+  let saves = 0;
+  const app = await fixture({
+    readEquation: async () => '3x + 4 = 19',
+    reviews: async action => {
+      if (!action) return { today: 100, records: [] };
+      if (++saves === 1) return { error: 'offline' };
+      return new Promise(resolve => { resolveSave = resolve; });
+    }
+  });
+  const $ = app.element;
+  app.selectCrop();
+  await $('crop-read').dispatch('click');
+  $('crop-start').dispatch('click');
+  for (const value of ['15', '5']) {
+    $('crop-answer').value = value;
+    $('crop-check').dispatch('click');
+  }
+  const save = $('crop-schedule');
+  await save.dispatch('click');
+  assert.match($('crop-status').textContent, /try again/);
+  const pending = save.dispatch('click');
+  await save.dispatch('click');
+  assert.equal(saves, 2);
+  $('crop-similar').dispatch('click');
+  resolveSave({ today: 100, records: [{ level: 1, due: 100, stage: 0 }] });
+  await pending;
+  assert.equal($('crop-status').textContent, '');
+  assert.equal(save.hidden, true);
+  app.expireCrop();
+});

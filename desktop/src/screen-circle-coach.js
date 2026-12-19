@@ -75,6 +75,7 @@ function makeQuotientCoach(text) {
   }
 
   return {
+    level: 6,
     checkSolo,
     prompt() {
       if (step === 1) {
@@ -119,6 +120,7 @@ function makeDistributionCoach(text) {
     return result;
   }
   return {
+    level: 5,
     similar(random = Math.random) {
       const choices = [c + a, c - a].filter(v => Math.abs(v) <= 9999);
       const newC = choices[Math.floor(random() * choices.length)];
@@ -190,6 +192,7 @@ function makeBothSidesCoach(text) {
 
   let collected = false;
   return {
+    level: 4,
     similar,
     prompt() {
       if (collected) {
@@ -262,6 +265,7 @@ function makeLinearCoach(a, op, b, c) {
   };
 
   return {
+    level: simplifiedC < 0 ? 3 : op === '-' ? 2 : 1,
     similar,
     checkSolo,
     prompt: (prior = 0, total = 2, reduced = '') => {

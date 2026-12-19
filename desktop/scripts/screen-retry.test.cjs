@@ -252,7 +252,7 @@ test('practice initialization and progression', () => {
   assert.equal(gameInvalid.current().level, 1);
 
   // Verify valid starts
-  [1, 2, 3, 4, 5].forEach(lvl => {
+  [1, 2, 3, 4, 5, 6].forEach(lvl => {
     const game = makeEquationPractice(() => 0.5, lvl);
     assert.equal(game.current().level, lvl);
   });
@@ -307,7 +307,7 @@ test('level 5 agrees with the screen coach and varies consecutive answers', () =
     const checkResult = game.check(firstAnswer);
     assert.ok(checkResult.correct);
     game.next();
-    assert.equal(game.current().level, 5);
+    assert.equal(game.current().level, 6);
     const secondCheck = game.check(firstAnswer);
     assert.equal(secondCheck.correct, false);
     assert.ok(coach(game.current().equation).checkSolo(firstAnswer).correct === false);
@@ -323,4 +323,42 @@ test('level 5 offers a shortcut after division and scales back after repeated mi
   assert.match(game.check('0').message, /Divide/);
   assert.equal(game.check('-1').message, 'Correct. 3 × ((-1) - 10) = -33');
   assert.equal(game.recommendedLevel(), 4);
+});
+
+test('level 6 division reviews agree with circle coach', () => {
+  const coach = require('../src/screen-circle-coach');
+  for (const seed of [0, .1, .55, .999]) {
+    const game = makeEquationPractice(() => seed, 6);
+    const eq = game.current().equation;
+    const match = eq.match(/^x \/ (\d+) ([+-]) (\d+) = (-?\d+)$/);
+    const divisor = parseInt(match[1]);
+    const sign = match[2];
+    const offset = parseInt(match[3]);
+    const rhs = parseInt(match[4]);
+    const x = divisor * (rhs - (sign === '+' ? offset : -offset));
+
+    assert.ok(coach(eq).checkSolo(String(x)).correct);
+    assert.ok(game.check(String(x)).correct);
+    assert.ok(game.independent());
+
+    game.next();
+    assert.equal(game.current().level, 6);
+    assert.equal(game.check(String(x)).correct, false);
+  }
+});
+
+test('division feedback messages and recommended level', () => {
+  const game = makeEquationPractice(() => 0, 6);
+  // Equation: x / 3 - 10 = -11 -> x = 3 * (-11 + 10) = -3
+
+  const res0 = game.check('0');
+  assert.ok(res0.message.match(/Add 10/));
+
+  const resNeg1 = game.check('-1');
+  assert.ok(/multiply/i.test(resNeg1.message));
+
+  const resNeg3 = game.check('-3');
+  assert.ok(resNeg3.correct);
+
+  assert.equal(game.recommendedLevel(), 5);
 });
