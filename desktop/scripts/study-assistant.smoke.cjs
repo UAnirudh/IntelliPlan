@@ -1679,10 +1679,10 @@ async function main() {
 
     if (process.argv.includes('--earlier-opening')) {
       await script(panel, `
-        $("move-phrase").value = "Please move it to next day at five p.m. for half an hour.";
+        $("move-phrase").value = "Next Monday, at five PM for 30 minutes.";
         $("move-phrase").dispatchEvent(new Event("input"));
       `);
-      assert.match(await readText(panel, '#move-phrase-hint'), /2026-12-07.*17:00.*30 min/);
+      assert.match(await readText(panel, '#move-phrase-hint'), /Mon 2026-12-07.*17:00.*30 min/);
       assert.equal(await script(panel, '$("study-move-time").value'), '14:00');
       assert.equal(moveRequests.length, 0);
       await pause(140);

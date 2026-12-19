@@ -30,6 +30,10 @@ Choose **Review session** and **Reschedule** to change a study block’s date,
 time or length. Review the proposed change and any conflicts before saving.
 From the session review, choose **Find later time** to preview an opening
 using the scheduled start and length, or **Reschedule** to edit the draft.
+Type or dictate "next Monday at 4 PM for half an hour" to preview all three
+changes together. "Next" and "previous" use the draft date. The same weekday
+moves by seven days, as do "next week" and "previous week". Use AM or PM
+or a 24-hour time such as 16:00. Apply the preview before saving.
 Use **−15m** and **+15m** to adjust the start within the same day.
 Where supported, **−1d** and **+1d** change the date and **−10m** and
 **+10m** adjust the duration within 5–300 minutes. Extensions stop at

@@ -397,10 +397,12 @@ function refreshMovePhrase(pendingPhrase, extendedMove) {
   const draft = moveShortcut(input.value, parseStudyMove);
 
   if (!draft) {
-    hint.textContent = 'Try “15 minutes later” or “at five PM”.';
+    hint.textContent = extendedMove
+      ? 'Try "next Monday at 4 PM" or "15 minutes later".'
+      : 'Try "15 minutes later" or "at five PM".';
   } else {
     const parts = [
-      extendedMove ? draft.date : '',
+      extendedMove ? new Date(draft.date).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }) + ' ' + draft.date : '',
       draft.time,
       draft.minutes + ' min'
     ].filter(Boolean);
@@ -442,7 +444,7 @@ function updateStudyControls() {
   const pendingPhrase = Boolean($('move-phrase').value.trim());
   refreshMovePhrase(pendingPhrase, extendedMove);
   $('apply-phrase').disabled = sessionBusy || !pendingPhrase;
-  $('move-phrase').placeholder = extendedMove ? '5pm for 30 min or 15 min later' : '5pm or 15 min later';
+  $('move-phrase').placeholder = extendedMove ? 'Next Monday at 5pm for 30 min' : '5pm or 15 min later';
   const invalid = sessionBusy || pendingPhrase || !startTime.validity.valid ||
     (extendedMove && (!date.validity.valid || !duration.validity.valid));
   $('preview-study-move').disabled = invalid || !changed;

@@ -178,11 +178,29 @@ function parseStudyMove(text, draft, limits) {
       minutes = parseInt(durationMatch[1]);
       remaining = remaining.replace(durationMatch[0], '').trim();
     }
-    if (/^next day\b/i.test(remaining)) {
-      const next = studyMoveShortcut('next', draft, limits);
-      if (!next) return null;
-      date = next.date;
-      remaining = remaining.replace(/next day/i, '').trim();
+    const dayMap = { monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6, sunday: 0 };
+    const relativeMatch = remaining.match(/^(next|previous)\s+(day|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i);
+    if (relativeMatch) {
+      if (!limits.extended) return null;
+      const [fullMatch, modifier, unit] = relativeMatch;
+      const targetDate = new Date(draft.date);
+      let daysToAdd = 0;
+
+      if (unit === 'day') daysToAdd = modifier === 'next' ? 1 : -1;
+      else if (unit === 'week') daysToAdd = modifier === 'next' ? 7 : -7;
+      else {
+        const targetDay = dayMap[unit];
+        const currentDay = targetDate.getUTCDay();
+        daysToAdd = (targetDay - currentDay + 7) % 7;
+        if (modifier === 'previous') daysToAdd -= 7;
+        else if (!daysToAdd) daysToAdd = 7;
+      }
+
+      targetDate.setUTCDate(targetDate.getUTCDate() + daysToAdd);
+      if (targetDate < new Date(limits.minDate) || targetDate > new Date(limits.maxDate)) return null;
+
+      date = targetDate.toISOString().split('T')[0];
+      remaining = remaining.slice(fullMatch.length).replace(/^,\s+(?=at )/, '').trim();
     }
     if (remaining) {
       const timeMatch = remaining.match(/^(?:at\s+)?(\d{1,2})(?::([0-5]\d))?\s*(am|pm)?$/i);

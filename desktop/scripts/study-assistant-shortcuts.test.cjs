@@ -196,3 +196,67 @@ test('parseStudyMove normalization and leap year logic', () => {
   }
   assert.equal(parseStudyMove('Extend it by ten minutes', draft, { extended: false }), null);
 });
+
+test('relative weekdays and weeks use the selected date, even across leap day', () => {
+  const draft = Object.freeze({ date: '2028-02-28', time: '15:00', minutes: 25 });
+  const limits = { extended: true, minDate: '2028-02-21', maxDate: '2028-03-06' };
+
+  // Next/Previous plus full weekday name (Strictly relative to draft)
+  assert.deepEqual(
+    parseStudyMove('Please move it to next Tuesday at four p.m. for half an hour.', draft, limits),
+    { date: '2028-02-29', time: '16:00', minutes: 30 }
+  );
+
+  assert.deepEqual(
+    parseStudyMove('next Monday', draft, limits),
+    { date: '2028-03-06', time: '15:00', minutes: 25 }
+  );
+
+  assert.deepEqual(
+    parseStudyMove('previous Monday', draft, limits),
+    { date: '2028-02-21', time: '15:00', minutes: 25 }
+  );
+
+  assert.deepEqual(
+    parseStudyMove('previous Sunday', draft, limits),
+    { date: '2028-02-27', time: '15:00', minutes: 25 }
+  );
+
+  assert.deepEqual(
+    parseStudyMove('next week', draft, limits),
+    { date: '2028-03-06', time: '15:00', minutes: 25 }
+  );
+
+  assert.deepEqual(
+    parseStudyMove('previous week', draft, limits),
+    { date: '2028-02-21', time: '15:00', minutes: 25 }
+  );
+
+  assert.deepEqual(
+    parseStudyMove('previous day', draft, limits),
+    { date: '2028-02-27', time: '15:00', minutes: 25 }
+  );
+
+  for (const phrase of ['next Tuesday at four', 'next Blarghday', 'next week at 23:55', 'previous day twice']) {
+    assert.equal(parseStudyMove(phrase, draft, limits), null);
+  }
+  for (const phrase of ['next Monday', 'previous Monday', 'next week', 'previous week']) {
+    assert.equal(parseStudyMove(phrase, draft, { extended: false }), null);
+    assert.equal(parseStudyMove(phrase, draft, { ...limits, minDate: '2028-02-22', maxDate: '2028-03-05' }), null);
+  }
+});
+
+test('weekday moves wrap in both directions from every day of the week', () => {
+  const names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  for (let day = 11; day <= 17; day++) {
+    for (const [target, name] of names.entries()) {
+      for (const direction of ['next', 'previous']) {
+        const from = { ...draft, date: '2028-02-' + day };
+        const result = parseStudyMove(direction + ' ' + name, from, limits);
+        const distance = (new Date(result.date) - new Date(from.date)) / 86400000;
+        assert.equal(new Date(result.date).getUTCDay(), target);
+        assert.ok(direction === 'next' ? distance > 0 && distance <= 7 : distance < 0 && distance >= -7);
+      }
+    }
+  }
+});
