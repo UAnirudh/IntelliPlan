@@ -260,7 +260,9 @@ After solving it, choose **Try a similar problem** to find x independently.
 Practice changes the solution while keeping the coefficient, operation and
 reduced denominator. For example, after solving **6x + 2 = 6**, you get
 another problem involving thirds.
-Choose **Guide me** for the steps on that same practice problem. Practice
+Choose **Guide me** for the steps on that same practice problem. After two
+different incorrect numbers, Plani starts those steps automatically. Choose
+**Try solo** to keep working independently for the rest of that problem. Practice
 stays on this device and leaves the original screen crop and cloud draft intact.
 Enter a fraction like **4/6** or an exact decimal for the final answer. Plani
 shows the reduced fraction and checks it by substitution. Rounded answers

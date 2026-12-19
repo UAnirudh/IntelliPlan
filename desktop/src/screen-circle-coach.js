@@ -288,6 +288,8 @@ function makeLinearCoach(a, op, b, c) {
   };
 }
 
+makeCircleCoach.readNumber = readCoachNumber;
+
 if (typeof module !== 'undefined') {
   module.exports = makeCircleCoach;
 }

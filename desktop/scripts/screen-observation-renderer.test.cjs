@@ -541,3 +541,51 @@ test('local OCR skips upscaling large crops', async () => {
   assert.equal(reads, 1);
   assert.equal($('crop-equation').value, '');
 });
+
+test('Solo practice switches to steps after two distinct misses and respects Try solo', async () => {
+  const app = await fixture({ readEquation: async () => '3x + 4 = 19' });
+  const $ = app.element;
+  app.selectCrop();
+  await $('crop-read').dispatch('click');
+  $('crop-start').dispatch('click');
+  const submit = value => { $('crop-answer').value = value; $('crop-check').dispatch('click'); };
+  submit('15'); submit('5');
+  $('crop-similar').dispatch('click');
+
+  const equation = $('crop-equation').value;
+  submit('900');
+  assert.strictEqual($('crop-answer').value, '900');
+  submit('oops');
+  assert.strictEqual($('crop-answer').value, 'oops');
+  submit('1800/2');
+  assert.strictEqual($('crop-answer').value, '1800/2');
+  submit('900.0');
+  assert.strictEqual($('crop-answer').value, '900.0');
+  assert.match($('coach-display').textContent, /on your own/);
+
+  submit('901');
+  assert.match($('coach-display').textContent, /Step 1/);
+  assert.equal($('crop-answer').value, '');
+  assert.strictEqual($('crop-equation').value, equation);
+  assert.strictEqual($('crop-solo').hidden, false);
+
+  await $('crop-solo').dispatch('click');
+  assert.match($('coach-display').textContent, /on your own/);
+  submit('902');
+  submit('903');
+  assert.equal($('crop-solo').hidden, true);
+  assert.match($('coach-display').textContent, /on your own/);
+
+  const match = equation.match(/(\d+)x\s*\+\s*(\d+)\s*=\s*(\d+)/);
+  const a = parseInt(match[1]);
+  const b = parseInt(match[2]);
+  const c = parseInt(match[3]);
+  const correct = (c - b) / a;
+
+  submit(correct.toString());
+  assert.strictEqual($('crop-similar').hidden, false);
+  assert.strictEqual($('crop-solo').hidden, true);
+
+  await app.expireCrop();
+  assert.strictEqual($('crop-answer').value, '');
+});

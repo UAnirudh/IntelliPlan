@@ -3080,8 +3080,27 @@ async function main() {
         assert.match(await readText(indicator, '#crop-status'), /Correct/);
         await click(indicator, '#crop-similar');
         const result = await script(indicator, '$("crop-equation").value');
-        if (quotient) assert.ok(['x/3+4=8', 'x/3+4=10'].includes(result.replaceAll(' ', '')));
-        else if (distribute) assert.ok(['3(x + 4) = 18', '3(x + 4) = 24'].includes(result));
+        if (quotient) {
+          assert.ok(['x/3+4=8', 'x/3+4=10'].includes(result.replaceAll(' ', '')));
+          for (const value of ['999', '998']) {
+            await click(indicator, '#crop-answer');
+            await script(indicator, '$("crop-answer").select()');
+            await indicator.webContents.insertText(value);
+            await click(indicator, '#crop-check');
+          }
+          assert.match(await readText(indicator, '#coach-display'), /Step 1/);
+          assert.equal(await script(indicator, '$("crop-equation").value'), result);
+          await pause(150);
+          await captureForReview(indicator, 'crop-adaptive.png');
+          await click(indicator, '#crop-solo');
+          assert.match(await readText(indicator, '#coach-display'), /on your own/);
+          const correctAnswer = String((Number(result.split('=')[1]) - 4) * 3);
+          await click(indicator, '#crop-answer');
+          await script(indicator, '$("crop-answer").select()');
+          await indicator.webContents.insertText(correctAnswer);
+          await click(indicator, '#crop-check');
+          assert.match(await readText(indicator, '#crop-status'), /Correct/);
+        } else if (distribute) assert.ok(['3(x + 4) = 18', '3(x + 4) = 24'].includes(result));
         else assert.equal(result.match(/x/g).length, 2);
       } else if (fraction) {
         await click(indicator, '#crop-start');

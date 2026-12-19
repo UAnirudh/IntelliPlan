@@ -92,6 +92,9 @@ function setupCropTutor($, bridge, preview, canUse) {
   let generation = 0;
   let currentCoach = null;
   let solo = false;
+  let keepSolo = false;
+  let lastMiss = null;
+  const soloBtn = $('crop-solo');
   let completed = null;
 
   const similarBtn = $('crop-similar');
@@ -175,6 +178,10 @@ function setupCropTutor($, bridge, preview, canUse) {
   });
 
   function clearSteps() {
+    keepSolo = false;
+    lastMiss = null;
+    soloBtn.hidden = true;
+    elements.startBtn.hidden = false;
     solo = false;
     completed = null;
     similarBtn.hidden = true;
@@ -200,11 +207,21 @@ function setupCropTutor($, bridge, preview, canUse) {
     elements.answer.focus();
   }
 
+  function needsSteps() {
+    if (!solo || keepSolo) return false;
+    const value = makeCircleCoach.readNumber(elements.answer.value);
+    if (!value) return false;
+    if (!lastMiss) {
+      lastMiss = value;
+      return false;
+    }
+    return BigInt(value.n) * BigInt(lastMiss.d) !== BigInt(lastMiss.n) * BigInt(value.d);
+  }
+
   function check(e) {
     if (!e.isTrusted || !canUse() || !currentCoach) return;
     const { correct, done, message } = solo
       ? currentCoach.checkSolo(elements.answer.value) : currentCoach.check(elements.answer.value);
-
     if (done) {
       const tempCoach = currentCoach;
       clearSteps();
@@ -212,17 +229,39 @@ function setupCropTutor($, bridge, preview, canUse) {
       similarBtn.hidden = false;
       similarBtn.focus();
     }
-
     updateStatus(message);
     if (!done) {
       if (correct) {
         elements.coachDisplay.textContent = currentCoach.prompt();
         elements.answer.value = '';
       }
+      if (!correct && needsSteps()) {
+        solo = false;
+        soloBtn.hidden = false;
+        elements.startBtn.hidden = true;
+        elements.coachDisplay.textContent = currentCoach.prompt();
+        elements.answer.value = '';
+        updateStatus('Let’s try one step at a time.');
+      }
       elements.answer.focus();
       elements.answer.select();
     }
   }
+
+  soloBtn.addEventListener('click', event => {
+    if (event.isTrusted && canUse() && !soloBtn.hidden && currentCoach) {
+      currentCoach = makeCircleCoach(elements.equation.value);
+      solo = true;
+      keepSolo = true;
+      elements.startBtn.hidden = false;
+      lastMiss = null;
+      soloBtn.hidden = true;
+      elements.answer.value = '';
+      updateStatus('');
+      elements.answer.focus();
+      elements.coachDisplay.textContent = 'Try this one on your own. What is x?';
+    }
+  });
 
   for (const [button, field, action] of [
     [elements.startBtn, elements.equation, start], [elements.checkBtn, elements.answer, check]
