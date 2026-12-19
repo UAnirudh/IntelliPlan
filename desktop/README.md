@@ -204,7 +204,8 @@ the named concept. **Back to reading** returns to the original passage.
 
 **Quick quiz** creates up to five missing-word questions from the loaded
 reading or highlighted passage. Plani checks the source wording locally,
-ignoring case. Missed words return with a clue. Leaving the quiz clears the
+ignoring case. Missed words return once with a clue. If a word is still difficult,
+the round ends with that word highlighted in its source sentence. Leaving the quiz clears the
 answers and progress. After checking an answer, choose **Save card to Learning
 notes** to keep the source sentence in your account. Revisit it under **Review
 notes** and manage or delete it in Settings. Saving requires Learning notes to

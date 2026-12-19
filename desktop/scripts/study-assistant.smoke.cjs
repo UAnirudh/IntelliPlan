@@ -2526,7 +2526,8 @@ async function main() {
       await until(() => shownControl(panel, 'materials-text'), 'visible');
       assert.match(await readText(panel, '#materials-text'), /perpendicular/);
       await click(panel, '#materials-practice');
-      for (const word of ['triangle', 'private guess', 'perpendicular']) {
+      const stuck = process.argv.includes('--repeated-miss');
+      for (const word of ['triangle', 'private guess', stuck ? 'second guess' : 'perpendicular']) {
         await until(() => shownControl(panel, 'drill-input'), 'quiz input');
         await click(panel, '#drill-input');
         await panel.webContents.insertText(word);
@@ -2540,12 +2541,19 @@ async function main() {
         await click(panel, '#drill-next');
       }
       await until(() => shownControl(panel, 'drill-apply'), 'targeted practice');
+      assert.equal(await shownControl(panel, 'drill-recap'), stuck);
+      if (stuck) {
+        assert.equal(await readText(panel, '#drill-recap strong'), 'perpendicular');
+        assert.doesNotMatch(await readText(panel, '#drill-recap'), /guess|triangle/i);
+        assert.match(await readText(panel, '#drill-label'), /1 of 2 recalled/);
+      }
       assert.match(await readText(panel, '#drill-apply'), /tricky terms/);
       assert.doesNotMatch(await readText(panel, '#materials-status'), /perpendicular/);
       await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
       await captureForReview(panel, 'study-quiz-transfer.png');
       if (splitSession || process.argv.includes('--scheduled-materials-quiz-only')) {
         await click(panel, '#drill-retry');
+        assert.equal(await readText(panel, '#drill-recap'), '');
         assert.doesNotMatch(await readText(panel, '#materials-status'), /perpendicular/);
         assert.equal(await readText(panel, '#drill-result'), '');
         assert.match(await readText(panel, '#drill-sentence'), /_____/);
@@ -2563,6 +2571,7 @@ async function main() {
         assert.match(await readText(panel, '#drill-label'), /1 of 1 checked/);
         await click(panel, '#drill-next');
         assert.equal(await shownControl(panel, 'drill-retry'), false);
+        assert.equal(await shownControl(panel, 'drill-recap'), !splitSession);
         assert.match(await readText(panel, '#drill-result'), splitSession ? /1 of 1 without hints/ : /0 of 1 without hints/);
         await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
         await captureForReview(panel, 'study-retry-result.png');

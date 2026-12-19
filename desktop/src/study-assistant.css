@@ -614,6 +614,11 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
   border: 1px solid var(--border);
 }
 #drill-input:focus-visible { outline: 2px solid var(--accent); }
+#drill-recap { max-height: 30vh; overflow: auto; scrollbar-width: thin; background: var(--inset); border-radius: 12px; padding: 12px; overflow-wrap: anywhere; }
+#drill-recap h4 { margin: 0 0 6px; font-weight: 600; }
+#drill-recap ul { margin: 0; padding: 0; list-style: none; }
+#drill-recap li + li { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 8px; }
+#drill-recap strong { color: var(--accent); }
 #drill-result:empty { display: none; }
 #drill-result { color: var(--muted); }
 #drill-back { margin-right: auto; }

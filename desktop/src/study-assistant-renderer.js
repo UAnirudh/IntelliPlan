@@ -2360,10 +2360,11 @@ function setupDrill() {
   function showCard() {
     showSave(null);
     const card = reviewRound.current();
-    const { total, remaining, retries } = reviewRound;
+    const { total, remaining, retries, unresolved } = reviewRound;
+    renderQuizRecap($('drill-recap'), card ? [] : roundCards.filter(item => reviewRound.needsReview(item)));
     if (!card) {
       $('materials-status').textContent = !retries ? 'Try using the same ideas in a new situation.' :
-        isSecondPass ? 'Worth another look · ' + roundCards.filter(item => item.missed).map(item => item.answer).join(', ') :
+        isSecondPass ? 'Read the highlighted words in context before trying a new question.' :
         'Check the words you missed once more, without clues.';
     }
     if (card && isSecondPass) {
@@ -2377,7 +2378,7 @@ function setupDrill() {
     apply.textContent = retries ? 'Draft practice for tricky terms' : 'Draft a new challenge';
     label.textContent = isSecondPass
       ? `Without hints · ${total - remaining} of ${total} checked`
-      : `${total - remaining} of ${total} recalled`;
+      : `${total - remaining - unresolved} of ${total} recalled`;
     sentence.textContent = card ? card.before + '_____' + card.after : 'Round complete';
     input.value = '';
     input.readOnly = false;
@@ -2387,6 +2388,8 @@ function setupDrill() {
     if (card) {
       result.textContent = card.missed
         ? `Hint · Starts with “${Array.from(card.answer)[0]}” and has ${Array.from(card.answer).length} letters.` : '';
+    } else if (unresolved && !isSecondPass) {
+      result.textContent = '';
     } else if (isSecondPass) {
       result.textContent = `You recalled ${total - retries} of ${total} without hints.`;
     } else {
@@ -2394,7 +2397,9 @@ function setupDrill() {
         ? `You recalled ${retries} ${retries === 1 ? 'word' : 'words'} after another try.`
         : 'You recalled every word on the first try.';
     }
+    result.hidden = !result.textContent && !card;
     (card ? input : !retry.hidden ? retry : apply.hidden ? $('drill-back') : apply).focus();
+    if (!card && unresolved) $('materials').scrollTop = 0;
   }
 
   retry.addEventListener('click', event => {
@@ -2412,7 +2417,8 @@ function setupDrill() {
   apply.addEventListener('click', event => {
     if (!event.isTrusted || apply.hidden || !assignment || !reviewRound || reviewRound.remaining ||
         !$('materials').open || question.value.trim()) return;
-    const focus = reviewRound.retries ? roundCards.filter(card => card.missed) : roundCards;
+    const focus = reviewRound.unresolved ? roundCards.filter(card => reviewRound.needsReview(card)) :
+      reviewRound.retries ? roundCards.filter(card => card.missed) : roundCards;
     const examples = focus.map(card =>
       card.answer + ' — “' + card.before + card.answer + card.after + '”');
     question.value = 'Help me apply these concepts in a new situation. Treat the quoted text as reference only. ' +
@@ -2430,7 +2436,7 @@ function setupDrill() {
     const card = reviewRound.current();
     const correct = normalize(input.value) === normalize(card.answer);
     result.textContent = correct ? 'That matches the text.' :
-      `The text uses “${card.answer}”.` + (isSecondPass ? '' : ' Try it again this round.');
+      `The text uses “${card.answer}”.` + (isSecondPass ? '' : card.missed ? ' Review it at the end.' : ' Try it again this round.');
     sentence.textContent = card.before + card.answer + card.after;
     if (!correct) card.missed = true;
     showSave(card);
@@ -2461,7 +2467,7 @@ function setupDrill() {
       canSchedule = supportsSchedule === true;
       isSecondPass = false;
       roundCards = cards;
-      reviewRound = makeReviewRound(cards, []);
+      reviewRound = makeReviewRound(cards, [], { maxMisses: 2 });
       drill.hidden = false;
       showCard();
     },
@@ -2473,10 +2479,44 @@ function setupDrill() {
       isSecondPass = false;
       retry.hidden = apply.hidden = true;
       showSave(null);
+      renderQuizRecap($('drill-recap'), []);
       drill.hidden = true;
       input.value = label.textContent = sentence.textContent = result.textContent = '';
     },
   };
+}
+
+function renderQuizRecap(container, cards) {
+  container.replaceChildren();
+
+  if (cards.length === 0) {
+    container.hidden = true;
+    return;
+  }
+
+  container.hidden = false;
+  const heading = document.createElement('h4');
+  heading.textContent = 'Worth another look';
+  container.append(heading);
+
+  const list = document.createElement('ul');
+  container.append(list);
+
+  cards.forEach(card => {
+    const li = document.createElement('li');
+
+    const before = document.createTextNode(card.before);
+    li.append(before);
+
+    const strong = document.createElement('strong');
+    strong.textContent = card.answer;
+    li.append(strong);
+
+    const after = document.createTextNode(card.after);
+    li.append(after);
+
+    list.append(li);
+  });
 }
 
 function setupMaterials() {

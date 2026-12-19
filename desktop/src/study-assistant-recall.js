@@ -101,28 +101,39 @@ function chooseReview(items, matches, dueOnly) {
   return { ordered, selection, dueCount: due.length };
 }
 
-function makeReviewRound(items, matches, { repeatMisses = true } = {}) {
+function makeReviewRound(items, matches, { repeatMisses = true, maxMisses = Infinity } = {}) {
   const queue = matches.length ? [...matches] : [...items];
   const omitted = items.filter(item => !queue.includes(item));
-  const retries = new Set();
+  const retries = new Map();
+  const unresolved = new Set();
+
   return {
     current() { return queue[0] || null; },
-    includeAll() {
-      queue.push(...omitted);
-      omitted.length = 0;
-    },
+    includeAll() { queue.push(...omitted); omitted.length = 0; },
     grade(again) {
       if (!queue.length) return;
       const current = queue.shift();
+
       if (again) {
-        if (repeatMisses) queue.push(current);
-        retries.add(current);
+        const currentMissCount = retries.get(current) || 0;
+        const nextMissCount = currentMissCount + 1;
+        retries.set(current, nextMissCount);
+
+        if (repeatMisses && nextMissCount < maxMisses) {
+          queue.push(current);
+        } else {
+          unresolved.add(current);
+        }
+      } else {
+        unresolved.delete(current);
       }
     },
     get remaining() { return queue.length; },
     get total() { return items.length - omitted.length; },
     get omitted() { return omitted.length; },
     get retries() { return retries.size; },
+    needsReview(card) { return unresolved.has(card); },
+    get unresolved() { return unresolved.size; },
   };
 }
 

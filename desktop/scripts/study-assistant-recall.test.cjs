@@ -469,3 +469,39 @@ test('retry hints reveal only the edges of a validated word', () => {
     assert.deepEqual(recallHints(bad), []);
   }
 });
+
+test('bounded quiz retries count distinct misses and keep only unresolved cards', () => {
+  const a = {}, b = {};
+  const round = makeReviewRound([a, b], [], { maxMisses: 2 });
+  assert.strictEqual(round.current(), a);
+  round.grade(true);
+  assert.strictEqual(round.current(), b);
+  assert.strictEqual(round.retries, 1);
+  round.grade(true);
+  assert.strictEqual(round.current(), a);
+  assert.strictEqual(round.retries, 2);
+  round.grade(true);
+  assert.strictEqual(round.current(), b);
+  assert.strictEqual(round.retries, 2);
+  assert.strictEqual(round.unresolved, 1);
+  round.grade(false);
+  round.grade(true);
+  assert.equal(round.remaining, 0);
+  assert.equal(round.retries, 2);
+  assert.equal(round.unresolved, 1);
+  assert.equal(round.needsReview(a), true);
+  assert.equal(round.needsReview(b), false);
+});
+
+test('note review remains unlimited and no-hint rounds stop on the first miss', () => {
+  const a = {};
+  const notes = makeReviewRound([a], []);
+  for (let i = 0; i < 10; i++) notes.grade(true);
+  assert.equal(notes.current(), a);
+  notes.grade(false);
+  assert.equal(notes.unresolved, 0);
+  const final = makeReviewRound([a], [], { repeatMisses: false });
+  final.grade(true);
+  assert.equal(final.remaining, 0);
+  assert.equal(final.unresolved, 1);
+});
