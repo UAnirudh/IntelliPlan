@@ -43,8 +43,10 @@ This option appears when the server supports earlier searches.
 **Find later time** searches at least 15 minutes after the proposed start.
 If the selected length cannot fit, supported planners suggest the longest
 shorter gap of at least five minutes before midnight and the deadline.
-If no gap fits, Plani checks the next day once for the full requested length,
-starting at least 15 minutes after the same proposed time. An unavailable
+If no gap fits, Plani checks the next day for the full requested length, first looking
+at least 15 minutes after the proposed time. If no later opening fits, it
+checks once more from 8 AM in the planner’s time zone when that would
+expand the search. This also applies to **Find … min next day**. An unavailable
 calendar stops the search. Review the date, duration and time, then select
 **Move session** to save.
 If the proposed session is too short, **Find … min next day** repeats the

@@ -5,6 +5,7 @@ const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { verifyScheduledStart } = require('./scheduled-verification');
+const { nextDayOpening } = require('./next-day-opening');
 const { readSharedAssignments } = require('./shared-materials');
 const { makeCanvasPreparation } = require('./canvas-preparation');
 const { makeGoalReminder } = require('./study-goal-reminder');
@@ -928,8 +929,17 @@ function makeStudyAssistant({
         if (signal.aborted || state.reviewedOffer !== offer || offer.moveLookup !== lookup) return {};
       }
     }
+    let anchor = input.start;
+    if (findOpening && !earlier && (triedNextDay || input.fullLength === true)) {
+      const isCurrent = () => !signal.aborted && state.reviewedOffer === offer && offer.moveLookup === lookup &&
+        !state.window.isDestroyed() && state.window.isFocused();
+      const next = await nextDayOpening(payload, result, isCurrent, body => postMove(state, body));
+      if (!next || !isCurrent()) return {};
+      result = next.result;
+      anchor = next.anchor;
+    }
     if (triedNextDay && result.noOpening && result.unsaved && result.error) {
-      return { error: 'No later slot fits, and the full session won’t fit the next day. Try another time or length.' };
+      return { error: 'No later slot fits. Try a different time or length for the next day.' };
     }
     if (result.error) return { ...result, refreshAgenda: result.stale === true };
     let summary = text(result.summary, 450);
@@ -947,7 +957,7 @@ function makeStudyAssistant({
         payload.duration_minutes = minutes;
         summary = minutes + ' min available of ' + durationMinutes + ' requested. ' + summary;
       }
-      if (!validOpening(result, input.start, minutes, earlier)) return { error: 'Could not verify this opening.' };
+      if (!validOpening(result, anchor, minutes, earlier)) return { error: 'Could not verify this opening.' };
       payload.start = result.block.start;
     }
     const range = reviewedRange(payload, offer);

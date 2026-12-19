@@ -519,7 +519,7 @@ async function reviewAgenda(item, trigger) {
   $('study-move-scope').textContent = reviewSelection.canFindEarlier ?
     'Search at least 15 minutes earlier or later. Earlier keeps the full length. Later can suggest a shorter session or the next day.' :
     reviewSelection.canFindOpening ?
-    'Search 15+ minutes later. If needed, try a shorter slot, then the full length next day.' : extendedMove ?
+    'Search 15+ minutes later, then try a shorter slot. If needed, check the full length next day, including mornings from 8 AM.' : extendedMove ?
     'Choose a day and a length from 5 to 300 minutes. Check the time before saving.' :
     'Keeps the session length. Open Planner to choose another day.';
   if (extendedMove) {
@@ -1781,7 +1781,7 @@ async function previewStudyMove(findOpening, nextDraft = null, earlier = false) 
     if (fullNext) {
       $('find-full-next').textContent = 'Find ' + fullNext.minutes + ' min next day';
       $('find-full-next').title = 'Search ' + agendaDate.format(new Date(fullNext.date)) +
-        ' at least 15 minutes after ' + fullNext.time + ' in the planner time zone';
+        ' after ' + fullNext.time + ', then from 8 AM if needed, in the planner time zone';
       updateStudyControls();
     }
   }
