@@ -170,7 +170,7 @@ function setupCropTutor($, bridge, preview, canUse) {
     elements.readBtn.hidden = true;
     elements.work.hidden = false;
     elements.equation.value = makeCircleCoach(text) ? text.trim() : '';
-    updateStatus(elements.equation.value ? 'Check the equation before starting.' : 'Type an equation like 3x + 4 = 19 or 5x + 3 = 2x + 15.');
+    updateStatus(elements.equation.value ? 'Check the equation before starting.' : 'Type an equation like 3x + 4 = 19, 3(x + 4) = 21 or 5x + 3 = 2x + 15.');
     elements.equation.focus();
   });
 

@@ -257,6 +257,10 @@ stays on this device and leaves the original screen crop and cloud draft intact.
 Enter a fraction like **4/6** or an exact decimal for the final answer. Plani
 shows the reduced fraction and checks it by substitution. Rounded answers
 such as **0.666667** for two thirds get a hint.
+For **3(x − 4) = 21**, Plani asks you to multiply the signed constant first,
+then guides you through the expanded equation. Use a multiplier from 2 to 99,
+an offset of 1 to 99 inside the parentheses and an integer result from −9999 to 9999.
+
 With x on one side, the coefficient must be 2 to 99. With x on both sides,
 use different positive whole-number coefficients up to 99. A plain x counts
 as 1. Each variable term needs a nonzero integer offset up to 999 in

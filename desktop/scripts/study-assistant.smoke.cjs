@@ -2925,6 +2925,7 @@ async function main() {
     assert.equal(await script(indicator, 'selectionMode'), 'selected');
     if (process.argv.includes('--test-local-ocr')) await exerciseCropCoach();
     async function exerciseCropCoach(fraction = false) {
+      const distribute = !fraction && process.argv.includes('--distribute');
       const both = !fraction && process.argv.includes('--both-sides');
       await script(indicator, `
         (() => {
@@ -2936,15 +2937,15 @@ async function main() {
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.fillStyle = 'black';
           ctx.font = '32px "Times New Roman"';
-          ctx.fillText('${both ? '5x + 3 = 2x + 15' : fraction ? '6x + 2 = 6' : '3x + 12 = 27'}', 15, 65);
+          ctx.fillText('${distribute ? '3(x + 4) = 21' : both ? '5x + 3 = 2x + 15' : fraction ? '6x + 2 = 6' : '3x + 12 = 27'}', 15, 65);
         })()`);
       await click(indicator, '#crop-read');
       await until(() => shownControl(indicator, 'crop-work'), 'OCR finished');
 
       const equationValue = await script(indicator, '$("crop-equation").value.toLowerCase()');
-      assert.equal(equationValue.replaceAll(' ', ''), both ? '5x+3=2x+15' : fraction ? '6x+2=6' : '3x+12=27');
-      if (both) {
-        const steps = ['3', '12', '4'];
+      assert.equal(equationValue.replaceAll(' ', ''), distribute ? '3(x+4)=21' : both ? '5x+3=2x+15' : fraction ? '6x+2=6' : '3x+12=27');
+      if (both || distribute) {
+        const steps = distribute ? ['12', '9', '3'] : ['3', '12', '4'];
         await click(indicator, '#crop-start');
         for (const [index, step] of steps.entries()) {
           assert.match(await readText(indicator, '#coach-display'), new RegExp('Step ' + (index + 1) + ' of 3'));
@@ -2953,13 +2954,14 @@ async function main() {
           await click(indicator, '#crop-check');
           if (index === 0) {
             await pause(150);
-            await captureForReview(indicator, 'crop-both.png');
+            await captureForReview(indicator, distribute ? 'crop-distribute.png' : 'crop-both.png');
           }
         }
         assert.match(await readText(indicator, '#crop-status'), /Correct/);
         await click(indicator, '#crop-similar');
         const result = await script(indicator, '$("crop-equation").value');
-        assert.equal(result.match(/x/g).length, 2);
+        if (distribute) assert.ok(['3(x + 4) = 18', '3(x + 4) = 24'].includes(result));
+        else assert.equal(result.match(/x/g).length, 2);
       } else if (fraction) {
         await click(indicator, '#crop-start');
 
