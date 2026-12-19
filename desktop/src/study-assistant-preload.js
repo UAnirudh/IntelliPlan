@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('studyAssistant', {
   onStudyOffer(callback) {
     ipcRenderer.on('study-assistant:study-offer', (_event, timing) => callback(timing));
   },
+  skillReviews: action => call('skill-reviews', action),
   plan: () => call('plan'),
   agenda: day => call('agenda', day),
   closeAgenda: () => call('close-agenda'),

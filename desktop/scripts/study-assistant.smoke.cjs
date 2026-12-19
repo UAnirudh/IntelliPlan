@@ -1028,6 +1028,46 @@ async function main() {
     console.log('PASS agenda Canvas');
     return;
   }
+  if (process.argv.includes('--skill-panel-only')) {
+    reviewRecords[studyOfferScope] = [{ level: 6, stage: 0, due: 1 }];
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+    await until(() => shownControl(panel, 'skill-launch'), 'ready');
+    await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await captureForReview(panel, 'skill-launch.png');
+    await click(panel, '#skill-launch');
+    await until(() => script(panel, 'document.getElementById("skill-dialog").open'), 'practice');
+    await panel.webContents.insertText('999');
+    await click(panel, '#skill-check');
+    assert.match(await readText(panel, '#skill-feedback'), /Subtract|Add/);
+    assert.equal(await shownControl(panel, 'skill-save'), false);
+    panel.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    await until(() => script(panel, 'document.getElementById("skill-input").value === "" && !document.getElementById("skill-dialog").open'), 'discarded answer');
+    assert.equal(reviewRecords[studyOfferScope][0].stage, 0);
+    await click(panel, '#skill-launch');
+    await until(() => script(panel, 'document.getElementById("skill-dialog").open'), 'retry');
+    const eq = await readText(panel, '#skill-equation');
+    const match = eq.match(/^x \/ (\d+) ([+-]) (\d+) = (-?\d+)$/);
+    const divisor = parseInt(match[1]);
+    const operator = match[2];
+    const offset = parseInt(match[3]);
+    const rhs = parseInt(match[4]);
+    const answer = (operator === '+' ? rhs - offset : rhs + offset) * divisor;
+    await click(panel, '#skill-input');
+    await panel.webContents.insertText(String(answer));
+    await click(panel, '#skill-check');
+    assert.match(await readText(panel, '#skill-feedback'), /Correct/);
+    assert.equal(reviewRecords[studyOfferScope][0].stage, 0);
+    await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await captureForReview(panel, 'skill-solved.png');
+    await click(panel, '#skill-save');
+    await until(() => reviewRecords[studyOfferScope][0].stage === 1, 'saved');
+    await until(() => script(panel, 'document.getElementById("skill-launch").hidden'), 'hidden');
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS panel skill review');
+    return;
+  }
   const earlyOffer = process.argv.includes('--early-offer-only');
   if (offerDeadline || offerCourse || earlyOffer || process.argv.includes('--study-offers-only') || process.argv.includes('--stale-offer-only')) {
     active = null;

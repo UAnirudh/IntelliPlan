@@ -1797,6 +1797,7 @@ $('cancel-study-move').addEventListener('click', cancelMove);
 $('show-agenda').addEventListener('click', event => {
   if (event.isTrusted) setAgendaOpen(agenda.hidden);
 });
+setupSkillReview($, assistant);
 $('open-monitoring').hidden = !navigator.platform.startsWith('Win');
 $('open-monitoring').addEventListener('click', async event => {
   if (!event.isTrusted) return;
@@ -1900,7 +1901,7 @@ question.addEventListener('input', () => {
   updateControls();
 });
 document.addEventListener('keydown', event => {
-  if ($('recall').open || $('materials').open || $('calendar-warning').open) return;
+  if ($('skill-dialog').open || $('recall').open || $('materials').open || $('calendar-warning').open) return;
   if (event.isTrusted && event.key === 'Escape') {
     const action = escapeAction();
     if (action === 'crop') {

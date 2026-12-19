@@ -1539,14 +1539,21 @@ function makeStudyAssistant({
     return { width: next.width, height: next.height };
   });
   localHandler('close', dismiss);
+  const getScope = async signal => {
+    const target = origin();
+    const generation = accountGeneration;
+    const result = await api({ lifecycle: { signal } }, OFFER_ROUTE);
+    if (result.available === true && origin() === target && generation === accountGeneration) return result.scope;
+  };
+  const panelReviews = makeReviewStore({ read: readReviews, write: writeReviews, getScope });
+  localHandler('skill-reviews', (state, action) => {
+    if (!Object.keys(readReviews() || {}).length) return {};
+    if (action !== undefined && (!state.window.isFocused() || !action || typeof action !== 'object')) return {};
+    state.skillState ??= { signal: state.lifecycle.signal };
+    return panelReviews(state.skillState, action);
+  });
   localHandler('open-monitoring', state => {
     if (!state.window.isFocused()) return { error: 'Open Study Assistant to set up monitoring.' };
-    const getScope = async signal => {
-      const target = origin();
-      const generation = accountGeneration;
-      const result = await api({ lifecycle: { signal } }, OFFER_ROUTE);
-      if (result.available === true && origin() === target && generation === accountGeneration) return result.scope;
-    };
     observation ??= makeScreenObservation({
       origin,
       checkPermission: signal => api({ lifecycle: { signal } }, ACTIVE_API + '/focus-permission'),
