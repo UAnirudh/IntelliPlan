@@ -16,8 +16,8 @@ class InvalidSeriesStart(ValueError):
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
-def unique_local_instant(local, zone):
-    """Resolve a wall time only when it represents exactly one UTC instant."""
+def local_instants(local, zone):
+    """Return all UTC instants corresponding to a local wall time."""
     if local.tzinfo is not None:
         raise ValueError("Expected a local wall time without an offset.")
     if not isinstance(zone, tzinfo):
@@ -28,6 +28,12 @@ def unique_local_instant(local, zone):
         utc = aware.astimezone(timezone.utc)
         if utc.astimezone(zone).replace(tzinfo=None) == local:
             candidates.add(utc)
+    return candidates
+
+
+def unique_local_instant(local, zone):
+    """Resolve a wall time only when it represents exactly one UTC instant."""
+    candidates = local_instants(local, zone)
     if len(candidates) != 1:
         raise ValueError("The local time is ambiguous or does not exist.")
     return next(iter(candidates))
