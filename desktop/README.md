@@ -396,7 +396,9 @@ on this device. Only the skill level, interval stage and due day are kept.
 A first-try solution schedules practice for tomorrow. Later first-try
 solutions on or after the due day extend the interval to 3, 7 and 14 days.
 If you needed another attempt, the skill is due now. Before typing a new
-answer, choose **Review** for the earliest due skill. **Clear reviews**
+answer, choose **Review** for the earliest due skill. When you open the
+Windows monitoring panel, a due skill also appears above the walkthrough.
+Select it to go straight to a fresh problem without starting screen capture. **Clear reviews**
 deletes all five skills’ schedules for this account and keeps the saved level.
 Freeform writing and reading responses are ungraded.
 Use **Back** and **Next** to revisit your optional scratch answers. Switching

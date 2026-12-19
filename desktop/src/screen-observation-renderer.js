@@ -484,8 +484,6 @@ function setupEquationPractice() {
     saveReview.hidden = !(game.current().solved && !recorded);
     clearReview.hidden = records.length === 0;
 
-    const skillNames = ['', 'addition', 'subtraction', 'negative solutions', 'both sides', 'parentheses'];
-
     startReview.hidden = !(records.length > 0 && nextRecord && !touched && nextRecord.due <= today && !game.current().solved);
 
     for (const btn of [saveReview, clearReview, startReview]) btn.disabled = reviewBusy || busy;
@@ -508,7 +506,8 @@ function setupEquationPractice() {
     refreshControls();
 
     try {
-      const result = await bridge.reviews(action);
+      const result = await reviewRequest(action);
+      reviewEntry.show(result);
 
       if (game !== snapshot) return;
       if (!result?.records) throw new Error();
@@ -517,6 +516,7 @@ function setupEquationPractice() {
     } catch {
       if (game === snapshot) {
         reviews = null;
+        reviewEntry.show(null);
         statusEl.textContent = 'Reviews unavailable. Reopen the guide to retry.';
       }
     } finally {
@@ -669,12 +669,14 @@ function setupEquationPractice() {
   });
 
   return {
-    show() {
+    show(level, schedule) {
       if (!game) {
-        game = makeEquationPractice();
+        game = makeEquationPractice(Math.random, level);
+        reviews = schedule || null;
+        touched = Boolean(level);
         render();
         if (bridge.level) syncLevel();
-        if (bridge.reviews) syncReview();
+        if (!schedule && bridge.reviews) syncReview();
       }
       panel.hidden = false;
     },
@@ -708,20 +710,33 @@ const guideReader = attachLocalReader($('guide-read'),
     ($('equation-panel').hidden ? '' : ' ' + $('equation-prompt').textContent + '. ' + $('equation-result').textContent),
   () => coachIndex >= 0 && !compact && !offer.hidden && !pending && !asking);
 
+let readingReviews;
+function reviewRequest(action) {
+  if (action !== undefined) return bridge.reviews(action);
+  readingReviews ??= bridge.reviews().finally(() => { readingReviews = null; });
+  return readingReviews;
+}
+
+const reviewEntry = createReviewEntry($('due-review'), { reviews: reviewRequest }, openManualGuide);
 $('guide-open').addEventListener('click', event => {
-  if (!event.isTrusted || compact || pending || asking || !offer.hidden ||
+  if (event.isTrusted) openManualGuide();
+});
+
+function openManualGuide(level, schedule) {
+  if (compact || pending || asking || !offer.hidden ||
       document.hidden || !document.hasFocus() || $('guide-open').disabled) return;
   clearTip();
   manualGuide = true;
   coachGuide = retryPlan(cloudAllowed ? tutorStyle.activeGuide() : savedStyle).guide;
-  coachIndex = 0;
+  coachIndex = level ? 2 : 0;
+  if (level) subject.value = 'math';
   $('retry-hint').hidden = true;
   $('retry-dismiss').textContent = 'Close guide';
   offer.hidden = false;
-  renderCoachingStep();
-  subject.focus();
+  renderCoachingStep(level, schedule);
+  if (!level) subject.focus();
   updateStrip();
-});
+}
 
 subject.addEventListener('change', event => {
   if (coachIndex < 0 || !canCoach(event)) return;
@@ -748,12 +763,12 @@ function resetCoaching() {
   $('retry-progress').hidden = $('retry-back').hidden = true;
 }
 
-function renderCoachingStep() {
+function renderCoachingStep(level, schedule) {
   guideReader.stop();
   subject.hidden = false;
   const practice = coachIndex === 2 && subject.value === 'math';
   if (practice) {
-    equations.show();
+    equations.show(level, schedule);
     $('guide-scratch').hidden = $('guide-count').hidden = true;
   } else {
     equations.hide();
@@ -1409,3 +1424,4 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', release);
 void loadSources();
 void syncStyle();
+void reviewEntry.refresh();

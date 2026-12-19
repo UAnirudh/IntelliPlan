@@ -2647,12 +2647,29 @@ async function main() {
         window.isVisible() && window.getTitle() === 'Plani Screen Monitoring'), 'monitoring indicator');
     }
     const fixture = await openFixture();
+    if (process.argv.includes('--local-coach')) {
+      reviewRecords[studyOfferScope] = [{ level: 5, stage: 0, due: 1 }];
+    }
     const indicator = await openIndicator(fixture);
     assert.equal(indicator.isContentProtected(), false, 'the monitoring indicator is visible in capture');
     await until(async () => /unavailable for this account/.test(await readText(indicator, '#message')),
       'server policy denies capture before source listing');
     assert.equal(await script(indicator, 'Boolean(stream)'), false);
     if (process.argv.includes('--local-coach')) {
+      await until(() => shownControl(indicator, 'due-review'), 'due review shortcut');
+      await script(indicator, '$("due-review").click()');
+      assert.equal(await shownControl(indicator, 'equation-panel'), false);
+      await script(indicator, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await captureForReview(indicator, 'due-shortcut.png');
+      assert.ok(await script(indicator, '(() => { const b = $("due-review"); return b.scrollHeight <= b.clientHeight && b.scrollWidth <= b.clientWidth; })()'), 'review label fits');
+      await click(indicator, '#due-review');
+      await until(() => shownControl(indicator, 'equation-panel'), 'started due skill');
+      assert.equal(await readText(indicator, '#equation-level'), 'Level 5');
+      assert.equal(await script(indicator, '!stream && !cloudAllowed'), true);
+      await click(indicator, '#clear-review');
+      await until(() => !reviewRecords[studyOfferScope], 'cleared initial reviews');
+      await click(indicator, '#retry-dismiss');
+      assert.equal(await script(indicator, '$("due-review").hidden'), true);
       async function openMath() {
         await click(indicator, '#guide-open');
         await until(() => shownControl(indicator, 'guide-subject'), 'local walkthrough before capture');
