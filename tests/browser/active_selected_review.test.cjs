@@ -37,7 +37,8 @@ function scenario(responses) {
   };
   const review = source.slice(source.indexOf('  function showChangedReview('), source.indexOf('  function showAdhoc('));
   const start = source.slice(source.indexOf('  function start()'), source.indexOf('  function beginTicking()'));
-  vm.runInNewContext(review + start.replace("    api('/api/active/start'", "    return api('/api/active/start'"), context);
+  const recovery = source.slice(source.indexOf('  function recoverStart('), source.indexOf('  function adhocStart('));
+  vm.runInNewContext(review + recovery + start.replace("    api('/api/active/start'", "    return api('/api/active/start'"), context);
   return { ...context, context, requests };
 }
 
@@ -85,3 +86,13 @@ test('Start recovers a concurrent timer and refuses a stale reviewed offer', asy
   }
 });
 
+
+test('lost start response restores the active session without issuing a second start', async () => {
+  const saved = { id: 75, title: 'Selected' };
+  const { context, requests } = scenario([{}, { next: offer }, new TypeError('Network lost'), { session: saved }]);
+  await context.loadNext(offer.block_id, offer.date, null, revision);
+  await context.start();
+  assert.equal(requests.filter(request => request.path === '/api/active/start').length, 1);
+  assert.equal(requests.at(-1).path, '/api/active/current');
+  assert.equal(context.IPA.session, saved);
+});

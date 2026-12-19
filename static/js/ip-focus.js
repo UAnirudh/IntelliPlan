@@ -186,6 +186,7 @@
     this.lastError = null;
     var generation = this.generation;
     this.source = options.source || 'local';
+    this.paperStudy = options.paperStudy === true;
     if (this.source === 'phone') this.remote = new window.IPStudyCamera.Peer({
       onInvite: options.onInvite, onEnded: function (e) {
         if (generation !== self.generation) return;
@@ -265,7 +266,9 @@
       .detect(this.canvas)
       .then(function (faces) {
         if (!faces || !faces.length) {
-          return { state: STATE.ABSENT, confidence: 0.7, source: 'camera' };
+          return self.paperStudy
+            ? { state: STATE.UNKNOWN, confidence: 0, source: 'camera' }
+            : { state: STATE.ABSENT, confidence: 0.7, source: 'camera' };
         }
         var sample = self._classify(faces[0]);
         var box = faces[0].boundingBox;
@@ -374,6 +377,11 @@
     var centreX = box.x + box.width / 2;
     var offset = Math.abs(centreX - frameW / 2) / frameW;
     var confidence = clamp(0.5 + area * 2, 0.4, 0.85);
+
+    if (this.paperStudy) {
+      // Looking down or to one side is expected when reading or writing.
+      return { state: STATE.FOCUSED, confidence: confidence, source: 'camera' };
+    }
 
     var landmarks = face.landmarks || [];
     var eyes = landmarks.filter(function (l) { return l.type === 'eye'; });
@@ -585,6 +593,9 @@
    */
   FocusTracker.prototype._fuse = function (presenceSample, cameraSample) {
     if (cameraSample.state === STATE.UNKNOWN || cameraSample.confidence < MIN_CONFIDENCE) {
+      if (this.camera?.paperStudy && presenceSample.state !== STATE.FOCUSED) {
+        return { state: STATE.UNKNOWN, confidence: 0, source: 'camera' };
+      }
       return presenceSample;
     }
     if (presenceSample.state === STATE.FOCUSED && cameraSample.state === STATE.FOCUSED) {

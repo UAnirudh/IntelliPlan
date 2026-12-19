@@ -22,6 +22,7 @@
 <!-- The controller is shared with the phone template. Both render the same
      element ids on purpose: that contract is what lets one tested
      controller drive two layouts instead of two copies drifting apart. -->
+<script src="{{ url_for('static', filename='js/ip-study-timelapse.js') }}?v={{ asset_v }}" defer></script>
 <script src="{{ url_for('static', filename='js/ip-active.js') }}?v={{ asset_v }}" defer></script>
 <style>
 /* Active study surface.
@@ -534,8 +535,7 @@
         <video id="ipaSelfView" class="ipa-selfview" playsinline muted hidden
                aria-label="Live preview of your camera"></video>
         <p class="ipa-focus-note" id="ipaSelfViewNote" hidden>
-          This is the picture being checked, on your device. It is not
-          recorded. A paired phone sends video only to this study browser.
+          This is the picture being checked, on your device. Checking does not record video. A paired phone sends video only to this study browser.
         </p>
       </div>
 
@@ -547,7 +547,7 @@
         {% if focus_requires_sign_in %}Camera check-ins stay off for guest sessions. Sign in before turning them on.
         {% else %}
         Summary counts reach your account. With a paired phone, encrypted connection details also pass through IntelliPlan
-        temporarily so the devices can connect. Video is never recorded or uploaded to IntelliPlan; frames
+        temporarily so the devices can connect. Timelapse frames stay in this tab until you download them. Video is never uploaded to IntelliPlan; frames
         are examined in your study browser and discarded. Camera frames are not sent to Groq or another AI provider. Summary counts record:
         how many checks saw someone, how many didn't. No images, no face data. It's a rough
         signal, not a measurement, so treat it as a nudge rather than a verdict.
@@ -584,6 +584,8 @@
 
     <div class="ipa-learned" id="ipaLearned" hidden></div>
   </section>
+
+  {% if focus_allowed %}{% include "partials/study_timelapse.html" %}{% endif %}
 
   <section class="ipa-upnext" id="ipaUpNext" hidden>
     <h2>After this</h2>

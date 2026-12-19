@@ -167,11 +167,17 @@ class StudentContext:
         # the fallback away from a slot but never marks that time unavailable.
         unchecked = recurring_unchecked_slot(self.outcome_rows, now.date())
         local_slots = []
+        first_hour = scheduler_engine.SLOT_WINDOWS['morning'][0]
+        last_hour = scheduler_engine.SLOT_WINDOWS['evening'][1]
         for row in self.session_rows:
             started = row.get("started_at")
             if not isinstance(started, datetime):
                 continue
             local = to_local(started, self.timezone_name, self.timezone_offset_minutes)
+            # Explicit availability can include early or late hours. An
+            # night session is outside the automatic study windows.
+            if not first_hour <= local.hour < last_hour:
+                continue
             slot = slot_for_hour(local.hour)
             if slot != unchecked:
                 local_slots.append({**row, "slot": slot})
@@ -366,6 +372,7 @@ class SchedulingService:
             if override.get("add"):
                 windows = scheduler_engine.extend_windows(
                     windows, day, override["add"], self._ctx.preferred_time, now=now,
+                    commitments=self._ctx.commitments, busy_by_date=self._ctx.busy_by_date,
                 )
             # Break estimates guide load preferences. Actual ordered clock
             # placement, including transitions, determines hard feasibility.
@@ -405,7 +412,8 @@ class SchedulingService:
         extra = (self._overrides.get(day) or {}).get('add')
         if extra:
             windows = scheduler_engine.extend_windows(
-                windows, day, extra, self._ctx.preferred_time, now=now)
+                windows, day, extra, self._ctx.preferred_time, now=now,
+                commitments=self._ctx.commitments, busy_by_date=self._ctx.busy_by_date)
         return windows
 
     def verify(self, data, now: datetime):
@@ -1064,7 +1072,10 @@ def plan_to_schedule_data(
             busy_by_date=busy_by_date)
         extra = (extra_minutes_by_date or {}).get(day.day)
         if extra:
-            windows = scheduler_engine.extend_windows(windows, day.day, extra, preferred_time, now=now)
+            windows = scheduler_engine.extend_windows(
+                windows, day.day, extra, preferred_time, now=now,
+                commitments=commitments, busy_by_date=busy_by_date,
+            )
         windows_by_day[day.day] = windows
     try:
         calendar_sittings = size_calendar_sittings(plan, windows_by_day, dna, now=now)

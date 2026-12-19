@@ -232,6 +232,19 @@ def _subtract(base: tuple[int, int], busy: Sequence[tuple[int, int]]) -> list[tu
     return pieces
 
 
+def _blocked_minutes(target, commitments, busy_by_date) -> list[tuple[int, int]]:
+    dated: list[tuple[int, int]] = []
+    for start_m, end_m in (busy_by_date or {}).get(target, ()) or ():
+        try:
+            start_i, end_i = int(start_m), int(end_m)
+        except (TypeError, ValueError):
+            continue
+        if end_i > start_i:
+            dated.append((max(0, start_i), min(24 * 60, end_i)))
+    recurring = parse_commitments(commitments).get(DAY_ABBR[target.weekday()], [])
+    return _merge(list(recurring) + dated)
+
+
 def windows_for_date(
     target: _date,
     availability: Mapping[str, Any] | None = None,
@@ -280,15 +293,7 @@ def windows_for_date(
             slots = [fallback if fallback in SLOT_WINDOWS else "evening"]
         slots.sort(key=lambda s: SLOT_ORDER.index(s))
 
-    dated: list[tuple[int, int]] = []
-    for start_m, end_m in (busy_by_date or {}).get(target, ()) or ():
-        try:
-            start_i, end_i = int(start_m), int(end_m)
-        except (TypeError, ValueError):
-            continue
-        if end_i > start_i:
-            dated.append((max(0, start_i), min(24 * 60, end_i)))
-    busy = _merge(list(parse_commitments(commitments).get(day_key, [])) + dated)
+    busy = _blocked_minutes(target, commitments, busy_by_date)
     bases = [explicit_range] if explicit_range else _merge(
         (SLOT_WINDOWS[s][0] * 60, SLOT_WINDOWS[s][1] * 60) for s in slots
     )
@@ -296,8 +301,9 @@ def windows_for_date(
     now = now or datetime.now()
     floor_minute = 0
     if target == now.date():
+        midnight = datetime.combine(target, datetime.min.time())
         soonest = now + timedelta(minutes=15)
-        floor_minute = soonest.hour * 60 + (soonest.minute // 5) * 5
+        floor_minute = int((soonest - midnight).total_seconds() // 300) * 5
 
     windows: list[Window] = []
     for base in bases:
@@ -327,55 +333,58 @@ def extend_windows(
     extra_minutes: int,
     preferred_time: str = "evening",
     now: datetime | None = None,
+    *,
+    commitments: str | None = None,
+    busy_by_date: Mapping[_date, Sequence[tuple[int, int]]] | None = None,
 ) -> list[Window]:
-    """Add study time the student told us about to a day's free windows.
-
-    "I have an extra two hours on Saturday" is not in their weekly
-    availability, and without this the planner would allocate the time while
-    the clock placer, reading only the availability, spilled the work off the
-    end of the day. The time goes after the last window (evenings are where
-    extra time usually comes from), then before the first once the evening
-    reaches 11 PM, and at the preferred hour on a day that had no windows at
-    all. Never earlier than 6 AM, never past 11 PM, never in the past — a
-    planner that answers "I have extra time" with a 1 AM block has not been
-    listening.
-    """
+    """Add declared time in open intervals, outside classes and calendar events."""
     extra = int(extra_minutes or 0)
     out = sorted(windows, key=lambda w: w.start)
     if extra <= 0:
         return out
-    day_start = datetime.combine(target, datetime.min.time()) + timedelta(hours=6)
-    day_end = datetime.combine(target, datetime.min.time()) + timedelta(hours=23)
+
+    midnight = datetime.combine(target, datetime.min.time())
+    def minutes_at(moment: datetime) -> int:
+        return int((moment - midnight).total_seconds() // 60)
+
     now = now or datetime.now()
-    floor = day_start
+    floor, ceiling = 6 * 60, 23 * 60
     if target == now.date():
-        soonest = now + timedelta(minutes=15)
-        soonest = soonest.replace(minute=(soonest.minute // 5) * 5, second=0, microsecond=0)
-        floor = max(day_start, soonest)
-    if floor >= day_end:
+        floor = max(floor, minutes_at(now + timedelta(minutes=15)) // 5 * 5)
+    if floor >= ceiling:
         return out
 
-    if not out:
-        hour = _EXTRA_TIME_ANCHOR_HOUR.get((preferred_time or "").lower(), 18)
-        start = max(floor, datetime.combine(target, datetime.min.time()) + timedelta(hours=hour))
-        end = min(day_end, start + timedelta(minutes=extra))
-        short = extra - int((end - start).total_seconds() // 60)
-        if short >= 5:
-            start = max(floor, start - timedelta(minutes=short))
-        if int((end - start).total_seconds() // 60) < MIN_WINDOW_MINUTES:
-            return []
-        return [Window(start=start, end=end)]
-
-    last = out[-1]
-    end = min(day_end, max(last.end, last.start) + timedelta(minutes=extra))
-    added = max(0, int((end - last.end).total_seconds() // 60))
-    out[-1] = Window(start=last.start, end=max(end, last.end))
-    short = extra - added
-    if short >= 5:
-        first = out[0]
-        start = max(floor, first.start - timedelta(minutes=short))
-        out[0] = Window(start=min(start, first.start), end=first.end)
-    return out
+    existing = [(minutes_at(w.start), minutes_at(w.end)) for w in out]
+    if existing:
+        before, after = existing[0][0], existing[-1][1]
+    else:
+        before = after = _EXTRA_TIME_ANCHOR_HOUR.get((preferred_time or "").lower(), 18) * 60
+    before = min(ceiling, max(floor, before))
+    after = min(ceiling, max(floor, after))
+    busy = _blocked_minutes(target, commitments, busy_by_date)
+    forward = _subtract((after, ceiling), busy)
+    backward = list(reversed(_subtract((floor, before), busy)))
+    between = _subtract((before, after), _merge(busy + existing))
+    added = []
+    for intervals, from_end in ((forward, False), (backward, True), (between, False)):
+        for start, end in intervals:
+            length = min(extra, end - start)
+            if length <= 0:
+                continue
+            selected = (end - length, end) if from_end else (start, start + length)
+            if length < MIN_WINDOW_MINUTES and not any(
+                selected[0] == other_end or selected[1] == other_start
+                for other_start, other_end in existing + added
+            ):
+                continue
+            added.append(selected)
+            extra -= length
+        if extra <= 0:
+            break
+    return [
+        Window(midnight + timedelta(minutes=start), midnight + timedelta(minutes=end))
+        for start, end in _merge(existing + added)
+    ]
 
 
 # ── Study DNA ─────────────────────────────────────────────────────

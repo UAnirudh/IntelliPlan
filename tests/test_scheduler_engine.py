@@ -1070,3 +1070,9 @@ def test_work_avoids_a_day_the_calendar_has_taken():
     placed, unplaced = allocate_across_days(tasks, capacity, ALLOC_MON)
     assert not unplaced
     assert placed[tuesday.isoformat()] == [], "scheduled over a calendar event"
+
+
+def test_rescheduling_before_midnight_does_not_reopen_todays_past_windows():
+    now = datetime(2026, 7, 27, 23, 53)
+    assert windows_for_date(MONDAY, {"Mon": "evening"}, now=now) == []
+    assert windows_for_date(date(2026, 7, 28), {"Tue": "afternoon"}, now=now)[0].start.hour == 12
