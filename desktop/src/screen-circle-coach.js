@@ -4,6 +4,8 @@ const readCoachNumber = (input) => {
   if (typeof input !== 'string' || input.length > 32) return null;
   const str = input.trim().replace(/[\u2212\u2013]/g, '-');
 
+  // A quotient equation can have a seven-digit integer solution.
+  if (/^[+-]?\d{7}$/.test(str)) return { n: Number(str), d: 1 };
   const fractionRegex = /^([+-]?\d{1,6})\s*\/\s*(\d{1,6})$/;
   const decimalRegex = /^[+-]?(?:\d{1,6}(?:\.\d{1,6})?|\.\d{1,6})$/;
 
@@ -35,7 +37,7 @@ function makeCircleCoach(text) {
   const regex = /^(?<a_val>[1-9]\d?)\s*x\s*(?<op>[+-])\s*(?<b_val>[1-9]\d{0,2})\s*=\s*(?<c_val>-?\d{1,4})$/i;
   const match = text.match(regex);
 
-  if (!match) return makeBothSidesCoach(text) || makeDistributionCoach(text);
+  if (!match) return makeBothSidesCoach(text) || makeDistributionCoach(text) || makeQuotientCoach(text);
 
   const a = parseInt(match.groups.a_val);
   const op = match.groups.op;
@@ -43,6 +45,59 @@ function makeCircleCoach(text) {
   const c = parseInt(match.groups.c_val);
 
   return a < 2 ? null : makeLinearCoach(a, op, b, c);
+}
+
+function makeQuotientCoach(text) {
+  const m = text.match(/^x\s*[\/÷]\s*([1-9]\d?)\s*([+-])\s*([1-9]\d{0,2})\s*=\s*(-?\d{1,4})$/i);
+  if (!m || +m[1] < 2) return null;
+
+  const den = parseInt(m[1], 10);
+  const op = m[2];
+  const offset = parseInt(m[3], 10);
+  const rhs = parseInt(m[4], 10);
+  const signOffset = op === '+' ? offset : -offset;
+  const isolated = rhs - signOffset;
+  const solution = isolated * den;
+  let step = 1;
+  const hint = message => ({ correct: false, done: false, message });
+
+  function checkSolo(input) {
+    const result = readCoachNumber(input);
+    if (!result) return hint('Please enter a valid number.');
+    const { n, d } = result;
+    if (n === solution * d) {
+      return { correct: true, done: true, message: `Correct! ${solution} / ${den} ${op} ${offset} = ${rhs}` };
+    }
+    if (n * den === isolated * d || n === isolated * d) {
+      return hint('Multiply both sides to undo the division.');
+    }
+    return hint('Try substituting the value.');
+  }
+
+  return {
+    checkSolo,
+    prompt() {
+      if (step === 1) {
+        return `Step 1 of 2 · ${op === '+' ? 'Subtract' : 'Add'} ${offset} on both sides. What is x / ${den}?`;
+      } else {
+        return `Step 2 of 2 · x / ${den} = ${isolated}. Multiply both sides by ${den}. What is x?`;
+      }
+    },
+    check(input) {
+      if (step === 2) return checkSolo(input);
+      const result = readCoachNumber(input);
+      if (!result || result.n !== isolated * result.d) {
+        return hint(`To undo the constant, calculate ${rhs} ${op === '+' ? '-' : '+'} ${offset}.`);
+      }
+      step = 2;
+      return { correct: true, done: false, message: 'Correct.' };
+    },
+    similar(random = Math.random) {
+      const options = [rhs - 1, rhs + 1].filter(v => Math.abs(v) <= 9999);
+      const newRhs = options[Math.floor(random() * options.length)];
+      return `x / ${den} ${op} ${offset} = ${newRhs}`;
+    }
+  };
 }
 
 function makeDistributionCoach(text) {

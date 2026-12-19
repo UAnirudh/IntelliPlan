@@ -269,7 +269,10 @@ For **3(x − 4) = 21**, Plani asks you to multiply the signed constant first,
 then guides you through the expanded equation. Use a multiplier from 2 to 99,
 an offset of 1 to 99 inside the parentheses and an integer result from −9999 to 9999.
 
-With x on one side, the coefficient must be 2 to 99. With x on both sides,
+For **x / 3 + 4 = 9**, undo the constant first, then multiply both sides by 3.
+Use / or ÷ with a divisor from 2 to 99.
+
+For multiplication on one side, the coefficient must be 2 to 99. With x on both sides,
 use different positive whole-number coefficients up to 99. A plain x counts
 as 1. Each variable term needs a nonzero integer offset up to 999 in
 magnitude. Plani first helps you collect x terms, then checks your answer

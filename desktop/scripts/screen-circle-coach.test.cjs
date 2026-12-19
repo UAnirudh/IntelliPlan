@@ -285,3 +285,83 @@ test('Distribution: Large coefficients and parsing verification', () => {
     assert.strictEqual(result.done, true);
   }
 });
+
+test('check(string) sequence for x / 3 + 4 = 9', () => {
+  const coach = makeCircleCoach('x / 3 + 4 = 9');
+  assert.match(coach.prompt(), /Step 1 of 2/);
+  assert.equal(coach.check('13').correct, false);
+  const res1 = coach.check('5');
+  assert.match(coach.prompt(), /Step 2 of 2/);
+  assert.equal(res1.correct, true);
+  assert.equal(res1.done, false);
+  const res2 = coach.check('15');
+  assert.equal(res2.correct, true);
+  assert.equal(res2.done, true);
+});
+
+test('checkSolo(string) independent final', () => {
+  const coach = makeCircleCoach('x / 3 + 4 = 9');
+  const res = coach.checkSolo('15');
+  assert.equal(res.correct, true);
+  assert.equal(res.done, true);
+});
+
+test('similar() generates new parseable equation with RHS +/-1', () => {
+  const coach = makeCircleCoach('x / 3 + 4 = 9');
+  const newEq = coach.similar();
+  assert.ok(newEq.includes('x / 3 + 4 ='));
+  const rhs = parseInt(newEq.split('=')[1].trim());
+  assert.ok(rhs === 8 || rhs === 10);
+});
+
+test('mistake handling: 5/3', () => {
+  const coach = makeCircleCoach('x / 3 + 4 = 9');
+  coach.check('5');
+  const res = coach.check('5/3');
+  assert.match(res.message, /multiply/i);
+  assert.equal(coach.check('15.000001').correct, false);
+  assert.equal(coach.check('30/2').done, true);
+  assert.strictEqual(res.correct, false);
+});
+
+test('negative X: x / 4 - 3 = -8', () => {
+  const coach = makeCircleCoach('X \u00f7 4 \u2212 3 = -8');
+  const res1 = coach.check('-5');
+  assert.equal(coach.check('-20').done, true);
+  assert.strictEqual(res1.correct, true);
+});
+
+test('zero solution', () => {
+  const coach = makeCircleCoach('x / 5 + 1 = 1');
+  const res = coach.checkSolo('0');
+  assert.strictEqual(res.correct, true);
+});
+
+test('99 divisor with -9999 RHS and +999', () => {
+  const coach = makeCircleCoach('x / 99 + 999 = -9999');
+  const res = coach.checkSolo(String((-9999 - 999) * 99));
+  assert.strictEqual(res.correct, true);
+});
+
+test('regenerated practice boundary', () => {
+  const coach = makeCircleCoach('x / 2 + 1 = 9999');
+  const newEq = coach.similar();
+  assert.ok(newEq.includes('x / 2 + 1 ='));
+  const rhs = parseInt(newEq.split('=')[1].trim());
+  assert.equal(rhs, 9998);
+  assert.equal(makeCircleCoach(newEq).checkSolo('19994').done, true);
+});
+
+test('invalid denominators 0, 1, 100', () => {
+  assert.strictEqual(makeCircleCoach('x / 0 + 1 = 2'), null);
+  assert.strictEqual(makeCircleCoach('x / 1 + 1 = 2'), null);
+  assert.strictEqual(makeCircleCoach('x / 100 + 1 = 2'), null);
+});
+
+test('missing offset', () => {
+  assert.strictEqual(makeCircleCoach('x / 3 = 9'), null);
+});
+
+test('trailing junk return null', () => {
+  assert.strictEqual(makeCircleCoach('x / 3 + 4 = 9 junk'), null);
+});
