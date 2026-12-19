@@ -804,7 +804,7 @@ function reviewRequest(action) {
   return readingReviews;
 }
 
-const reviewEntry = createReviewEntry($('due-review'), { reviews: reviewRequest }, openManualGuide);
+const reviewEntry = createReviewEntry($('due-review'), { reviews: reviewRequest }, openManualGuide, $('next-skill'));
 $('guide-open').addEventListener('click', event => {
   if (event.isTrusted) openManualGuide();
 });

@@ -10,10 +10,14 @@ function fixture() {
     querySelector: selector => selector === '.review-title' ? title : detail,
     addEventListener() {}
   };
+  const nextButton = {
+    setAttribute(name, value) { this[name] = value; },
+    addEventListener(name, handler) { this[name] = handler; }
+  };
   let resolve;
   const response = new Promise(done => { resolve = done; });
-  const entry = createReviewEntry(button, { reviews: () => response }, level => opens.push(level));
-  return { entry, button, title, detail, opens, resolve };
+  const entry = createReviewEntry(button, { reviews: () => response }, level => opens.push(level), nextButton);
+  return { entry, nextButton, button, title, detail, opens, resolve };
 }
 
 test('button and text update on entry show', () => {
@@ -21,7 +25,7 @@ test('button and text update on entry show', () => {
   entry.show({today: 10, records: [{level: 5, due: 9}, {level: 1, due: 10}]});
   assert.strictEqual(button.hidden, false);
   assert.strictEqual(title.textContent, 'Review parentheses');
-  assert.strictEqual(detail.textContent, '2 skills due');
+  assert.strictEqual(detail.textContent, '1 of 2 due');
 });
 
 test('future or missing results hide and blank text', () => {
@@ -71,4 +75,49 @@ test('mismatch stays closed', async () => {
   resolve({today: 10, records: [{level: 4, due: 9}]});
   await pending;
   assert.strictEqual(opens.length, 0);
+});
+
+test('next skill cycles through due records and skips future ones', () => {
+  const { entry, button, title, detail, nextButton } = fixture();
+  entry.show({ today: 10, records: [
+    { level: 5, due: 9 },
+    { level: 6, due: 10 },
+    { level: 2, due: 11 }
+  ] });
+  assert.strictEqual(button.hidden, false);
+  assert.strictEqual(title.textContent, 'Review parentheses');
+  assert.equal(nextButton.hidden, false);
+  assert.match(nextButton['aria-label'], /division/);
+  nextButton.click({ isTrusted: false });
+  assert.equal(detail.textContent, '1 of 2 due');
+  nextButton.click({ isTrusted: true });
+  assert.equal(detail.textContent, '2 of 2 due');
+  assert.equal(title.textContent, 'Review division');
+  nextButton.click({ isTrusted: true });
+  assert.equal(title.textContent, 'Review parentheses');
+});
+
+test('the chosen skill opens even when another review is due earlier', async () => {
+  const { entry, opens, resolve, nextButton } = fixture();
+  entry.show({ today: 10, records: [{ level: 5, due: 9 }, { level: 6, due: 10 }] });
+
+  const pending = entry.refresh(6);
+  assert.equal(nextButton.disabled, true);
+  resolve({ today: 10, records: [{ level: 5, due: 9 }, { level: 6, due: 10 }] });
+  await pending;
+
+  assert.deepEqual(opens, [6]);
+  assert.equal(nextButton.disabled, false);
+});
+
+test('a review completed elsewhere does not open the remaining skill', async () => {
+  const { entry, nextButton, title, opens, resolve } = fixture();
+  entry.show({ today: 10, records: [{ level: 5, due: 9 }, { level: 6, due: 10 }] });
+  nextButton.click({ isTrusted: true });
+  const pending = entry.refresh(6);
+  resolve({ today: 10, records: [{ level: 5, due: 9 }, { level: 6, due: 11 }] });
+  await pending;
+  assert.deepEqual(opens, []);
+  assert.equal(title.textContent, 'Review parentheses');
+  assert.equal(nextButton.hidden, true);
 });

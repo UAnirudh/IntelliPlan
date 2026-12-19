@@ -2714,7 +2714,7 @@ async function main() {
     }
     const fixture = await openFixture();
     if (process.argv.includes('--local-coach')) {
-      reviewRecords[studyOfferScope] = [{ level: 5, stage: 0, due: 1 }];
+      reviewRecords[studyOfferScope] = [{ level: 3, stage: 0, due: 1 }, { level: 5, stage: 0, due: 2 }];
     }
     const indicator = await openIndicator(fixture);
     assert.equal(indicator.isContentProtected(), false, 'the monitoring indicator is visible in capture');
@@ -2723,6 +2723,10 @@ async function main() {
     assert.equal(await script(indicator, 'Boolean(stream)'), false);
     if (process.argv.includes('--local-coach')) {
       await until(() => shownControl(indicator, 'due-review'), 'due review shortcut');
+      await script(indicator, '$("next-skill").click()');
+      assert.match(await readText(indicator, '.review-title'), /negative solutions/);
+      await click(indicator, '#next-skill');
+      assert.match(await readText(indicator, '.review-title'), /parentheses/);
       await script(indicator, '$("due-review").click()');
       assert.equal(await shownControl(indicator, 'equation-panel'), false);
       await script(indicator, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');

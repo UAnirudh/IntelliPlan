@@ -416,7 +416,9 @@ solutions on or after the due day extend the interval to 3, 7 and 14 days.
 If you needed another attempt, the skill is due now. Before typing a new
 answer, choose **Review** for the earliest due skill. When you open the
 Windows monitoring panel, a due skill also appears above the walkthrough.
-Select it to go straight to a fresh problem without starting screen capture. **Clear reviews**
+When several skills are due, use **Next skill** to cycle through them.
+Select the displayed skill to open a fresh problem without starting screen
+capture. Plani checks that the skill is still due before opening it. **Clear reviews**
 deletes all six skills’ schedules for this account and keeps the saved level.
 Freeform writing and reading responses are ungraded.
 Use **Back** and **Next** to revisit your optional scratch answers. Switching

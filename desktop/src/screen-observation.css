@@ -112,7 +112,22 @@ select { max-width: 100%; min-width: 0; }
   border: 1px solid var(--line);
   border-radius: 14px;
 }
+#review-queue { display: flex; gap: 6px; }
+#review-queue:has(#due-review[hidden]) { display: none; }
+#next-skill {
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: 600;
+  white-space: nowrap;
+  border-radius: 12px;
+  cursor: pointer;
+}
+#next-skill:hover { border-color: var(--accent); }
+#next-skill:active { background: var(--inset); }
 #due-review {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: grid;
   min-height: max-content;
   height: max-content;
@@ -160,7 +175,7 @@ select { max-width: 100%; min-width: 0; }
 #due-review:hover { background: var(--tint); }
 #due-review:active { background: var(--tint); border-color: var(--accent); }
 #due-review:focus-visible { outline: 2px solid var(--accent); }
-main:has(#retry-offer:not([hidden]), #guide-open:disabled) #due-review { display: none; }
+main:has(#retry-offer:not([hidden]), #guide-open:disabled) #review-queue { display: none; }
 #guide-open { justify-self: start; background: var(--tint); color: var(--accent); font-weight: 600; }
 main:has(#retry-offer:not([hidden])) #guide-open { display: none; }
 #guide-subject { width: 100%; margin-bottom: 4px; }

@@ -37,12 +37,15 @@
     <span id="cloud-status" role="status">Cloud sharing is off.</span>
   </header>
   <main id="monitor-body">
-    <button type="button" id="due-review" aria-controls="equation-panel" hidden>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10a9 9 0 1 1 2 8M3 5v5h5M12 7v5l3 2"/></svg>
-      <strong class="review-title"></strong>
-      <small class="review-detail"></small>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-    </button>
+    <div id="review-queue">
+      <button type="button" id="due-review" aria-controls="equation-panel" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10a9 9 0 1 1 2 8M3 5v5h5M12 7v5l3 2"/></svg>
+        <strong class="review-title" aria-live="polite"></strong>
+        <small class="review-detail"></small>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      </button>
+      <button type="button" id="next-skill" aria-controls="due-review" hidden>Next skill</button>
+    </div>
     <button type="button" id="guide-open" aria-controls="retry-offer">Walk me through a problem</button>
     <section id="retry-offer" aria-labelledby="retry-title" hidden>
       <select id="guide-subject" aria-label="Choose a walkthrough" hidden>
