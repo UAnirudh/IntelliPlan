@@ -2879,8 +2879,27 @@ async function main() {
       assert.equal(await readText(indicator, '#equation-result'), '');
       await click(indicator, '#equation-input');
       await indicator.webContents.insertText('99');
-      await click(indicator, '#equation-check');
-      assert.match(await readText(indicator, '#equation-result'), /Subtract/);
+      if (process.argv.includes('--practice-hints')) {
+        await script(indicator, '$("equation-hint").click()');
+        assert.equal(await readText(indicator, '#equation-result'), '');
+        await click(indicator, '#equation-hint');
+        const hint = await readText(indicator, '#equation-result');
+        assert.match(hint, /Subtract/);
+        assert.equal(await script(indicator, '$("equation-input").value'), '99');
+        assert.ok(await script(indicator, 'document.activeElement === $("equation-input")'));
+        const title = await readText(indicator, '#retry-title');
+        const advice = await readText(indicator, '#retry-advice');
+        await checkLocalReader(indicator, title + '. ' + advice + ' ' + equation + '. ' + hint, 'guide-read');
+        await script(indicator, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+        await captureForReview(indicator, 'practice-hint.png');
+
+        await click(indicator, '#equation-hint');
+        assert.match(await readText(indicator, '#equation-result'), /Divide/);
+        assert.equal(await shownControl(indicator, 'equation-hint'), false);
+      } else {
+        await click(indicator, '#equation-check');
+        assert.match(await readText(indicator, '#equation-result'), /Subtract/);
+      }
       await click(indicator, '#retry-back');
       assert.equal(await script(indicator, '$("guide-scratch").value'), 'Subtract four');
       await click(indicator, '#retry-coach');

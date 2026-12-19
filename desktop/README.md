@@ -407,10 +407,10 @@ and work without reading your screen. **Read aloud** uses an installed
 local voice when available. It skips your private scratch answers.
 
 The final equation step generates an equation on this device.
-Enter an integer and choose **Check**. Hints guide you through undoing
-the constant and isolating x. A correct answer shows the substitution.
+Choose **Hint** for the next step without submitting your answer. **Read aloud**
+includes the hint and skips your draft. Enter an integer and choose **Check**. A correct answer shows the substitution.
 **Next problem** increases difficulty after a first-try solution and eases
-it after two or more misses. The first three levels cover addition, subtraction and
+it after two or more hints or misses. The first three levels cover addition, subtraction and
 negative solutions. Level 4 puts x on both sides. If you get stuck, Plani
 shows how to collect terms before isolating x. Level 5 introduces parentheses. If you divide correctly
 but miss the last step, Plani shows how to undo the constant inside the

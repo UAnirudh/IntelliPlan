@@ -542,6 +542,7 @@ function setupEquationPractice() {
   const promptEl = $('equation-prompt');
   const result = $('equation-result');
   const checkBtn = $('equation-check');
+  const hintBtn = $('equation-hint');
   const levelEl = $('equation-level');
   const saveBtn = $('save-level');
   const forgetBtn = $('forget-level');
@@ -636,6 +637,7 @@ function setupEquationPractice() {
 
   function refreshControls() {
     refreshReview();
+    hintBtn.hidden = !game.canHint();
     const recommended = game.recommendedLevel();
     saveBtn.textContent = `Save level ${recommended}`;
     saveBtn.hidden = !ready || recommended === savedLevel;
@@ -743,6 +745,16 @@ function setupEquationPractice() {
       input.select();
     }
   }
+
+  hintBtn.addEventListener('click', event => {
+    if (!game || panel.hidden || !canCoach(event) || !game.canHint()) return;
+
+    guideReader.stop();
+    touched = true;
+    result.textContent = game.hint();
+    refreshControls();
+    input.focus();
+  });
 
   checkBtn.addEventListener('click', act);
 
