@@ -135,6 +135,8 @@ The dates are shown in UTC. Choose the date, then **Read materials** or
 missing or repeated, open the regular Canvas assignment list instead.
 
 The compact bar shows elapsed time for sessions managed by this desktop.
+When another client pauses a desktop session, the next timer check switches
+the bar to its saved time and removes desktop controls.
 Use the button beside the timer to pause or resume without expanding Plani.
 The ring fills as you study and freezes during breaks. Below the timer, Plani shows minutes remaining, then seconds in the final
 minute. **Paused** marks a break and **Saved** marks a shared snapshot. If
@@ -530,6 +532,7 @@ npm run test:assistant -- --stale-offer-only
 npm run test:assistant -- --quick-tools-only
 npm run test:assistant -- --bar-clock-only
 npm run test:assistant -- --shared-clock-only
+npm run test:assistant -- --bar-external-only --wait-for-pulse
 npm run test:assistant -- --shared-panel-only
 npm run test:assistant -- --circle-only
 npm run test:assistant -- --companion-return-only

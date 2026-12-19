@@ -32,4 +32,22 @@ function studyTransition(clock, state, now = performance.now()) {
   return { ...counters, state };
 }
 
-module.exports = { studyClock, studyCounters, studyTransition };
+function sharedClockSnapshot(row) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) {
+    return null;
+  }
+
+  const state = row.state;
+  if (state !== 'running' && state !== 'paused') {
+    return null;
+  }
+
+  const seconds = Object.hasOwn(row, 'seconds') ? row.seconds : row.active_seconds;
+  if (!Number.isSafeInteger(seconds) || seconds < 0) {
+    return null;
+  }
+
+  return { state, seconds, shared: true };
+}
+
+module.exports = { sharedClockSnapshot, studyClock, studyCounters, studyTransition };

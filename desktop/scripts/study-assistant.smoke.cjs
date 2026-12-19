@@ -1915,6 +1915,36 @@ async function main() {
     console.log('PASS external pause refreshes visible panel without overwriting the session or draft');
     return;
   }
+  if (process.argv.includes('--bar-external-only')) {
+    assistant.setBar(true);
+    const bar = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'bar');
+    await assistant.checkScheduled();
+    await until(() => shownControl(bar, 'bar-toggle'), 'managed');
+    const oldToken = await script(bar, 'clockControl');
+    const writes = studyWrites.length;
+    const replaced = process.argv.includes('--replaced-clock');
+    active = { ...active, state: 'paused', pause_count: 1, active_seconds: 754 };
+    if (replaced) {
+      active.id++;
+      active.active_seconds = 300;
+      sharedClock = { state: 'paused', seconds: 754 };
+    }
+    if (process.argv.includes('--wait-for-pulse')) await pause(19500);
+    else await click(bar, '#bar-toggle');
+    await until(async () => await readText(bar, '#clock-caption') === 'Paused', 'external pause');
+    assert.equal(await readText(bar, '#expand span'), '12:34');
+    assert.equal(await shownControl(bar, 'bar-toggle'), false);
+    assert.equal(assistant.hasManagedSession(), false);
+    assert.equal((await script(bar, 'window.studyAssistant.toggleClock(' + JSON.stringify(oldToken) + ')')).ok, false);
+    assert.equal(studyWrites.length, writes);
+    await pause(1100);
+    assert.equal(await readText(bar, '#expand span'), '12:34');
+    await captureForReview(bar, 'study-external-pause.png');
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS external pause');
+    return;
+  }
   if (process.argv.includes('--shared-clock-only')) {
     sharedClock = { state: 'running', seconds: 754 };
     assistant.setBar(true);

@@ -9,7 +9,7 @@ const { nextDayOpening } = require('./next-day-opening');
 const { readSharedAssignments } = require('./shared-materials');
 const { makeCanvasPreparation } = require('./canvas-preparation');
 const { makeGoalReminder } = require('./study-goal-reminder');
-const { studyClock, studyCounters, studyTransition } = require('./study-clock');
+const { sharedClockSnapshot, studyClock, studyCounters, studyTransition } = require('./study-clock');
 const { makeScreenObservation } = require('./screen-observation');
 const { makeReviewStore } = require('./equation-review');
 const { makeStyleStore, makeLevelStore } = require('./screen-style-store');
@@ -417,17 +417,13 @@ function makeStudyAssistant({
     try {
       const data = await api({ lifecycle: { signal } }, ACTIVE_API + '/current?bar=1');
       if (signal.aborted || managed || target !== origin() || !barVisible()) return;
-      const { state, seconds } = data.clock || {};
-      const valid = !data.error && ['running', 'paused'].includes(state) &&
-        Number.isSafeInteger(seconds) && seconds >= 0;
-      panel.window.webContents.send('study-assistant:bar-clock',
-        valid ? { state, seconds, shared: true } : null);
+      panel.window.webContents.send('study-assistant:bar-clock', data.error ? null : sharedClockSnapshot(data.clock));
     } finally {
       if (sharedClockRequest === controller) sharedClockRequest = null;
     }
   }
 
-  function publishBarClock() {
+  function publishBarClock(snapshot = null) {
     if (!barVisible()) return;
     // Rotate the opaque control after every transition and bar reload.
     panel.clockControl = managed ? { token: randomUUID(), clock: managed } : null;
@@ -435,14 +431,14 @@ function makeStudyAssistant({
       control: panel.clockControl.token,
       minutes: managed.minutes,
       state: managed.state, seconds: studyCounters(managed).active_seconds,
-    } : null);
+    } : snapshot);
   }
 
-  function stopManaging() {
+  function stopManaging(snapshot = null) {
     goalReminder.clear();
     clearInterval(clockTimer);
     managed = null;
-    publishBarClock();
+    publishBarClock(snapshot);
     scheduledSessionId = undefined;
     canvasPreparation.reset();
     dismissScheduled?.();
@@ -547,12 +543,20 @@ function makeStudyAssistant({
     if (!managed) return { error: 'Open Active Study to manage this session.' };
     if (studyRequestPending) return { error: 'A study update is in progress. Try again.' };
     const clock = managed;
+    const generation = accountGeneration;
+    const target = origin();
+    function releaseToSharedClock(row) {
+      const valid = generation === accountGeneration && target === origin();
+      // Reuse a verified same-session counter. A replacement needs its own compact read.
+      stopManaging(valid && row?.id === clock.id ? sharedClockSnapshot(row) : null);
+      if (valid && row && row.id !== clock.id) void refreshSharedClock();
+    }
     studyRequestPending = true;
     try {
       const current = await api(activeContext, ACTIVE_API + '/current');
       if (current.error) return current;
       if (managed !== clock || !sameClock(current.session)) {
-        if (managed === clock) stopManaging();
+        if (managed === clock) releaseToSharedClock(current.session);
         return current.session?.title ? { view: activeView(current.session) } : { refresh: true };
       }
 
@@ -585,7 +589,7 @@ function makeStudyAssistant({
           result.session.pause_count === payload.pause_count) {
         manage(result.session, now);
       } else if (!sameClock(result.session)) {
-        stopManaging();
+        releaseToSharedClock(result.session);
       } else if (operation === 'pulse' && result.session.planned_minutes === clock.minutes) {
         void goalReminder.check(clock, result.session.active_seconds, panel?.mode === 'panel');
       }
@@ -1597,7 +1601,7 @@ function makeStudyAssistant({
     if (state.window.isFocused() && proactive.showingInBar()) proactive.dismiss();
   }, 'bar');
 
-  return { toggle, dismiss, handoff, releaseSession: stopManaging,
+  return { toggle, dismiss, handoff, releaseSession: () => stopManaging(),
     hasManagedSession: () => Boolean(managed),
     restoreBar, reposition, setBar, suspend, checkScheduled, cancelScheduled,
     cancelProactive() { proactive.cancel(); goalReminder.cancel(); },
