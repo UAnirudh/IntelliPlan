@@ -35,7 +35,7 @@ function makeCircleCoach(text) {
   const regex = /^(?<a_val>[1-9]\d?)\s*x\s*(?<op>[+-])\s*(?<b_val>[1-9]\d{0,2})\s*=\s*(?<c_val>-?\d{1,4})$/i;
   const match = text.match(regex);
 
-  if (!match) return makeBothSidesCoach(text);
+  if (!match) return makeBothSidesCoach(text) || makeDistributionCoach(text);
 
   const a = parseInt(match.groups.a_val);
   const op = match.groups.op;
@@ -43,6 +43,53 @@ function makeCircleCoach(text) {
   const c = parseInt(match.groups.c_val);
 
   return a < 2 ? null : makeLinearCoach(a, op, b, c);
+}
+
+function makeDistributionCoach(text) {
+  const m = text.match(/^([1-9]\d?)\s*\(\s*x\s*([+-])\s*([1-9]\d?)\s*\)\s*=\s*(-?\d{1,4})$/i);
+  if (!m || +m[1] < 2) return null;
+  const a = +m[1], op = m[2], b = +m[3], c = +m[4];
+  const signed = op === '-' ? -b : b;
+  const product = a * signed;
+  const inner = makeLinearCoach(a, op, a * b, c);
+  let expanded = false;
+  function verify(result) {
+    if (result.done) {
+      return {
+        correct: true,
+        done: true,
+        message: `Correct! ${a}((${coachFraction(c - product, a)}) ${op} ${b}) = ${c}`
+      };
+    }
+    return result;
+  }
+  return {
+    similar(random = Math.random) {
+      const choices = [c + a, c - a].filter(v => Math.abs(v) <= 9999);
+      const newC = choices[Math.floor(random() * choices.length)];
+      return `${a}(x ${op} ${b}) = ${newC}`;
+    },
+    prompt() {
+      if (expanded) return inner.prompt(1, 3, `${a}x ${op} ${Math.abs(product)} = ${c}`);
+      return `Step 1 of 3 · Distribute ${a}. The x term becomes ${a}x. What is ${a} × (${signed})?`;
+    },
+    check(input) {
+      if (expanded) return verify(inner.check(input));
+      const answer = typeof input === 'string' ? input.trim().replace(/[−–]/g, '-') : '';
+      const val = /^[+-]?\d{1,6}$/.test(answer) ? Number(answer) : null;
+      if (val === product) {
+        expanded = true;
+        return { correct: true, done: false, message: 'Correct.' };
+      }
+      const message = val === -product ? 'Check the sign of the constant inside the parentheses.'
+        : val === signed ? 'Multiply both terms inside the parentheses by ' + a + '.'
+        : 'Multiply ' + a + ' by ' + signed + ' and enter a whole number.';
+      return { correct: false, done: false, message };
+    },
+    checkSolo(input) {
+      return verify(inner.checkSolo(input));
+    }
+  };
 }
 
 function makeBothSidesCoach(text) {

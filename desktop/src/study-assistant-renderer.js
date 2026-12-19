@@ -77,6 +77,11 @@ function updateEscapeHint() {
   $('escape-action').textContent = labels[escapeAction()];
 }
 
+function updateSharedMaterials() {
+  $('shared-materials').disabled = $('open-assignments').disabled || sessionBusy || !agenda.hidden ||
+    Boolean(clip || capturingScreen || reviewSelection);
+}
+
 function updateControls() {
   reader.update();
   const recordingNow = recording?.phase === 'recording';
@@ -108,6 +113,9 @@ function updateControls() {
   $('open-assignments').hidden = Boolean(assignment);
   $('open-assignments').disabled = busy || choosingAssignment || Boolean(recording || crop || screenshot) ||
     !$('source-picker').hidden;
+  $('shared-materials').hidden = !sessionView?.sessionId || sessionView.managed ||
+    sessionView.kind !== 'running' || Boolean(assignment) || choosingAssignment;
+  updateSharedMaterials();
   $('browse-assignments').disabled = busy;
   $('assignment-options').disabled = busy;
   $('course-options').disabled = $('deadline-choice').disabled = busy || sessionBusy;
@@ -401,6 +409,7 @@ function refreshMovePhrase(pendingPhrase, extendedMove) {
 }
 
 function updateStudyControls() {
+  updateSharedMaterials();
   $('session-practice').disabled = $('review-goal').disabled = sessionBusy || $('review-notes').disabled;
   $('offer-canvas').disabled = sessionBusy;
   $('quiz-match').disabled = $('assignment-match').disabled = busy || sessionBusy;
@@ -510,7 +519,7 @@ async function reviewAgenda(item, trigger) {
   $('study-move-scope').textContent = reviewSelection.canFindEarlier ?
     'Search at least 15 minutes earlier or later. Earlier keeps the full length. Later can suggest a shorter session or the next day.' :
     reviewSelection.canFindOpening ?
-    'Search 15+ minutes later. If needed, try a shorter slot, then the full length next day.' : extendedMove ?
+    'Search 15+ minutes later, then try a shorter slot. If needed, check the full length next day, including mornings from 8 AM.' : extendedMove ?
     'Choose a day and a length from 5 to 300 minutes. Check the time before saving.' :
     'Keeps the session length. Open Planner to choose another day.';
   if (extendedMove) {
@@ -1457,16 +1466,22 @@ $('open-assignments').addEventListener('click', async event => {
   if (event.isTrusted) await openAssignments();
 });
 
-async function openAssignments({ scheduledId, startedId } = {}) {
+$('shared-materials').addEventListener('click', event => {
+  if (!event.isTrusted || event.currentTarget.hidden || !canRefreshSession() || sessionView.managed ||
+      sessionView.kind !== 'running' || !sessionView.sessionId || !document.hasFocus()) return;
+  void openAssignments({ shared: sessionView });
+});
+
+async function openAssignments({ scheduledId, startedId, shared } = {}) {
   if ($('open-assignments').disabled || assignment || !agenda.hidden) return;
-  const targetId = scheduledId ?? startedId;
+  const targetId = scheduledId ?? startedId ?? shared?.sessionId;
   await run(async () => {
     feedback('Loading Canvas assignments…');
-    const result = await assistant.listAssignments(scheduledId);
+    const result = await assistant.listAssignments(shared ? { shared } : scheduledId);
 
     if (result.cancelled || !agenda.hidden || (targetId && (sessionView?.sessionId !== targetId ||
-        !sessionView.managed || sessionView.kind !== 'running' || !document.hasFocus() || (scheduledId && question.value.trim())))) {
-      feedback();
+        (shared ? sessionView !== shared : !sessionView.managed) || sessionView.kind !== 'running' || !document.hasFocus() || (scheduledId && question.value.trim())))) {
+      feedback(shared ? 'Refresh your session and try finding materials again.' : '');
       return;
     }
     if (result.error) { showProblem(result); return; }
@@ -1766,7 +1781,7 @@ async function previewStudyMove(findOpening, nextDraft = null, earlier = false) 
     if (fullNext) {
       $('find-full-next').textContent = 'Find ' + fullNext.minutes + ' min next day';
       $('find-full-next').title = 'Search ' + agendaDate.format(new Date(fullNext.date)) +
-        ' at least 15 minutes after ' + fullNext.time + ' in the planner time zone';
+        ' after ' + fullNext.time + ', then from 8 AM if needed, in the planner time zone';
       updateStudyControls();
     }
   }

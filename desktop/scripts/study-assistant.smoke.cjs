@@ -71,6 +71,7 @@ let planState = 'next';
 let monitoringAllowed = false;
 const studyOfferScope = 'd'.repeat(64);
 let studyOfferCandidate;
+let offerOffline = false;
 let monitoringFrameAvailable = false;
 let heldMonitoringReply;
 const monitoringFrames = [];
@@ -177,6 +178,7 @@ const server = http.createServer(async (req, res) => {
     return send(201, { started: true, session: active });
   }
   if (req.url === '/api/active/scheduled-offer' && req.method === 'GET') {
+    if (offerOffline) return send(503, {});
     return send(200, { available: true, scope: studyOfferScope, manual_start: !process.argv.some(arg => arg.startsWith('--scheduled-materials')),
       offer: req.headers['x-intelliplan-study-offer-scope'] === studyOfferScope ? studyOfferCandidate : null });
   }
@@ -297,7 +299,7 @@ const server = http.createServer(async (req, res) => {
           course: 'Synthetic Algebra', due_date: courseQuiz ? '2099-12-29' : courseSession ? '2099-12-18' : '2026-12-18' },
       ] : []),
       ...(ambiguousMatch ? [{ id: '26', course_id: '98', title: 'Synthetic geometry review', course: 'Synthetic Algebra' }] : []),
-      ...(process.argv.includes('--course-practice-only') ? [
+      ...(process.argv.includes('--course-practice-only') || process.argv.includes('--shared-panel-only') ? [
         { id: '24', course_id: '98', title: 'Another exercise', course: 'Synthetic Algebra' },
         { id: '25', course_id: '98', title: 'Synthetic geometry review', course: 'synthetic   algebra' },
       ] : []),
@@ -373,13 +375,14 @@ const server = http.createServer(async (req, res) => {
       return send(409, { message: 'This study block changed. Review the updated schedule.',
         error_code: 'move_review_changed', saved: false });
     }
-    if (moveOutcome === 'both-full' || (moveOutcome === 'no-opening' && body.destination_date === '2026-12-06')) {
+    if ((moveOutcome.startsWith('morning') && body.preview && body.start !== '07:45') ||
+        moveOutcome === 'both-full' || (moveOutcome === 'no-opening' && body.destination_date === '2026-12-06')) {
       return send(422, { message: 'No opening.', error_code: 'no_study_opening', saved: false });
     }
     if (moveOutcome === 'unavailable') {
       return send(503, { message: 'Calendar availability could not be checked.', saved: false });
     }
-    const block = { start: body.earlier && moveOutcome !== 'wrong-direction' ? '13:30' : body.find_opening ? '15:00' : body.start, label: '3:00 PM – 3:25 PM' };
+    const block = { start: moveOutcome === 'morning-invalid' ? '07:59' : moveOutcome === 'morning' ? '08:00' : body.earlier && moveOutcome !== 'wrong-direction' ? '13:30' : body.find_opening ? '15:00' : body.start, label: '3:00 PM – 3:25 PM' };
     const reviewed = { block_id: selectedStudy.block_id, date: selectedStudy.date,
       plan_revision: currentAgendaRevision, timezone_label: 'America/Los_Angeles', marker: 'server-owned-review-payload' };
     const expanded = body.destination_date !== undefined || body.duration_minutes !== undefined;
@@ -390,7 +393,7 @@ const server = http.createServer(async (req, res) => {
       const endMinute = hour * 60 + minute + duration;
       const end = [Math.floor(endMinute / 60), endMinute % 60].map(part => String(part).padStart(2, '0')).join(':');
       Object.assign(block, { date: body.destination_date ?? selectedStudy.date, duration_minutes: duration,
-        end, label: block.start === '13:30' ? '1:30 PM - 1:45 PM' : '3:00 PM – 3:' + String(endMinute % 60).padStart(2, '0') + ' PM' });
+        end, label: block.start === '08:00' ? '8:00 AM - 8:15 AM' : block.start === '13:30' ? '1:30 PM - 1:45 PM' : '3:00 PM – 3:' + String(endMinute % 60).padStart(2, '0') + ' PM' });
       Object.assign(reviewed, { destination_date: block.date, duration_minutes: duration, details: { block } });
       if (moveOutcome === 'mismatched') reviewed.destination_date = selectedStudy.date;
     }
@@ -958,9 +961,12 @@ async function main() {
   let proactiveSetting;
   let styleRecords = {};
   let levelRecords = {};
+  let reviewRecords = {};
   const assistant = makeStudyAssistant({
     readStyles: () => styleRecords,
     writeStyles: value => { styleRecords = value; return true; },
+    readReviews: () => reviewRecords,
+    writeReviews: value => { reviewRecords = value; return true; },
     readLevels: () => levelRecords,
     writeLevels: value => { levelRecords = value; return true; },
     origin: () => origin,
@@ -1060,6 +1066,23 @@ async function main() {
       return;
     }
     assert.deepEqual(opened, []);
+    if (process.argv.includes('--offer-outage')) {
+      offerOffline = true;
+      await assistant.checkScheduled();
+
+      assert.equal(await readText(bar, '#review-study-offer'), 'Study in 3m');
+      await click(bar, '#review-study-offer');
+
+      await until(async () => (await readText(bar, '#review-study-offer')) === 'Retry', 'retry available');
+
+      assert.deepEqual(studyWrites, []);
+      assert.equal(proactiveSetting.history.length, 1);
+
+      await pause(160);
+      await captureForReview(bar, 'bar-retry.png');
+
+      offerOffline = false;
+    }
     await script(bar, 'document.getElementById("review-study-offer").click()');
     assert.deepEqual(opened, [], 'scripted click does not open the app');
     if (process.argv.includes('--stale-offer-only')) {
@@ -1686,13 +1709,44 @@ async function main() {
       moveOutcome = 'both-full';
       await click(panel, '#find-study-opening');
       await until(async () => (await readText(panel, '#study-move-status')).includes('next day'), 'bounded search');
-      assert.equal(moveRequests.length, 3);
+      assert.equal(moveRequests.length, 4);
       assert.ok(moveRequests.every(request => request.preview === true));
       assert.equal(await shownControl(panel, 'confirm-study-move'), false);
       assert.equal(await script(panel, '$("study-move-date").value'), '2026-12-06');
       assistant.suspend();
       tray.destroy();
       console.log('PASS calendar errors stop search and two full days leave the draft unchanged');
+      return;
+    }
+    if (process.argv.includes('--morning-opening')) {
+      moveOutcome = 'morning-invalid';
+      await click(panel, '#find-study-opening');
+      await until(async () => (await readText(panel, '#study-move-status')).includes('Could not verify'), 'before morning boundary');
+      assert.equal(await shownControl(panel, 'confirm-study-move'), false);
+      assert.equal(await script(panel, '$("study-move-time").value'), '14:00');
+      assert.ok(moveRequests.every(r => r.preview));
+      moveRequests.length = 0;
+      moveOutcome = 'morning';
+      await click(panel, '#find-study-opening');
+      await until(() => shownControl(panel, 'confirm-study-move'), 'morning preview');
+      assert.deepEqual(moveRequests.map(r => r.start), ['14:00', '14:00', '07:45']);
+      assert.ok(moveRequests.every(request => request.preview === true));
+      assert.equal(moveRequests[2].destination_date, '2026-12-07');
+      assert.equal(moveRequests[2].duration_minutes, 15);
+      assert.equal(moveRequests[2].allow_shorter, undefined);
+      assert.equal(await script(panel, '$("study-move-time").value'), '08:00');
+      await captureForReview(panel, 'morning-opening.png');
+      await click(panel, '#confirm-study-move');
+      await until(() => moveRequests.length === 4, 'confirmed');
+      const saved = moveRequests[3];
+      assert.equal(saved.preview, false);
+      assert.equal(saved.destination_date, '2026-12-07');
+      assert.equal(saved.start, '08:00');
+      assert.equal(saved.duration_minutes, 15);
+      assert.equal(saved.find_opening, undefined);
+      assistant.suspend();
+      tray.destroy();
+      console.log('PASS morning preview and confirmation');
       return;
     }
     if (process.argv.includes('--no-opening')) {
@@ -2152,12 +2206,33 @@ async function main() {
     const expectLabel = label => until(async () => (await readText(panel, '#session-label')) === label, label);
     await expectLabel('Up next');
     await setQuestion(panel, 'Keep this draft');
-    const remote = { id: 431, title: 'Synthetic browser study', state: 'running', active_seconds: 60, planned_minutes: 20 };
+    const remote = { id: 431, title: 'Synthetic geometry review', course: 'Synthetic Algebra', state: 'running', active_seconds: 60, planned_minutes: 20 };
     active = remote;
     await assistant.checkScheduled();
     await expectLabel('In progress');
     assert.equal(await shownControl(panel, 'study-controls'), false);
     assert.equal(await readText(panel, '#session-timer'), '01:00 saved');
+    assert.strictEqual(assignmentReads.length, 0);
+    await script(panel, 'document.getElementById("shared-materials").click()');
+    assert.strictEqual(assignmentReads.length, 0);
+
+    await click(panel, '#shared-materials');
+    await until(() => shownControl(panel, 'assignment-match'), 'shared match');
+    assert.strictEqual(await readText(panel, '#assignment-match-title'), 'Synthetic geometry review');
+    await pause(140);
+    await captureForReview(panel, 'shared-materials.png');
+    await click(panel, '#cancel-assignment');
+
+    const gate = Promise.withResolvers();
+    pendingAssignmentList = gate.promise;
+    await click(panel, '#shared-materials');
+    await until(() => assignmentReads.length === 2, 'held');
+    active = { ...remote, state: 'paused' };
+    gate.resolve();
+    pendingAssignmentList = undefined;
+    await until(() => script(panel, '!busy'), 'lookup settled');
+    assert.strictEqual(await shownControl(panel, 'assignment-picker'), false);
+    assert.strictEqual(assistant.hasManagedSession(), false);
     active = { ...remote, state: 'paused', active_seconds: 89 };
     const held = Promise.withResolvers();
     const pending = { pending: held.promise };
@@ -2625,12 +2700,29 @@ async function main() {
         window.isVisible() && window.getTitle() === 'Plani Screen Monitoring'), 'monitoring indicator');
     }
     const fixture = await openFixture();
+    if (process.argv.includes('--local-coach')) {
+      reviewRecords[studyOfferScope] = [{ level: 5, stage: 0, due: 1 }];
+    }
     const indicator = await openIndicator(fixture);
     assert.equal(indicator.isContentProtected(), false, 'the monitoring indicator is visible in capture');
     await until(async () => /unavailable for this account/.test(await readText(indicator, '#message')),
       'server policy denies capture before source listing');
     assert.equal(await script(indicator, 'Boolean(stream)'), false);
     if (process.argv.includes('--local-coach')) {
+      await until(() => shownControl(indicator, 'due-review'), 'due review shortcut');
+      await script(indicator, '$("due-review").click()');
+      assert.equal(await shownControl(indicator, 'equation-panel'), false);
+      await script(indicator, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await captureForReview(indicator, 'due-shortcut.png');
+      assert.ok(await script(indicator, '(() => { const b = $("due-review"); return b.scrollHeight <= b.clientHeight && b.scrollWidth <= b.clientWidth; })()'), 'review label fits');
+      await click(indicator, '#due-review');
+      await until(() => shownControl(indicator, 'equation-panel'), 'started due skill');
+      assert.equal(await readText(indicator, '#equation-level'), 'Level 5');
+      assert.equal(await script(indicator, '!stream && !cloudAllowed'), true);
+      await click(indicator, '#clear-review');
+      await until(() => !reviewRecords[studyOfferScope], 'cleared initial reviews');
+      await click(indicator, '#retry-dismiss');
+      assert.equal(await script(indicator, '$("due-review").hidden'), true);
       async function openMath() {
         await click(indicator, '#guide-open');
         await until(() => shownControl(indicator, 'guide-subject'), 'local walkthrough before capture');
@@ -2644,7 +2736,9 @@ async function main() {
       await openMath();
       await click(indicator, '#retry-coach');
       await click(indicator, '#guide-scratch');
+      await until(() => script(indicator, 'document.activeElement === $("guide-scratch")'), 'scratch focused');
       await indicator.webContents.insertText('Subtract four');
+      await until(() => script(indicator, '$("guide-scratch").value === "Subtract four"'), 'scratch entered');
       await click(indicator, '#retry-back');
       assert.equal(await script(indicator, '$("guide-scratch").value'), '');
       await click(indicator, '#retry-coach');
@@ -2676,10 +2770,17 @@ async function main() {
       await until(async () => (await readText(indicator, '#equation-result')).startsWith('Correct'), 'verified substitution');
       await script(indicator, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
       await captureForReview(indicator, 'guide-practice.png');
+      await script(indicator, '$("save-review").click()');
+      assert.deepEqual(reviewRecords, {});
+      await click(indicator, '#save-review');
+      await until(() => reviewRecords[studyOfferScope]?.[0]?.stage === 0, 'missed skill due');
+      await until(() => shownControl(indicator, 'clear-review'), 'review stored');
       await click(indicator, '#equation-check');
       assert.notEqual(await readText(indicator, '#equation-prompt'), equation);
       assert.equal(await readText(indicator, '#equation-level'), 'Level 1');
       assert.equal(await script(indicator, '$("equation-input").value'), '');
+      await until(() => shownControl(indicator, 'start-review'), 'due skill available');
+      await click(indicator, '#start-review');
       const second = await readText(indicator, '#equation-prompt');
       const [, a, b, c] = second.match(/^(\d+)x \+ (\d+) = (\d+)$/);
       const x = (c - b) / a;
@@ -2688,6 +2789,9 @@ async function main() {
       await indicator.webContents.insertText(String(x));
       await click(indicator, '#equation-check');
 
+      await click(indicator, '#save-review');
+      await until(() => reviewRecords[studyOfferScope]?.[0]?.stage === 1, 'independent solution');
+      await until(async () => (await readText(indicator, '#review-status')).includes('tomorrow'), 'spaced review');
       assert.equal(await readText(indicator, '#save-level'), 'Save level 2');
       assert.deepEqual(levelRecords, {});
 
@@ -2737,7 +2841,28 @@ async function main() {
 
       assert.equal(await readText(indicator, '#equation-level'), 'Level 4');
       const promptFinal = await readText(indicator, '#equation-prompt');
-      assert.ok(/x.*x/.test(promptFinal));
+      const [left, right] = promptFinal.split(' = ').map(side => side.replaceAll(' ', '').split('x').map(Number));
+      const levelFourAnswer = (right[1] - left[1]) / (left[0] - right[0]);
+      assert.ok(Number.isInteger(levelFourAnswer));
+      await click(indicator, '#equation-input');
+      await indicator.webContents.insertText(String(levelFourAnswer));
+      await click(indicator, '#equation-check');
+      await click(indicator, '#save-level');
+      await until(() => levelRecords[studyOfferScope] === 5, 'saved level 5');
+      await click(indicator, '#retry-dismiss');
+      await openMath();
+      await click(indicator, '#retry-coach');
+      await click(indicator, '#retry-coach');
+      await until(() => shownControl(indicator, 'resume-level'), 'resume');
+      await click(indicator, '#resume-level');
+      assert.equal(await readText(indicator, '#equation-level'), 'Level 5');
+      assert.ok((await readText(indicator, '#equation-prompt')).includes('(x'));
+      await script(indicator, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await captureForReview(indicator, 'practice-distribution.png');
+      assert.match(await readText(indicator, '#review-status'), /addition due tomorrow/);
+      await click(indicator, '#clear-review');
+      await until(() => !reviewRecords[studyOfferScope], 'review history removed');
+      assert.equal(levelRecords[studyOfferScope], 5);
       await click(indicator, '#forget-level');
       await until(() => levelRecords[studyOfferScope] === undefined, 'forgot');
       await click(indicator, '#retry-dismiss');
@@ -2906,6 +3031,7 @@ async function main() {
     assert.equal(await script(indicator, 'selectionMode'), 'selected');
     if (process.argv.includes('--test-local-ocr')) await exerciseCropCoach();
     async function exerciseCropCoach(fraction = false) {
+      const distribute = !fraction && process.argv.includes('--distribute');
       const both = !fraction && process.argv.includes('--both-sides');
       await script(indicator, `
         (() => {
@@ -2917,15 +3043,15 @@ async function main() {
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.fillStyle = 'black';
           ctx.font = '32px "Times New Roman"';
-          ctx.fillText('${both ? '5x + 3 = 2x + 15' : fraction ? '6x + 2 = 6' : '3x + 12 = 27'}', 15, 65);
+          ctx.fillText('${distribute ? '3(x + 4) = 21' : both ? '5x + 3 = 2x + 15' : fraction ? '6x + 2 = 6' : '3x + 12 = 27'}', 15, 65);
         })()`);
       await click(indicator, '#crop-read');
       await until(() => shownControl(indicator, 'crop-work'), 'OCR finished');
 
       const equationValue = await script(indicator, '$("crop-equation").value.toLowerCase()');
-      assert.equal(equationValue.replaceAll(' ', ''), both ? '5x+3=2x+15' : fraction ? '6x+2=6' : '3x+12=27');
-      if (both) {
-        const steps = ['3', '12', '4'];
+      assert.equal(equationValue.replaceAll(' ', ''), distribute ? '3(x+4)=21' : both ? '5x+3=2x+15' : fraction ? '6x+2=6' : '3x+12=27');
+      if (both || distribute) {
+        const steps = distribute ? ['12', '9', '3'] : ['3', '12', '4'];
         await click(indicator, '#crop-start');
         for (const [index, step] of steps.entries()) {
           assert.match(await readText(indicator, '#coach-display'), new RegExp('Step ' + (index + 1) + ' of 3'));
@@ -2934,13 +3060,14 @@ async function main() {
           await click(indicator, '#crop-check');
           if (index === 0) {
             await pause(150);
-            await captureForReview(indicator, 'crop-both.png');
+            await captureForReview(indicator, distribute ? 'crop-distribute.png' : 'crop-both.png');
           }
         }
         assert.match(await readText(indicator, '#crop-status'), /Correct/);
         await click(indicator, '#crop-similar');
         const result = await script(indicator, '$("crop-equation").value');
-        assert.equal(result.match(/x/g).length, 2);
+        if (distribute) assert.ok(['3(x + 4) = 18', '3(x + 4) = 24'].includes(result));
+        else assert.equal(result.match(/x/g).length, 2);
       } else if (fraction) {
         await click(indicator, '#crop-start');
 

@@ -22,6 +22,7 @@ async function fixture(overrides) {
         dispatch(name) {
           return handlers.get(name)?.({ target: this, isTrusted: true, preventDefault() {} });
         },
+        querySelector: element,
         add() {}, replaceChildren() {}, focus() {}, select() {}, scrollIntoView() {}, setAttribute() {},
       });
     }
@@ -78,6 +79,7 @@ async function fixture(overrides) {
   };
   element('screen-tutor').hidden = true;
   element('selection').hidden = true;
+  runInNewContext(fs.readFileSync(path.join(__dirname, '../src/review-entry.js'), 'utf8'), app);
   runInNewContext(source, app);
   await settle();
   element('source').value = 'synthetic-window';

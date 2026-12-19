@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('screenObservation', {
   stop: () => invoke('stop'),
   style: value => invoke('style', value),
   level: value => invoke('level', value),
+  reviews: value => invoke('reviews', value),
   readEquation: image => invoke('read-equation', image),
   cloudStatus: () => invoke('cloud-status'),
   cloudConsent: allowed => invoke('cloud-consent', allowed),

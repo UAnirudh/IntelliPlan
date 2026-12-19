@@ -112,6 +112,55 @@ select { max-width: 100%; min-width: 0; }
   border: 1px solid var(--line);
   border-radius: 14px;
 }
+#due-review {
+  display: grid;
+  min-height: max-content;
+  height: max-content;
+  grid-template-columns: 24px minmax(0, 1fr) 18px;
+  grid-template-rows: repeat(2, auto);
+  gap: 0 10px;
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--inset);
+  color: var(--ink);
+  align-items: center;
+  cursor: pointer;
+}
+
+#due-review svg {
+  grid-column: 1;
+  width: 100%;
+  color: var(--accent);
+  grid-row: 1 / 3;
+  align-self: center;
+  justify-self: center;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2px;
+  stroke-linecap: round;
+}
+
+#due-review .review-title {
+  grid-column: 2;
+  grid-row: 1;
+  font-weight: 600;
+  font-size: 1.05rem;
+}
+
+#due-review .review-detail {
+  grid-column: 2;
+  grid-row: 2;
+  color: var(--muted);
+  font-size: .92rem;
+}
+
+#due-review svg:last-child { grid-column: 3; }
+#due-review:hover { background: var(--tint); }
+#due-review:active { background: var(--tint); border-color: var(--accent); }
+#due-review:focus-visible { outline: 2px solid var(--accent); }
+main:has(#retry-offer:not([hidden]), #guide-open:disabled) #due-review { display: none; }
 #guide-open { justify-self: start; background: var(--tint); color: var(--accent); font-weight: 600; }
 main:has(#retry-offer:not([hidden])) #guide-open { display: none; }
 #guide-subject { width: 100%; margin-bottom: 4px; }
@@ -132,7 +181,7 @@ main:has(#retry-offer:not([hidden])) #guide-open { display: none; }
 }
 #level-controls:has(button:not([hidden])) { border-top: 1px solid var(--border); padding-top: 8px; }
 #level-controls button { font-size: .92rem; min-height: 30px; padding: 4px 10px; }
-#level-status:empty { display: none; }
+#review-status:empty, #level-status:empty { display: none; }
 #equation-result { grid-column: 1 / -1; }
 #equation-result:empty { display: none; }
 #retry-offer:has(#equation-panel:not([hidden])) #retry-coach {

@@ -43,8 +43,10 @@ This option appears when the server supports earlier searches.
 **Find later time** searches at least 15 minutes after the proposed start.
 If the selected length cannot fit, supported planners suggest the longest
 shorter gap of at least five minutes before midnight and the deadline.
-If no gap fits, Plani checks the next day once for the full requested length,
-starting at least 15 minutes after the same proposed time. An unavailable
+If no gap fits, Plani checks the next day for the full requested length, first looking
+at least 15 minutes after the proposed time. If no later opening fits, it
+checks once more from 8 AM in the planner’s time zone when that would
+expand the search. This also applies to **Find … min next day**. An unavailable
 calendar stops the search. Review the date, duration and time, then select
 **Move session** to save.
 If the proposed session is too short, **Find … min next day** repeats the
@@ -63,6 +65,10 @@ draft** to keep working. Escape dismisses the warning without leaving Agenda.
 With study offers enabled, the compact bar counts down to the next session
 in minutes and shows **Study now** at the scheduled start. Click it to
 review the exact upcoming block in Plani. Start or reschedule it there.
+The countdown keeps its original expiry during a temporary connection
+failure. If opening it fails, choose **Retry** to check again. A changed
+plan can still open for review when the server confirms the same account,
+block and scheduled start. Moving the block invalidates the old reminder.
 
 In **Reschedule**, type a change or use your operating system’s dictation
 (Win + H on Windows). Try “Move it to five thirty PM for half an hour”
@@ -144,6 +150,11 @@ Plani compares your answer on this device, ignoring capitalization and
 surrounding spaces. If the wording differs, **Try again** brings the card
 back in this round. You can still choose **Got it** for a valid alternative.
 Edited or shortened prompts without a clear match stay self-rated.
+
+For a running session started in the browser or Study Companion, choose
+**Find materials** to look for matching Canvas work in the overlay. Plani
+checks the session before and after the lookup. Choose a match to read
+or quiz yourself. Opening the panel alone does not fetch these assignments.
 
 Shared timers remain read-only. The bar receives the clock state, elapsed
 seconds, planned minutes and a temporary control token for a local timer. Its microphone shortcut
@@ -253,6 +264,10 @@ stays on this device and leaves the original screen crop and cloud draft intact.
 Enter a fraction like **4/6** or an exact decimal for the final answer. Plani
 shows the reduced fraction and checks it by substitution. Rounded answers
 such as **0.666667** for two thirds get a hint.
+For **3(x − 4) = 21**, Plani asks you to multiply the signed constant first,
+then guides you through the expanded equation. Use a multiplier from 2 to 99,
+an offset of 1 to 99 inside the parentheses and an integer result from −9999 to 9999.
+
 With x on one side, the coefficient must be 2 to 99. With x on both sides,
 use different positive whole-number coefficients up to 99. A plain x counts
 as 1. Each variable term needs a nonzero integer offset up to 999 in
@@ -376,11 +391,22 @@ the constant and isolating x. A correct answer shows the substitution.
 **Next problem** increases difficulty after a first-try solution and eases
 it after two or more misses. The first three levels cover addition, subtraction and
 negative solutions. Level 4 puts x on both sides. If you get stuck, Plani
-shows how to collect terms before isolating x. Choose **Save level** to keep the suggested difficulty
+shows how to collect terms before isolating x. Level 5 introduces parentheses. If you divide correctly
+but miss the last step, Plani shows how to undo the constant inside the
+parentheses. Choose **Save level** to keep the suggested difficulty
 for your account on this device. The next walkthrough starts at level 1
 and offers to resume a higher saved level before you type. **Forget level** removes it without changing the current
 problem. Only the level is saved. Practice works without a verified
 account, but saving and resuming require an account check.
+After a solution, **Schedule review** saves a separate review for that skill
+on this device. Only the skill level, interval stage and due day are kept.
+A first-try solution schedules practice for tomorrow. Later first-try
+solutions on or after the due day extend the interval to 3, 7 and 14 days.
+If you needed another attempt, the skill is due now. Before typing a new
+answer, choose **Review** for the earliest due skill. When you open the
+Windows monitoring panel, a due skill also appears above the walkthrough.
+Select it to go straight to a fresh problem without starting screen capture. **Clear reviews**
+deletes all five skills’ schedules for this account and keeps the saved level.
 Freeform writing and reading responses are ungraded.
 Use **Back** and **Next** to revisit your optional scratch answers. Switching
 guides or closing the walkthrough clears them. Opening a guide leaves

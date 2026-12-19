@@ -170,7 +170,7 @@ function setupCropTutor($, bridge, preview, canUse) {
     elements.readBtn.hidden = true;
     elements.work.hidden = false;
     elements.equation.value = makeCircleCoach(text) ? text.trim() : '';
-    updateStatus(elements.equation.value ? 'Check the equation before starting.' : 'Type an equation like 3x + 4 = 19 or 5x + 3 = 2x + 15.');
+    updateStatus(elements.equation.value ? 'Check the equation before starting.' : 'Type an equation like 3x + 4 = 19, 3(x + 4) = 21 or 5x + 3 = 2x + 15.');
     elements.equation.focus();
   });
 
@@ -462,7 +462,93 @@ function setupEquationPractice() {
   const resumeBtn = $('resume-level');
   let savedLevel = '', busy = false, touched = false, ready = false;
 
+  const saveReview = $('save-review');
+  const clearReview = $('clear-review');
+  const startReview = $('start-review');
+  const reviewStatus = $('review-status');
+  let reviews = null, reviewBusy = false, recorded = false, problem = 0;
+
+  function refreshReview() {
+    if (!reviews) {
+      saveReview.hidden = true;
+      clearReview.hidden = true;
+      startReview.hidden = true;
+      reviewStatus.textContent = '';
+      return;
+    }
+
+    const today = reviews.today;
+    const records = reviews.records;
+    const nextRecord = records[0];
+
+    saveReview.hidden = !(game.current().solved && !recorded);
+    clearReview.hidden = records.length === 0;
+
+    startReview.hidden = !(records.length > 0 && nextRecord && !touched && nextRecord.due <= today && !game.current().solved);
+
+    for (const btn of [saveReview, clearReview, startReview]) btn.disabled = reviewBusy || busy;
+    if (nextRecord) {
+      const skillName = skillNames[nextRecord.level] || '';
+      startReview.textContent = 'Review ' + skillName;
+
+      const daysLeft = nextRecord.due - today;
+      reviewStatus.textContent = startReview.hidden ? skillName + (daysLeft <= 0 ? ' due now' : daysLeft === 1 ? ' due tomorrow' : ' due in ' + daysLeft + ' days') : '';
+    } else {
+      reviewStatus.textContent = '';
+    }
+  }
+
+  async function syncReview(action) {
+    const snapshot = game;
+    const selectedProblem = problem;
+    reviewBusy = true;
+
+    refreshControls();
+
+    try {
+      const result = await reviewRequest(action);
+      reviewEntry.show(result);
+
+      if (game !== snapshot) return;
+      if (!result?.records) throw new Error();
+      reviews = result;
+      recorded = Boolean(action) && problem === selectedProblem;
+    } catch {
+      if (game === snapshot) {
+        reviews = null;
+        reviewEntry.show(null);
+        statusEl.textContent = 'Reviews unavailable. Reopen the guide to retry.';
+      }
+    } finally {
+      if (game === snapshot) {
+        reviewBusy = false;
+        refreshControls();
+      }
+    }
+  }
+
+  function canReview(event, button) {
+    return game && !panel.hidden && canCoach(event) && !busy && !reviewBusy && reviews && !button.hidden;
+  }
+
+  saveReview.onclick = event => {
+    if (canReview(event, saveReview) && game.current().solved) {
+      syncReview({ level: game.current().level, independent: game.independent() });
+    }
+  };
+  clearReview.onclick = event => {
+    if (canReview(event, clearReview)) syncReview('');
+  };
+  startReview.onclick = event => {
+    if (!canReview(event, startReview)) return;
+    game = makeEquationPractice(Math.random, reviews.records[0].level);
+    touched = true;
+    render();
+    input.focus();
+  };
+
   function refreshControls() {
+    refreshReview();
     const recommended = game.recommendedLevel();
     saveBtn.textContent = `Save level ${recommended}`;
     saveBtn.hidden = !ready || recommended === savedLevel;
@@ -471,7 +557,7 @@ function setupEquationPractice() {
     forgetBtn.hidden = !savedLevel;
     saveBtn.disabled = busy;
     forgetBtn.disabled = busy;
-    resumeBtn.disabled = busy;
+    resumeBtn.disabled = busy || reviewBusy;
   }
 
   async function syncLevel(value) {
@@ -512,7 +598,7 @@ function setupEquationPractice() {
   };
 
   resumeBtn.onclick = event => {
-    if (game && !panel.hidden && canCoach(event) && !busy && ready && !resumeBtn.hidden) {
+    if (game && !panel.hidden && canCoach(event) && !busy && !reviewBusy && ready && !resumeBtn.hidden) {
       game = makeEquationPractice(Math.random, savedLevel);
       render();
       input.focus();
@@ -547,6 +633,10 @@ function setupEquationPractice() {
     const current = game.current();
 
     if (current.solved) {
+      // Keep practice usable while an earlier review is saving.
+      problem++;
+      recorded = false;
+      touched = false;
       game.next();
       render();
       input.focus();
@@ -579,11 +669,14 @@ function setupEquationPractice() {
   });
 
   return {
-    show() {
+    show(level, schedule) {
       if (!game) {
-        game = makeEquationPractice();
+        game = makeEquationPractice(Math.random, level);
+        reviews = schedule || null;
+        touched = Boolean(level);
         render();
         if (bridge.level) syncLevel();
+        if (!schedule && bridge.reviews) syncReview();
       }
       panel.hidden = false;
     },
@@ -594,6 +687,9 @@ function setupEquationPractice() {
       panel.hidden = true;
       game = null;
       busy = touched = ready = false;
+      reviews = null;
+      reviewBusy = recorded = false;
+      refreshReview();
       savedLevel = statusEl.textContent = "";
       input.value = '';
       result.textContent = '';
@@ -614,20 +710,33 @@ const guideReader = attachLocalReader($('guide-read'),
     ($('equation-panel').hidden ? '' : ' ' + $('equation-prompt').textContent + '. ' + $('equation-result').textContent),
   () => coachIndex >= 0 && !compact && !offer.hidden && !pending && !asking);
 
+let readingReviews;
+function reviewRequest(action) {
+  if (action !== undefined) return bridge.reviews(action);
+  readingReviews ??= bridge.reviews().finally(() => { readingReviews = null; });
+  return readingReviews;
+}
+
+const reviewEntry = createReviewEntry($('due-review'), { reviews: reviewRequest }, openManualGuide);
 $('guide-open').addEventListener('click', event => {
-  if (!event.isTrusted || compact || pending || asking || !offer.hidden ||
+  if (event.isTrusted) openManualGuide();
+});
+
+function openManualGuide(level, schedule) {
+  if (compact || pending || asking || !offer.hidden ||
       document.hidden || !document.hasFocus() || $('guide-open').disabled) return;
   clearTip();
   manualGuide = true;
   coachGuide = retryPlan(cloudAllowed ? tutorStyle.activeGuide() : savedStyle).guide;
-  coachIndex = 0;
+  coachIndex = level ? 2 : 0;
+  if (level) subject.value = 'math';
   $('retry-hint').hidden = true;
   $('retry-dismiss').textContent = 'Close guide';
   offer.hidden = false;
-  renderCoachingStep();
-  subject.focus();
+  renderCoachingStep(level, schedule);
+  if (!level) subject.focus();
   updateStrip();
-});
+}
 
 subject.addEventListener('change', event => {
   if (coachIndex < 0 || !canCoach(event)) return;
@@ -654,12 +763,12 @@ function resetCoaching() {
   $('retry-progress').hidden = $('retry-back').hidden = true;
 }
 
-function renderCoachingStep() {
+function renderCoachingStep(level, schedule) {
   guideReader.stop();
   subject.hidden = false;
   const practice = coachIndex === 2 && subject.value === 'math';
   if (practice) {
-    equations.show();
+    equations.show(level, schedule);
     $('guide-scratch').hidden = $('guide-count').hidden = true;
   } else {
     equations.hide();
@@ -1315,3 +1424,4 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', release);
 void loadSources();
 void syncStyle();
+void reviewEntry.refresh();

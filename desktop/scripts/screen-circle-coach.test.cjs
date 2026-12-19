@@ -230,3 +230,58 @@ test('CircleCoach linear equation consistency', () => {
     });
   });
 });
+
+test('Distribution: Step-by-step verification with coach.check', () => {
+  const steps = [['2(x + 3) = 10',['6','4','2']],['5(x − 2) = −15',['−10','-5','-1']],['12(x+1)=4',['12','-8','-2/3']]];
+
+  for (const [expression, answers] of steps) {
+    const coach = makeCircleCoach(expression);
+    for (const [i, answer] of answers.entries()) {
+      assert.equal(coach.check('0').correct, false);
+      assert.equal(coach.check(answer + '!').correct, false);
+      assert.ok(coach.prompt().startsWith('Step ' + (i + 1) + ' of 3'));
+      const result = coach.check(answer);
+      assert.equal(result.correct, true);
+      assert.equal(result.done, i === 2);
+    }
+    assert.equal(coach.checkSolo(answers[2]).done, true);
+  }
+});
+
+test('Distribution: makeCircleCoach returns null for invalid expressions', () => {
+  const invalidExpressions = [
+    '1(x+2)=1',
+    '100(x+1)=1',
+    '2(x+100)=1',
+    '2(x+0)=1',
+    '2(2x+1)=4',
+    '2(x+1=4',
+    '2(x+1)=4!',
+    '2(x+1)=10000'
+  ];
+
+  for (const expr of invalidExpressions) {
+    const result = makeCircleCoach(expr);
+    assert.strictEqual(result, null);
+  }
+});
+
+test('Distribution: Large coefficients and parsing verification', () => {
+  const testCases = [-9999, 9999, 5];
+
+  for (const c of testCases) {
+    const expression = `99(x - 99) = ${c}`;
+    const coach = makeCircleCoach(expression);
+
+    // Verify the coach is created successfully (not null)
+    assert.notStrictEqual(coach, null);
+
+    const next = coach.similar(() => 0.99);
+    const newC = Number(next.split('=')[1]);
+    assert.equal(Math.abs(newC - c), 99);
+    assert.ok(Math.abs(newC) <= 9999);
+    const result = makeCircleCoach(next).checkSolo((newC + 9801) + '/99');
+    assert.strictEqual(result.correct, true);
+    assert.strictEqual(result.done, true);
+  }
+});

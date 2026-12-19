@@ -39,7 +39,7 @@ async function availableSources() {
   return sources.filter(source => !localIds.has(source.id));
 }
 
-function makeScreenObservation({ origin, checkPermission, preference, levelPreference, currentSession }) {
+function makeScreenObservation({ origin, checkPermission, preference, levelPreference, reviewPreference, currentSession }) {
   let current;
 
   function stop() {
@@ -249,6 +249,7 @@ function makeScreenObservation({ origin, checkPermission, preference, levelPrefe
   }
   handler('style', accountPreference(preference));
   handler('level', accountPreference(levelPreference));
+  handler('reviews', accountPreference(reviewPreference));
   handler('read-equation', async (state, image) => {
     const capture = state.activeSource;
     if (!capture?.equationsAllowed || capture.reading || !state.window.isFocused() || Date.now() - state.checkedAt > 30_000) return '';

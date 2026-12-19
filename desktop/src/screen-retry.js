@@ -254,6 +254,34 @@ function makeGuideScratch(field, counter, stepCount = () => 3) {
   };
 }
 
+function distributionPractice(a, b, x) {
+  const c = a * (x + b);
+  const sign = b >= 0 ? '+' : '-';
+  const absB = Math.abs(b);
+  const eq = `${a}(x ${sign} ${absB}) = ${c}`;
+  return { a, b, x, c, eq, distribution: true };
+}
+
+function distributionHint({ a, b, c }, attempts, val) {
+  const product = a * b;
+  const undo = b > 0 ? 'Subtract ' + b + ' from' : 'Add ' + Math.abs(b) + ' to';
+  if (attempts === 1 && (val === c / a || val === c / a + b)) {
+    return 'After dividing, x ' + (b > 0 ? '+ ' : '- ') + Math.abs(b) + ' = ' + (c / a) + '. ' + undo + ' both sides.';
+  }
+  if (attempts === 1) return `Multiply both terms by ${a}, including the constant ${b}.`;
+  if (attempts === 2) {
+    const expanded = `${a}x ${b > 0 ? '+' : '-'} ${Math.abs(product)} = ${c}`;
+    return expanded + '. ' + (product > 0 ? 'Subtract ' + product + ' from' : 'Add ' + Math.abs(product) + ' to') + ' both sides.';
+  }
+  return `Divide both sides of ${a}x = ${c - product} by ${a}.`;
+}
+
+function distributionProof({ a, b, x, c }) {
+  const sign = b >= 0 ? '+' : '-';
+  const absB = Math.abs(b);
+  return `Correct. ${a} × ((${x}) ${sign} ${absB}) = ${c}`;
+}
+
 function buildPracticeEquation(a, b, x, level, random) {
   const k = level === 4 ? Math.floor(random() * 4) + 2 : 0;
   if (k && a * x + b === 0) b++;
@@ -273,7 +301,7 @@ function twoSideHint({ a, b, c, k }, attempts) {
 }
 
 function makeEquationPractice(random = Math.random, start = 1) {
-  let level = [1, 2, 3, 4].includes(start) ? start : 1;
+  let level = [1, 2, 3, 4, 5].includes(start) ? start : 1;
   let attempts = 0;
   let lastX = null;
 
@@ -299,17 +327,19 @@ function makeEquationPractice(random = Math.random, start = 1) {
     }
     lastX = x;
 
+    if (level === 5) return distributionPractice(a, b, x);
     return buildPracticeEquation(a, b, x, level, random);
   };
 
   let state = generate();
   function recommendedLevel() {
     if (!state.solved) return level;
-    return Math.min(4, Math.max(1, level + (attempts === 0 ? 1 : attempts >= 2 ? -1 : 0)));
+    return Math.min(5, Math.max(1, level + (attempts === 0 ? 1 : attempts >= 2 ? -1 : 0)));
   }
 
   return {
     recommendedLevel,
+    independent: () => Boolean(state.solved && attempts === 0),
     current: () => ({
       equation: state.eq,
       level,
@@ -327,11 +357,12 @@ function makeEquationPractice(random = Math.random, start = 1) {
         state.solved = true;
         return {
           correct: true,
-          message: 'Correct. ' + state.eq.replaceAll('x', ' × (' + state.x + ')')
+          message: state.distribution ? distributionProof(state) : 'Correct. ' + state.eq.replaceAll('x', ' × (' + state.x + ')')
         };
       }
 
       attempts++;
+      if (state.distribution) return { correct: false, message: distributionHint(state, attempts, val) };
       if (state.k) return { correct: false, message: twoSideHint(state, attempts) };
       const { a, b, c } = state;
       if (attempts === 1 && val !== c - b) {

@@ -5,10 +5,13 @@ const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { verifyScheduledStart } = require('./scheduled-verification');
+const { nextDayOpening } = require('./next-day-opening');
+const { readSharedAssignments } = require('./shared-materials');
 const { makeCanvasPreparation } = require('./canvas-preparation');
 const { makeGoalReminder } = require('./study-goal-reminder');
 const { studyClock, studyCounters, studyTransition } = require('./study-clock');
 const { makeScreenObservation } = require('./screen-observation');
+const { makeReviewStore } = require('./equation-review');
 const { makeStyleStore, makeLevelStore } = require('./screen-style-store');
 const { prioritizeOffer, makeStudyOffers, OFFER_ROUTE, SCOPE_HEADER } = require('./study-offers');
 
@@ -68,6 +71,7 @@ function makeStudyAssistant({
   readTextSize = () => undefined, writeTextSize = () => false,
   readStyles = () => undefined, writeStyles = () => false,
   readLevels = () => undefined, writeLevels = () => false,
+  readReviews = () => undefined, writeReviews = () => false,
   onScheduledStart = () => {}, onStudyGoal = () => {},
   readProactive = () => undefined, writeProactive = () => false,
   canNotifyStudyOffer = () => false, notifyStudyOffer = () => undefined,
@@ -363,11 +367,11 @@ function makeStudyAssistant({
       }
       if (response.status === 401) return { error: 'Sign in to IntelliPlan and try again.', signIn: true };
       const error = text(data?.message || data?.reply || ([ASSIGNMENTS_API, MATERIALS_API].includes(pathname) ? data?.error : ''), 450);
+      const temporary = [408, 500, 502, 503, 504].includes(response.status) && !response.headers.has('retry-after');
       return { error: error || 'IntelliPlan could not complete that request. Try again.',
-        ...(pathname === ACTIVE_API + '/current' && [408, 500, 502, 503, 504].includes(response.status) &&
-          !response.headers.has('retry-after') && { retryVerification: true }),
-        ...(pathname === ASSIGNMENTS_API && [408, 500, 502, 503, 504].includes(response.status) &&
-          !response.headers.has('retry-after') && { retryPreparation: true }),
+        ...(pathname === OFFER_ROUTE && temporary && { retryOffer: true }),
+        ...(pathname === ACTIVE_API + '/current' && temporary && { retryVerification: true }),
+        ...(pathname === ASSIGNMENTS_API && temporary && { retryPreparation: true }),
         ...(pathname === '/api/tutor' && (response.status === 403 || data?.error === 'assignment_selection_changed') && {
           assignmentChanged: true,
         }),
@@ -377,6 +381,7 @@ function makeStudyAssistant({
         }) };
     } catch {
       return { error: 'Could not reach IntelliPlan. Check your connection and try again.',
+        ...(pathname === OFFER_ROUTE && { retryOffer: true }),
         ...(pathname === ACTIVE_API + '/current' && { retryVerification: true }),
         ...(pathname === ASSIGNMENTS_API && { retryPreparation: true }) };
     }
@@ -924,8 +929,17 @@ function makeStudyAssistant({
         if (signal.aborted || state.reviewedOffer !== offer || offer.moveLookup !== lookup) return {};
       }
     }
+    let anchor = input.start;
+    if (findOpening && !earlier && (triedNextDay || input.fullLength === true)) {
+      const isCurrent = () => !signal.aborted && state.reviewedOffer === offer && offer.moveLookup === lookup &&
+        !state.window.isDestroyed() && state.window.isFocused();
+      const next = await nextDayOpening(payload, result, isCurrent, body => postMove(state, body));
+      if (!next || !isCurrent()) return {};
+      result = next.result;
+      anchor = next.anchor;
+    }
     if (triedNextDay && result.noOpening && result.unsaved && result.error) {
-      return { error: 'No later slot fits, and the full session won’t fit the next day. Try another time or length.' };
+      return { error: 'No later slot fits. Try a different time or length for the next day.' };
     }
     if (result.error) return { ...result, refreshAgenda: result.stale === true };
     let summary = text(result.summary, 450);
@@ -943,7 +957,7 @@ function makeStudyAssistant({
         payload.duration_minutes = minutes;
         summary = minutes + ' min available of ' + durationMinutes + ' requested. ' + summary;
       }
-      if (!validOpening(result, input.start, minutes, earlier)) return { error: 'Could not verify this opening.' };
+      if (!validOpening(result, anchor, minutes, earlier)) return { error: 'Could not verify this opening.' };
       payload.start = result.block.start;
     }
     const range = reviewedRange(payload, offer);
@@ -1164,7 +1178,9 @@ function makeStudyAssistant({
       setting.prepareCanvas === true && !state.assignment;
   }
 
-  localHandler('list-assignments', async (state, scheduledId) => {
+  localHandler('list-assignments', async (state, request) => {
+    const shared = request?.shared;
+    const scheduledId = shared ? undefined : request;
     if (state.answerPending || !state.window.isFocused()) {
       return { error: 'Open Ask Plani when it is ready to choose an assignment.' };
     }
@@ -1191,7 +1207,13 @@ function makeStudyAssistant({
         finishPreparation = canvasPreparation.begin();
         if (!finishPreparation) return { cancelled: true };
       }
-      const result = await api(state, ASSIGNMENTS_API, {}, 25_000);
+      const readAssignments = () => api(state, ASSIGNMENTS_API, {}, 25_000);
+      const result = shared ? await readSharedAssignments(shared,
+        () => !signal.aborted && generation === accountGeneration && target === origin() &&
+          state.sharedSessionShown && !managed && !studyRequestPending && !state.assignment &&
+          !state.window.isDestroyed() && state.window.isFocused(),
+        () => api(state, ACTIVE_API + '/current'), readAssignments) : await readAssignments();
+      if (result.cancelled) return result;
       retry = result.retryPreparation === true;
       if (signal.aborted || (automatic && !allowed())) return { cancelled: true };
       if (automatic) {
@@ -1531,6 +1553,7 @@ function makeStudyAssistant({
       currentSession: signal => api({ lifecycle: { signal } }, ACTIVE_API + '/current'),
       preference: makeStyleStore({ read: readStyles, write: writeStyles, getScope }),
       levelPreference: makeLevelStore({ read: readLevels, write: writeLevels, getScope }),
+      reviewPreference: makeReviewStore({ read: readReviews, write: writeReviews, getScope }),
     });
     return observation.open();
   });

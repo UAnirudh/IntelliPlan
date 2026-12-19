@@ -86,6 +86,8 @@ const studyAssistant = makeStudyAssistant({
   writeStyles: records => writeSetting('screenTutorStyles', { ...readSetting('screenTutorStyles'), [targetOrigin()]: records }),
   readLevels: () => readSetting('equationLevels')?.[targetOrigin()],
   writeLevels: records => writeSetting('equationLevels', { ...readSetting('equationLevels'), [targetOrigin()]: records }),
+  readReviews: () => readSetting('equationReviews')?.[targetOrigin()],
+  writeReviews: records => writeSetting('equationReviews', { ...readSetting('equationReviews'), [targetOrigin()]: records }),
   writeTextSize: value => writeSetting('studyAssistantTextSize', value),
 });
 const reminderWorker = makeReminderWorker({ BrowserWindow, origin: targetOrigin, userAgent,

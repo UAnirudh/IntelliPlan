@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="screen-observation.css">
   <script src="screen-tutor-prompts.js" defer></script>
   <script src="screen-tutor-style.js" defer></script>
+  <script src="review-entry.js" defer></script>
   <script src="screen-retry.js" defer></script>
   <script src="screen-circle-coach.js" defer></script>
   <script src="screen-selection.js" defer></script>
@@ -36,6 +37,12 @@
     <span id="cloud-status" role="status">Cloud sharing is off.</span>
   </header>
   <main id="monitor-body">
+    <button type="button" id="due-review" aria-controls="equation-panel" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10a9 9 0 1 1 2 8M3 5v5h5M12 7v5l3 2"/></svg>
+      <strong class="review-title"></strong>
+      <small class="review-detail"></small>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+    </button>
     <button type="button" id="guide-open" aria-controls="retry-offer">Walk me through a problem</button>
     <section id="retry-offer" aria-labelledby="retry-title" hidden>
       <select id="guide-subject" aria-label="Choose a walkthrough" hidden>
@@ -57,6 +64,10 @@
           <button type="button" id="resume-level" hidden></button>
           <button type="button" id="save-level" title="Save only the level for this account on this device" hidden></button>
           <button type="button" id="forget-level" hidden>Forget level</button>
+          <button type="button" id="start-review" hidden></button>
+          <button type="button" id="save-review" title="Save this skill, review stage and due date on this device" hidden>Schedule review</button>
+          <small class="muted" id="review-status" role="status"></small>
+          <button type="button" id="clear-review" hidden>Clear reviews</button>
           <small class="muted" id="level-status" role="status"></small>
         </div>
       </section>

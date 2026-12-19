@@ -158,8 +158,10 @@ test('save integer 3 and verify data preservation', async () => {
 
   await store(state, 3);
   assert.deepEqual(await store(state), { level: 3 });
-  await store(state, 4);
-  assert.deepEqual(await store(state), { level: 4 });
+  for (const level of [4, 5]) {
+    await store(state, level);
+    assert.deepEqual(await store(state), { level });
+  }
 
   await store(state, '');
   assert.deepEqual(await store(state), { level: '' });
@@ -178,7 +180,7 @@ test('invalid types and scope mismatch', async () => {
 
   data[scope] = '2';
   assert.deepEqual(await store(state), { level: '' });
-  for (const invalid of ['2', '4', null, 5, 0]) assert.ok((await store(state, invalid)).error);
+  for (const invalid of ['2', '4', '5', null, 6, 0]) assert.ok((await store(state, invalid)).error);
   account = other;
   assert.ok((await store(state, 3)).error);
   assert.deepEqual(data, { [other]: 2, [scope]: '2' });
