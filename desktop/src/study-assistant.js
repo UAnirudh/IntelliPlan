@@ -9,6 +9,7 @@ const { makeCanvasPreparation } = require('./canvas-preparation');
 const { makeGoalReminder } = require('./study-goal-reminder');
 const { studyClock, studyCounters, studyTransition } = require('./study-clock');
 const { makeScreenObservation } = require('./screen-observation');
+const { makeReviewStore } = require('./equation-review');
 const { makeStyleStore, makeLevelStore } = require('./screen-style-store');
 const { prioritizeOffer, makeStudyOffers, OFFER_ROUTE, SCOPE_HEADER } = require('./study-offers');
 
@@ -68,6 +69,7 @@ function makeStudyAssistant({
   readTextSize = () => undefined, writeTextSize = () => false,
   readStyles = () => undefined, writeStyles = () => false,
   readLevels = () => undefined, writeLevels = () => false,
+  readReviews = () => undefined, writeReviews = () => false,
   onScheduledStart = () => {}, onStudyGoal = () => {},
   readProactive = () => undefined, writeProactive = () => false,
   canNotifyStudyOffer = () => false, notifyStudyOffer = () => undefined,
@@ -1532,6 +1534,7 @@ function makeStudyAssistant({
       currentSession: signal => api({ lifecycle: { signal } }, ACTIVE_API + '/current'),
       preference: makeStyleStore({ read: readStyles, write: writeStyles, getScope }),
       levelPreference: makeLevelStore({ read: readLevels, write: writeLevels, getScope }),
+      reviewPreference: makeReviewStore({ read: readReviews, write: writeReviews, getScope }),
     });
     return observation.open();
   });

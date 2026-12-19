@@ -339,6 +339,7 @@ function makeEquationPractice(random = Math.random, start = 1) {
 
   return {
     recommendedLevel,
+    independent: () => Boolean(state.solved && attempts === 0),
     current: () => ({
       equation: state.eq,
       level,

@@ -391,6 +391,13 @@ for your account on this device. The next walkthrough starts at level 1
 and offers to resume a higher saved level before you type. **Forget level** removes it without changing the current
 problem. Only the level is saved. Practice works without a verified
 account, but saving and resuming require an account check.
+After a solution, **Schedule review** saves a separate review for that skill
+on this device. Only the skill level, interval stage and due day are kept.
+A first-try solution schedules practice for tomorrow. Later first-try
+solutions on or after the due day extend the interval to 3, 7 and 14 days.
+If you needed another attempt, the skill is due now. Before typing a new
+answer, choose **Review** for the earliest due skill. **Clear reviews**
+deletes all five skills’ schedules for this account and keeps the saved level.
 Freeform writing and reading responses are ungraded.
 Use **Back** and **Next** to revisit your optional scratch answers. Switching
 guides or closing the walkthrough clears them. Opening a guide leaves

@@ -132,7 +132,7 @@ main:has(#retry-offer:not([hidden])) #guide-open { display: none; }
 }
 #level-controls:has(button:not([hidden])) { border-top: 1px solid var(--border); padding-top: 8px; }
 #level-controls button { font-size: .92rem; min-height: 30px; padding: 4px 10px; }
-#level-status:empty { display: none; }
+#review-status:empty, #level-status:empty { display: none; }
 #equation-result { grid-column: 1 / -1; }
 #equation-result:empty { display: none; }
 #retry-offer:has(#equation-panel:not([hidden])) #retry-coach {

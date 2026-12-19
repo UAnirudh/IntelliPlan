@@ -960,9 +960,12 @@ async function main() {
   let proactiveSetting;
   let styleRecords = {};
   let levelRecords = {};
+  let reviewRecords = {};
   const assistant = makeStudyAssistant({
     readStyles: () => styleRecords,
     writeStyles: value => { styleRecords = value; return true; },
+    readReviews: () => reviewRecords,
+    writeReviews: value => { reviewRecords = value; return true; },
     readLevels: () => levelRecords,
     writeLevels: value => { levelRecords = value; return true; },
     origin: () => origin,
@@ -2663,7 +2666,9 @@ async function main() {
       await openMath();
       await click(indicator, '#retry-coach');
       await click(indicator, '#guide-scratch');
+      await until(() => script(indicator, 'document.activeElement === $("guide-scratch")'), 'scratch focused');
       await indicator.webContents.insertText('Subtract four');
+      await until(() => script(indicator, '$("guide-scratch").value === "Subtract four"'), 'scratch entered');
       await click(indicator, '#retry-back');
       assert.equal(await script(indicator, '$("guide-scratch").value'), '');
       await click(indicator, '#retry-coach');
@@ -2695,10 +2700,17 @@ async function main() {
       await until(async () => (await readText(indicator, '#equation-result')).startsWith('Correct'), 'verified substitution');
       await script(indicator, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
       await captureForReview(indicator, 'guide-practice.png');
+      await script(indicator, '$("save-review").click()');
+      assert.deepEqual(reviewRecords, {});
+      await click(indicator, '#save-review');
+      await until(() => reviewRecords[studyOfferScope]?.[0]?.stage === 0, 'missed skill due');
+      await until(() => shownControl(indicator, 'clear-review'), 'review stored');
       await click(indicator, '#equation-check');
       assert.notEqual(await readText(indicator, '#equation-prompt'), equation);
       assert.equal(await readText(indicator, '#equation-level'), 'Level 1');
       assert.equal(await script(indicator, '$("equation-input").value'), '');
+      await until(() => shownControl(indicator, 'start-review'), 'due skill available');
+      await click(indicator, '#start-review');
       const second = await readText(indicator, '#equation-prompt');
       const [, a, b, c] = second.match(/^(\d+)x \+ (\d+) = (\d+)$/);
       const x = (c - b) / a;
@@ -2707,6 +2719,9 @@ async function main() {
       await indicator.webContents.insertText(String(x));
       await click(indicator, '#equation-check');
 
+      await click(indicator, '#save-review');
+      await until(() => reviewRecords[studyOfferScope]?.[0]?.stage === 1, 'independent solution');
+      await until(async () => (await readText(indicator, '#review-status')).includes('tomorrow'), 'spaced review');
       assert.equal(await readText(indicator, '#save-level'), 'Save level 2');
       assert.deepEqual(levelRecords, {});
 
@@ -2774,6 +2789,10 @@ async function main() {
       assert.ok((await readText(indicator, '#equation-prompt')).includes('(x'));
       await script(indicator, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
       await captureForReview(indicator, 'practice-distribution.png');
+      assert.match(await readText(indicator, '#review-status'), /addition due tomorrow/);
+      await click(indicator, '#clear-review');
+      await until(() => !reviewRecords[studyOfferScope], 'review history removed');
+      assert.equal(levelRecords[studyOfferScope], 5);
       await click(indicator, '#forget-level');
       await until(() => levelRecords[studyOfferScope] === undefined, 'forgot');
       await click(indicator, '#retry-dismiss');
