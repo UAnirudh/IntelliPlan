@@ -129,8 +129,9 @@ missing or repeated, open the regular Canvas assignment list instead.
 
 The compact bar shows elapsed time for sessions managed by this desktop.
 Use the button beside the timer to pause or resume without expanding Plani.
-The ring fills as you study and freezes during breaks. Hover over the time
-to check how many minutes remain. At the planned duration the button fills
+The ring fills as you study and freezes during breaks. Below the timer, Plani shows minutes remaining, then seconds in the final
+minute. **Paused** marks a break and **Saved** marks a shared snapshot. If
+a pause or resume fails, **Try again** appears beside the timer control. At the planned duration the button fills
 with mint and the timer keeps running until you decide to finish.
 
 Before starting, choose **Warm up from memory** in the empty chat. During

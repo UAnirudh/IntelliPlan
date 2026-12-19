@@ -136,3 +136,40 @@ button:focus-visible {
 #expand[data-shared][data-clock="paused"] .mark path {
   d: path("M7 18H6a4.5 4.5 0 0 1 -.4-9A6.5 6.5 0 0 1 18 10a4 4 0 0 1 0 8h-1 M10 13v5m4-5v5");
 }
+
+#expand .clock-copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  text-align: left;
+  justify-content: start;
+  min-width: 0;
+  white-space: nowrap;
+  font-family: inherit;
+}
+
+#expand:is([data-clock="running"], [data-clock="paused"]) .clock-copy span {
+  font-size: 12px;
+  line-height: 14px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+#clock-caption {
+  margin: 0;
+  font-size: 10px;
+  line-height: 12px;
+  font-weight: 500;
+  color: #9edcca;
+}
+
+#clock-caption:empty { display: none; }
+#bar-toggle[data-error] ~ #expand #clock-caption { color: #ffaaa5; }
+#expand[data-shared] #clock-caption { color: #bcc3cd; }
+#expand[data-clock="paused"] #clock-caption { color: #f3c782; }
+#expand:is([data-clock="running"], [data-clock="paused"]) { padding-right: 2px; }
+
+@media (forced-colors: active) {
+  #expand[data-clock] #clock-caption, #bar-toggle[data-error] ~ #expand #clock-caption {
+    color: ButtonText;
+  }
+}

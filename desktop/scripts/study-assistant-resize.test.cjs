@@ -200,11 +200,25 @@ test('study bar limits progress to managed clocks and clears the goal at release
   runInNewContext(fs.readFileSync(path.join(__dirname, '../src/study-assistant-bar-renderer.js'), 'utf8'), {
     window: { studyAssistant, addEventListener() {} },
     document: { getElementById }, performance,
-    setTimeout() {}, clearTimeout() {}, clearInterval() {},
+    setTimeout() {}, clearTimeout() {}, clearInterval() {}, setInterval() {},
   });
   const clock = { control: 'test', state: 'paused', minutes: 10, seconds: 300 };
   const button = getElementById('bar-toggle');
   const arc = getElementById('progress-bar');
+  for (const [seconds, expected] of [[300, '5m left'], [539, '2m left'], [540, '1m left'], [541, '59s left'], [599, '1s left'], [600, 'Goal met'], [605, 'Goal met']]) {
+    render({ ...clock, state: 'running', seconds });
+    assert.equal(getElementById('clock-caption').textContent, expected);
+  }
+
+  render(clock);
+  assert.equal(getElementById('clock-caption').textContent, 'Paused');
+
+  render({ ...clock, shared: true, state: 'running' });
+  assert.equal(getElementById('clock-caption').textContent, 'Saved');
+
+  render(null);
+  assert.equal(getElementById('clock-caption').textContent, '');
+
   render(clock);
   assert.equal(arc['stroke-dashoffset'], '50');
   assert.match(getElementById('expand').title, /5 min left/);

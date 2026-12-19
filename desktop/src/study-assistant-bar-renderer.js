@@ -104,11 +104,26 @@ document.getElementById('bar-toggle').addEventListener('click', async event => {
   if (!result?.ok) {
     btn.title = 'Could not update timer. Click to retry.';
     btn.setAttribute('data-error', '');
+    document.getElementById('clock-caption').textContent = 'Try again';
     feedback.textContent = btn.title;
   }
 
   pending = false;
 });
+
+function clockCaption(clock, total, valid) {
+  if (!clock) return '';
+
+  if (clock.shared) {
+    return clock.state === 'paused' ? 'Paused' : 'Saved';
+  }
+
+  const remainingSeconds = clock.minutes * 60 - total;
+  if (valid && remainingSeconds <= 0) return 'Goal met';
+  if (clock.state === 'paused') return 'Paused';
+  if (!valid) return 'Studying';
+  return remainingSeconds < 60 ? `${remainingSeconds}s left` : `${Math.ceil(remainingSeconds / 60)}m left`;
+}
 
 function syncProgress(clock, total) {
   const button = document.getElementById('bar-toggle');
@@ -118,6 +133,9 @@ function syncProgress(clock, total) {
   const valid = Boolean(clock?.control) && !clock.shared && Number.isInteger(clock.minutes) &&
     clock.minutes >= 1 && clock.minutes <= 300;
 
+  const caption = document.getElementById('clock-caption');
+  const description = button.hasAttribute?.('data-error') ? 'Try again' : clockCaption(clock, total, valid);
+  if (caption.textContent !== description) caption.textContent = description;
   ring.toggleAttribute('hidden', !valid);
   button.toggleAttribute('data-complete', valid && total >= clock.minutes * 60);
 
@@ -127,8 +145,9 @@ function syncProgress(clock, total) {
   const percentage = 100 - (elapsed / (clock.minutes * 60)) * 100;
   arc.setAttribute('stroke-dashoffset', String(percentage));
 
-  const minutesLeft = Math.ceil((clock.minutes * 60 - total) / 60);
-  const status = minutesLeft > 0 ? minutesLeft + ' min left' : 'Goal reached · Review session';
+  const left = clock.minutes * 60 - total;
+  const status = left <= 0 ? 'Goal reached · Review session' : left < 60
+    ? left + (left === 1 ? ' second left' : ' seconds left') : Math.ceil(left / 60) + ' min left';
   const title = 'Study timer ' + clock.state + ' · ' + status;
   if (expand.title !== title) {
     expand.title = title;

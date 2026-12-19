@@ -14,6 +14,7 @@ const { makeReminderWorker } = require('../src/reminder-worker');
 
 app.setPath('userData', mkdtempSync(path.join(os.tmpdir(), 'intelliplan-assistant-smoke-')));
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+if (process.argv.includes('--bar-scale-2')) app.commandLine.appendSwitch('force-device-scale-factor', '2');
 app.on('window-all-closed', () => {});
 const screenshots = process.env.IP_ASSISTANT_SCREENSHOTS;
 const syntheticSource = 'Synthetic Coordinate Geometry Test Window';
@@ -1885,6 +1886,7 @@ async function main() {
     await pause(1100);
     assert.equal(await label(), '12:34', 'saved time does not tick locally');
     assert.equal(await shownControl(bar, 'bar-toggle'), false);
+    assert.equal(await readText(bar, '#clock-caption'), 'Saved');
     await captureForReview(bar, 'study-shared.png');
     sharedClock = { state: 'paused', seconds: 900 };
     await assistant.checkScheduled();
@@ -1960,6 +1962,9 @@ async function main() {
     await assistant.checkScheduled();
 
     await until(() => script(panel, 'document.querySelector("#bar-toggle[data-complete]") !== null'), 'goal');
+    assert.equal(await readText(panel, '#clock-caption'), 'Goal met');
+    await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await captureForReview(panel, 'study-bar-goal.png');
     await click(panel, '#expand');
     await until(() => script(panel, 'document.querySelector("#review-goal:enabled:not([hidden])") !== null'), 'review-goal');
     await captureForReview(panel, 'study-goal.png');
@@ -2002,12 +2007,19 @@ async function main() {
     await until(async () => (await readText(bar, '#expand span')) === '12:31', 'compact running timer');
     assert.match(await script(bar, 'document.getElementById("expand").title'), /13 min left/);
     assert(await script(bar, 'document.getElementById("timer-progress").getBoundingClientRect().width === 28'));
+    assert.equal(await readText(bar, '#clock-caption'), '13m left');
+    assert.ok(await script(bar, 'document.getElementById("expand").scrollWidth <= document.getElementById("expand").clientWidth'));
+    if (process.argv.includes('--bar-scale-2')) assert.equal(await script(bar, 'devicePixelRatio'), 2);
+    await captureForReview(bar, 'study-bar-live.png');
     const oldToken = await script(bar, 'clockControl');
     rejectBarUpdate = true;
     await click(bar, '#bar-toggle');
     await until(() => script(bar, 'document.querySelector("#bar-toggle[data-error]:enabled") !== null'), 'retry available');
     assert.equal(active.state, 'running');
     assert.equal(await script(bar, 'document.getElementById("expand").dataset.clock'), 'running');
+    assert.equal(await readText(bar, '#clock-caption'), 'Try again');
+    await pause(140);
+    await captureForReview(bar, 'study-bar-retry.png');
     rejectBarUpdate = false;
     await script(bar, 'document.getElementById("bar-toggle").click()');
     assert.equal(studyWrites.length, 0);
@@ -2015,6 +2027,7 @@ async function main() {
     await until(() => script(bar, 'document.getElementById("expand").dataset.clock === "paused"'), 'paused');
     assert((await script(bar, 'window.studyAssistant.toggleClock(' + JSON.stringify(oldToken) + ')')).ok === false);
     assert(studyWrites.length === 1);
+    assert.equal(await readText(bar, '#clock-caption'), 'Paused');
     await captureForReview(bar, 'study-bar-paused.png');
     await click(bar, '#bar-toggle');
     await until(() => script(bar, 'document.getElementById("expand").dataset.clock === "running"'), 'running');
