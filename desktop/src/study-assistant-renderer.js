@@ -77,6 +77,11 @@ function updateEscapeHint() {
   $('escape-action').textContent = labels[escapeAction()];
 }
 
+function updateSharedMaterials() {
+  $('shared-materials').disabled = $('open-assignments').disabled || sessionBusy || !agenda.hidden ||
+    Boolean(clip || capturingScreen || reviewSelection);
+}
+
 function updateControls() {
   reader.update();
   const recordingNow = recording?.phase === 'recording';
@@ -108,6 +113,9 @@ function updateControls() {
   $('open-assignments').hidden = Boolean(assignment);
   $('open-assignments').disabled = busy || choosingAssignment || Boolean(recording || crop || screenshot) ||
     !$('source-picker').hidden;
+  $('shared-materials').hidden = !sessionView?.sessionId || sessionView.managed ||
+    sessionView.kind !== 'running' || Boolean(assignment) || choosingAssignment;
+  updateSharedMaterials();
   $('browse-assignments').disabled = busy;
   $('assignment-options').disabled = busy;
   $('course-options').disabled = $('deadline-choice').disabled = busy || sessionBusy;
@@ -401,6 +409,7 @@ function refreshMovePhrase(pendingPhrase, extendedMove) {
 }
 
 function updateStudyControls() {
+  updateSharedMaterials();
   $('session-practice').disabled = $('review-goal').disabled = sessionBusy || $('review-notes').disabled;
   $('offer-canvas').disabled = sessionBusy;
   $('quiz-match').disabled = $('assignment-match').disabled = busy || sessionBusy;
@@ -1457,16 +1466,22 @@ $('open-assignments').addEventListener('click', async event => {
   if (event.isTrusted) await openAssignments();
 });
 
-async function openAssignments({ scheduledId, startedId } = {}) {
+$('shared-materials').addEventListener('click', event => {
+  if (!event.isTrusted || event.currentTarget.hidden || !canRefreshSession() || sessionView.managed ||
+      sessionView.kind !== 'running' || !sessionView.sessionId || !document.hasFocus()) return;
+  void openAssignments({ shared: sessionView });
+});
+
+async function openAssignments({ scheduledId, startedId, shared } = {}) {
   if ($('open-assignments').disabled || assignment || !agenda.hidden) return;
-  const targetId = scheduledId ?? startedId;
+  const targetId = scheduledId ?? startedId ?? shared?.sessionId;
   await run(async () => {
     feedback('Loading Canvas assignments…');
-    const result = await assistant.listAssignments(scheduledId);
+    const result = await assistant.listAssignments(shared ? { shared } : scheduledId);
 
     if (result.cancelled || !agenda.hidden || (targetId && (sessionView?.sessionId !== targetId ||
-        !sessionView.managed || sessionView.kind !== 'running' || !document.hasFocus() || (scheduledId && question.value.trim())))) {
-      feedback();
+        (shared ? sessionView !== shared : !sessionView.managed) || sessionView.kind !== 'running' || !document.hasFocus() || (scheduledId && question.value.trim())))) {
+      feedback(shared ? 'Refresh your session and try finding materials again.' : '');
       return;
     }
     if (result.error) { showProblem(result); return; }

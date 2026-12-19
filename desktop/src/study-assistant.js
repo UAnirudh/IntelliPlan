@@ -5,6 +5,7 @@ const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { verifyScheduledStart } = require('./scheduled-verification');
+const { readSharedAssignments } = require('./shared-materials');
 const { makeCanvasPreparation } = require('./canvas-preparation');
 const { makeGoalReminder } = require('./study-goal-reminder');
 const { studyClock, studyCounters, studyTransition } = require('./study-clock');
@@ -1167,7 +1168,9 @@ function makeStudyAssistant({
       setting.prepareCanvas === true && !state.assignment;
   }
 
-  localHandler('list-assignments', async (state, scheduledId) => {
+  localHandler('list-assignments', async (state, request) => {
+    const shared = request?.shared;
+    const scheduledId = shared ? undefined : request;
     if (state.answerPending || !state.window.isFocused()) {
       return { error: 'Open Ask Plani when it is ready to choose an assignment.' };
     }
@@ -1194,7 +1197,13 @@ function makeStudyAssistant({
         finishPreparation = canvasPreparation.begin();
         if (!finishPreparation) return { cancelled: true };
       }
-      const result = await api(state, ASSIGNMENTS_API, {}, 25_000);
+      const readAssignments = () => api(state, ASSIGNMENTS_API, {}, 25_000);
+      const result = shared ? await readSharedAssignments(shared,
+        () => !signal.aborted && generation === accountGeneration && target === origin() &&
+          state.sharedSessionShown && !managed && !studyRequestPending && !state.assignment &&
+          !state.window.isDestroyed() && state.window.isFocused(),
+        () => api(state, ACTIVE_API + '/current'), readAssignments) : await readAssignments();
+      if (result.cancelled) return result;
       retry = result.retryPreparation === true;
       if (signal.aborted || (automatic && !allowed())) return { cancelled: true };
       if (automatic) {

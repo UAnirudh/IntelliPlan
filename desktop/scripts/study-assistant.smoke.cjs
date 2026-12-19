@@ -299,7 +299,7 @@ const server = http.createServer(async (req, res) => {
           course: 'Synthetic Algebra', due_date: courseQuiz ? '2099-12-29' : courseSession ? '2099-12-18' : '2026-12-18' },
       ] : []),
       ...(ambiguousMatch ? [{ id: '26', course_id: '98', title: 'Synthetic geometry review', course: 'Synthetic Algebra' }] : []),
-      ...(process.argv.includes('--course-practice-only') ? [
+      ...(process.argv.includes('--course-practice-only') || process.argv.includes('--shared-panel-only') ? [
         { id: '24', course_id: '98', title: 'Another exercise', course: 'Synthetic Algebra' },
         { id: '25', course_id: '98', title: 'Synthetic geometry review', course: 'synthetic   algebra' },
       ] : []),
@@ -2174,12 +2174,33 @@ async function main() {
     const expectLabel = label => until(async () => (await readText(panel, '#session-label')) === label, label);
     await expectLabel('Up next');
     await setQuestion(panel, 'Keep this draft');
-    const remote = { id: 431, title: 'Synthetic browser study', state: 'running', active_seconds: 60, planned_minutes: 20 };
+    const remote = { id: 431, title: 'Synthetic geometry review', course: 'Synthetic Algebra', state: 'running', active_seconds: 60, planned_minutes: 20 };
     active = remote;
     await assistant.checkScheduled();
     await expectLabel('In progress');
     assert.equal(await shownControl(panel, 'study-controls'), false);
     assert.equal(await readText(panel, '#session-timer'), '01:00 saved');
+    assert.strictEqual(assignmentReads.length, 0);
+    await script(panel, 'document.getElementById("shared-materials").click()');
+    assert.strictEqual(assignmentReads.length, 0);
+
+    await click(panel, '#shared-materials');
+    await until(() => shownControl(panel, 'assignment-match'), 'shared match');
+    assert.strictEqual(await readText(panel, '#assignment-match-title'), 'Synthetic geometry review');
+    await pause(140);
+    await captureForReview(panel, 'shared-materials.png');
+    await click(panel, '#cancel-assignment');
+
+    const gate = Promise.withResolvers();
+    pendingAssignmentList = gate.promise;
+    await click(panel, '#shared-materials');
+    await until(() => assignmentReads.length === 2, 'held');
+    active = { ...remote, state: 'paused' };
+    gate.resolve();
+    pendingAssignmentList = undefined;
+    await until(() => script(panel, '!busy'), 'lookup settled');
+    assert.strictEqual(await shownControl(panel, 'assignment-picker'), false);
+    assert.strictEqual(assistant.hasManagedSession(), false);
     active = { ...remote, state: 'paused', active_seconds: 89 };
     const held = Promise.withResolvers();
     const pending = { pending: held.promise };
