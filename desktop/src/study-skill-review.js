@@ -10,6 +10,7 @@ function setupSkillReview($, assistant) {
   const equationEl = $('skill-equation');
   const form = $('skill-form');
   const closeBtn = $('skill-close');
+  const hintBtn = $('skill-hint');
 
   let game = null;
   let saving = false;
@@ -23,6 +24,7 @@ function setupSkillReview($, assistant) {
     input.disabled = false;
     check.hidden = false;
     save.hidden = true;
+    hintBtn.hidden = false;
     status.textContent = 'Solve for x. Your answer stays on this device.';
     dialog.showModal();
     input.focus();
@@ -34,16 +36,26 @@ function setupSkillReview($, assistant) {
 
     const result = game.check(input.value);
     status.textContent = result.message;
+    hintBtn.hidden = !game.canHint();
 
     if (result.correct) {
       input.disabled = true;
       check.hidden = true;
+      if (!game.independent()) status.textContent += ' Try this skill again today.';
       save.hidden = false;
       save.focus();
     } else {
       input.focus();
       input.select();
     }
+  });
+
+  hintBtn.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (!e.isTrusted || !dialog.open || !document.hasFocus() || !game?.canHint()) return;
+    status.textContent = game.hint();
+    hintBtn.hidden = !game.canHint();
+    input.focus();
   });
 
   save.addEventListener('click', async (e) => {

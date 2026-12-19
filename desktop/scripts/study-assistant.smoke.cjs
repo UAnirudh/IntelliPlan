@@ -1055,6 +1055,32 @@ async function main() {
     const answer = (operator === '+' ? rhs - offset : rhs + offset) * divisor;
     await click(panel, '#skill-input');
     await panel.webContents.insertText(String(answer));
+    if (process.argv.includes('--guided-only')) {
+      await click(panel, '#skill-hint');
+      const feedback = await readText(panel, '#skill-feedback');
+      assert.match(feedback, /Add|Subtract/);
+      const inputValue = await script(panel, 'document.getElementById("skill-input").value');
+      assert.strictEqual(inputValue, String(answer));
+      await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await captureForReview(panel, 'skill-guided.png');
+      await click(panel, '#skill-hint');
+      const feedback2 = await readText(panel, '#skill-feedback');
+      assert.match(feedback2, /Multiply/);
+      const hintVisible = await shownControl(panel, 'skill-hint');
+      assert.strictEqual(hintVisible, false);
+      await click(panel, '#skill-check');
+      const checkFeedback = await readText(panel, '#skill-feedback');
+      assert.match(checkFeedback, /Correct/);
+      await click(panel, '#skill-save');
+      await until(() => reviewRecords[studyOfferScope][0].due > 1, 'saved');
+      assert.strictEqual(reviewRecords[studyOfferScope][0].stage, 0);
+      const skillLaunchVisible = await shownControl(panel, 'skill-launch');
+      assert.strictEqual(skillLaunchVisible, true);
+      console.log('Guided workflow passed');
+      assistant.suspend();
+      tray.destroy();
+      return;
+    }
     await click(panel, '#skill-check');
     assert.match(await readText(panel, '#skill-feedback'), /Correct/);
     assert.equal(reviewRecords[studyOfferScope][0].stage, 0);

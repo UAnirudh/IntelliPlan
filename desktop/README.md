@@ -425,7 +425,9 @@ A first-try solution schedules practice for tomorrow. Later first-try
 solutions on or after the due day extend the interval to 3, 7 and 14 days.
 If you needed another attempt, the skill is due now. Before typing a new
 answer, choose **Review** for the earliest due skill. Open Study Assistant with an empty chat to see the earliest due skill.
-Select it to solve a fresh equation without opening screen monitoring. Choose
+Select it to solve a fresh equation without opening screen monitoring.
+Choose **Hint** for one step at a time without losing your answer. If you use
+a hint, scheduling keeps the skill due today for another try. Choose
 **Schedule review** after a correct answer to update the interval. Closing
 the problem discards the attempt. When you open the
 Windows monitoring panel, a due skill also appears above the walkthrough.

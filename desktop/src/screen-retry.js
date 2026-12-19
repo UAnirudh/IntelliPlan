@@ -366,6 +366,11 @@ function makeEquationPractice(random = Math.random, start = 1) {
       solved: Boolean(state.solved)
     }),
 
+    canHint,
+    hint() {
+      return canHint() ? feedback() : '';
+    },
+
     check: (raw) => {
       const cleaned = typeof raw === 'string' ? raw.trim().replace(/[\u2013\u2212]/g, '-') : '';
       if (!/^[+-]?[0-9]+$/.test(cleaned)) {
@@ -382,16 +387,7 @@ function makeEquationPractice(random = Math.random, start = 1) {
         };
       }
 
-      attempts++;
-      if (state.quotient) return { correct: false, message: quotientHint(state, attempts, val) };
-      if (state.distribution) return { correct: false, message: distributionHint(state, attempts, val) };
-      if (state.k) return { correct: false, message: twoSideHint(state, attempts) };
-      const { a, b, c } = state;
-      if (attempts === 1 && val !== c - b) {
-        const undo = b > 0 ? 'Subtract ' + b + ' from' : 'Add ' + Math.abs(b) + ' to';
-        return { correct: false, message: undo + ' both sides. What does that leave on the right?' };
-      }
-      return { correct: false, message: 'You need ' + a + 'x = ' + (c - b) + '. Divide both sides by ' + a + '.' };
+      return { correct: false, message: feedback(val) };
     },
 
     next() {
@@ -402,6 +398,25 @@ function makeEquationPractice(random = Math.random, start = 1) {
       state = generate();
     }
   };
+
+  function canHint() {
+    return !state.solved && attempts < (state.k || state.distribution ? 3 : 2);
+  }
+
+  function feedback(val) {
+    attempts++;
+
+    if (state.quotient) return quotientHint(state, attempts, val);
+    if (state.distribution) return distributionHint(state, attempts, val);
+    if (state.k) return twoSideHint(state, attempts);
+
+    const { a, b, c } = state;
+    if (attempts === 1 && val !== c - b) {
+      const undo = b > 0 ? 'Subtract ' + b + ' from' : 'Add ' + Math.abs(b) + ' to';
+      return undo + ' both sides. What does that leave on the right?';
+    }
+    return 'You need ' + a + 'x = ' + (c - b) + '. Divide both sides by ' + a + '.';
+  }
 }
 
 if (typeof module === 'object') module.exports = { makeRetryDetector, retryBounds, retryPlan, localCoachingStep, subjectCoachingStep, makeGuideScratch, makeEquationPractice };
