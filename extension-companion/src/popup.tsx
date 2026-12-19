@@ -5,6 +5,7 @@ import { DURATIONS, elapsedMs, formatClock, MAX_TITLE_LENGTH } from './clock.ts'
 import { AssignmentPanel } from './assignment-panel.tsx';
 import { SyncedStudyPanel } from './synced-study-panel.tsx';
 import { TutorPanel } from './tutor-panel.tsx';
+import { watchStudy } from './study-watch.ts';
 import { SCHEDULE_KEY } from './study-schedule.ts';
 import {
   ACTIVE_STUDY_URL, DEFAULT_SETTINGS, send, TIMER_KEY,
@@ -190,14 +191,22 @@ function Popup() {
     }
   }, []);
 
+  const studyVersion = useRef(0);
+  const studyPending = useRef(false);
   const studyCommand = useCallback(async (command: StudyCommand) => {
+    const version = ++studyVersion.current;
+    studyPending.current = true;
     setStudyBusy(true);
     try {
-      setStudy(await send<StudyState>(command));
+      const result = await send<StudyState>(command);
+      if (version === studyVersion.current) setStudy(result);
     } catch {
-      setStudy({ status: 'unavailable' });
+      if (version === studyVersion.current) setStudy({ status: 'unavailable' });
     } finally {
-      setStudyBusy(false);
+      if (version === studyVersion.current) {
+        studyPending.current = false;
+        setStudyBusy(false);
+      }
     }
   }, []);
 
@@ -220,13 +229,29 @@ function Popup() {
 
   useEffect(() => {
     if (linked) {
-      void studyCommand({ type: 'study.read' });
       void scheduleCommand({ type: 'schedule.read' });
     } else {
       setStudy(null);
       setSchedule(null);
     }
-  }, [linked, studyCommand, scheduleCommand]);
+  }, [linked, scheduleCommand]);
+
+  useEffect(() => {
+    if (!linked || accountBusy || tutorOpen || studyMode !== 'synced') return;
+    let cancelled = false;
+    const cleanup = watchStudy(async () => {
+      if (studyPending.current) return;
+      const version = studyVersion.current;
+      const result = await send<StudyState>({ type: 'study.read' })
+        .catch(() => ({ status: 'unavailable' } as const));
+      if (cancelled || version !== studyVersion.current) return;
+      setStudy(result);
+    });
+    return () => {
+      cancelled = true;
+      cleanup();
+    };
+  }, [linked, accountBusy, tutorOpen, studyMode]);
 
   async function accountCommand(command: AccountCommand) {
     setAccountBusy(true);
@@ -258,6 +283,11 @@ function Popup() {
     const receiveTimer = (changes: Record<string, { newValue?: unknown }>, area: string) => {
       if (area !== 'local') return;
       if (TOKEN_KEY in changes) {
+        studyVersion.current++;
+        studyPending.current = false;
+        setStudyBusy(false);
+        setStudy(null);
+        setAccount(null);
         void send<AccountState>({ type: 'account.read' }).then(setAccount, () => {
           setAccount({ status: 'unavailable', linked: false });
         });

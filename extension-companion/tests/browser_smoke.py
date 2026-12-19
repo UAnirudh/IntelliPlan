@@ -161,9 +161,26 @@ def test_companion():
         page.get_by_role("button", name="Study", exact=True).click()
 
         panel = context.new_page()
+        panel.clock.install()
         panel.goto(page.url.replace("/popup.html", "/sidepanel.html"))
         expect(panel.get_by_role("heading", name="Study Companion")).to_be_visible()
         expect(panel.get_by_role("button", name="Side panel")).to_have_count(0)
+        # Simulate a different client starting, pausing and finishing a session.
+        session = dict(id=42, title="Desktop review", planned_minutes=25, state="running",
+                       active_seconds=754, paused_seconds=0, pause_count=0)
+        panel.get_by_role("button", name="Synced session", exact=True).click()
+        region = panel.get_by_role("region", name="Synced Active Study")
+        expect(region.get_by_text("Desktop review")).to_be_visible()
+        expect(region.get_by_text("12:34 recorded")).to_be_visible()
+        session.update(state='paused', pause_count=1)
+        panel.clock.fast_forward(5000)
+        panel.evaluate("window.dispatchEvent(new Event('focus'))")
+        expect(region.get_by_role("button", name="Resume")).to_be_visible()
+        session = None
+        panel.clock.fast_forward(30000)
+        expect(region.get_by_text("Desktop review")).to_be_hidden()
+        expect(region.get_by_role("button", name="Start 25 min synced session")).to_be_visible()
+
         page.get_by_role("button", name="Sign out", exact=True).click()
         expect(panel.get_by_role("button", name="Connect account")).to_be_visible()
         context.close()
