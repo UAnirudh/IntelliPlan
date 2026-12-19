@@ -71,6 +71,7 @@ let planState = 'next';
 let monitoringAllowed = false;
 const studyOfferScope = 'd'.repeat(64);
 let studyOfferCandidate;
+let offerOffline = false;
 let monitoringFrameAvailable = false;
 let heldMonitoringReply;
 const monitoringFrames = [];
@@ -177,6 +178,7 @@ const server = http.createServer(async (req, res) => {
     return send(201, { started: true, session: active });
   }
   if (req.url === '/api/active/scheduled-offer' && req.method === 'GET') {
+    if (offerOffline) return send(503, {});
     return send(200, { available: true, scope: studyOfferScope, manual_start: !process.argv.some(arg => arg.startsWith('--scheduled-materials')),
       offer: req.headers['x-intelliplan-study-offer-scope'] === studyOfferScope ? studyOfferCandidate : null });
   }
@@ -1060,6 +1062,23 @@ async function main() {
       return;
     }
     assert.deepEqual(opened, []);
+    if (process.argv.includes('--offer-outage')) {
+      offerOffline = true;
+      await assistant.checkScheduled();
+
+      assert.equal(await readText(bar, '#review-study-offer'), 'Study in 3m');
+      await click(bar, '#review-study-offer');
+
+      await until(async () => (await readText(bar, '#review-study-offer')) === 'Retry', 'retry available');
+
+      assert.deepEqual(studyWrites, []);
+      assert.equal(proactiveSetting.history.length, 1);
+
+      await pause(160);
+      await captureForReview(bar, 'bar-retry.png');
+
+      offerOffline = false;
+    }
     await script(bar, 'document.getElementById("review-study-offer").click()');
     assert.deepEqual(opened, [], 'scripted click does not open the app');
     if (process.argv.includes('--stale-offer-only')) {

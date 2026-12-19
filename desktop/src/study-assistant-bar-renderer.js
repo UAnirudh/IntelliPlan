@@ -20,8 +20,8 @@ function showOffer(timing) {
     const minutes = Math.ceil((timing.startsAt - now) / 60000);
     const isStartingNow = minutes <= 0;
 
-    review.textContent = isStartingNow ? 'Study now' : `Study in ${minutes}m`;
-    review.title = isStartingNow ? 'Review study session starting now' : `Review study session starting in ${minutes} minute${minutes === 1 ? "" : "s"}`;
+    review.textContent = timing.retry ? 'Retry' : isStartingNow ? 'Study now' : `Study in ${minutes}m`;
+    review.title = timing.retry ? 'Could not check the session. Retry review' : isStartingNow ? 'Review study session starting now' : `Review study session starting in ${minutes} minute${minutes === 1 ? "" : "s"}`;
     review.setAttribute('aria-label', review.title);
     review.toggleAttribute('data-now', isStartingNow);
 

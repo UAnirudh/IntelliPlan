@@ -223,3 +223,75 @@ test('late offers show until dismissed', async () => {
   offers.dismiss();
   assert.equal(offers.barTiming(), null);
 });
+
+test('temporary errors preserve the original reminder and permit retry', async () => {
+  const { state, offers } = fixture();
+  await offers.check();
+  const saved = offers.barTiming();
+  state.fetch = async () => ({ error: 'offline', retryOffer: true });
+  await offers.check();
+  assert.deepEqual(offers.barTiming(), saved);
+  await offers.review();
+  assert.equal(offers.barTiming().retry, true);
+  state.fetch = null;
+  await offers.review();
+  assert.equal(state.reviews.length, 1);
+  assert.equal(state.config.history.length, 1);
+});
+
+test('same occurrence can refresh its revision before review', async () => {
+  const { state, offers } = fixture();
+  state.live.offer.occurrence = 'd'.repeat(64);
+  await offers.check();
+  state.live.offer.revision = 'e'.repeat(64);
+  await offers.check();
+  await offers.review();
+  assert.equal(state.reviews[0].revision, 'e'.repeat(64));
+});
+
+test('sign-out removes the reminder', async () => {
+  const { state, offers } = fixture();
+  await offers.check();
+  state.fetch = async () => ({ error: 'signed out', signIn: true });
+  await offers.check();
+  assert.equal(offers.barTiming(), null);
+});
+
+test('dismissal during a failed recheck wins', async () => {
+  const { state, offers } = fixture();
+  await offers.check();
+  let release;
+  state.fetch = () => new Promise(resolve => { release = resolve; });
+  const pending = offers.review();
+  offers.dismiss();
+  release({ error: 'offline', retryOffer: true });
+  await pending;
+  assert.equal(state.reviews.length, 0);
+  assert.equal(offers.barTiming(), null);
+});
+
+test('review uses a fresh revision only for the original bar occurrence', async () => {
+  for (const moved of [true, false]) {
+    const { state, offers } = fixture();
+    state.live.offer.occurrence = 'd'.repeat(64);
+    await offers.check();
+    state.live.offer.revision = 'e'.repeat(64);
+    if (moved) state.live.offer.occurrence = 'f'.repeat(64);
+    await offers.review();
+    assert.equal(state.reviews.length, moved ? 0 : 1);
+    if (!moved) assert.equal(state.reviews[0].revision, state.live.offer.revision);
+  }
+});
+
+test('an outage never extends the countdown or transfers it between accounts', async () => {
+  for (const expired of [true, false]) {
+    const { state, offers } = fixture();
+    await offers.check();
+    if (expired) state.now = offers.barTiming().expiresAt;
+    else state.config.scope = 'd'.repeat(64);
+    state.fetch = async () => ({ error: 'offline', retryOffer: true });
+    await offers.check();
+    assert.equal(offers.barTiming(), null);
+    assert.deepEqual(state.reviews, []);
+  }
+});

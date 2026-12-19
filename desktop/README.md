@@ -63,6 +63,10 @@ draft** to keep working. Escape dismisses the warning without leaving Agenda.
 With study offers enabled, the compact bar counts down to the next session
 in minutes and shows **Study now** at the scheduled start. Click it to
 review the exact upcoming block in Plani. Start or reschedule it there.
+The countdown keeps its original expiry during a temporary connection
+failure. If opening it fails, choose **Retry** to check again. A changed
+plan can still open for review when the server confirms the same account,
+block and scheduled start. Moving the block invalidates the old reminder.
 
 In **Reschedule**, type a change or use your operating system’s dictation
 (Win + H on Windows). Try “Move it to five thirty PM for half an hour”

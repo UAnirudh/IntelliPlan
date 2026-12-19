@@ -363,11 +363,11 @@ function makeStudyAssistant({
       }
       if (response.status === 401) return { error: 'Sign in to IntelliPlan and try again.', signIn: true };
       const error = text(data?.message || data?.reply || ([ASSIGNMENTS_API, MATERIALS_API].includes(pathname) ? data?.error : ''), 450);
+      const temporary = [408, 500, 502, 503, 504].includes(response.status) && !response.headers.has('retry-after');
       return { error: error || 'IntelliPlan could not complete that request. Try again.',
-        ...(pathname === ACTIVE_API + '/current' && [408, 500, 502, 503, 504].includes(response.status) &&
-          !response.headers.has('retry-after') && { retryVerification: true }),
-        ...(pathname === ASSIGNMENTS_API && [408, 500, 502, 503, 504].includes(response.status) &&
-          !response.headers.has('retry-after') && { retryPreparation: true }),
+        ...(pathname === OFFER_ROUTE && temporary && { retryOffer: true }),
+        ...(pathname === ACTIVE_API + '/current' && temporary && { retryVerification: true }),
+        ...(pathname === ASSIGNMENTS_API && temporary && { retryPreparation: true }),
         ...(pathname === '/api/tutor' && (response.status === 403 || data?.error === 'assignment_selection_changed') && {
           assignmentChanged: true,
         }),
@@ -377,6 +377,7 @@ function makeStudyAssistant({
         }) };
     } catch {
       return { error: 'Could not reach IntelliPlan. Check your connection and try again.',
+        ...(pathname === OFFER_ROUTE && { retryOffer: true }),
         ...(pathname === ACTIVE_API + '/current' && { retryVerification: true }),
         ...(pathname === ASSIGNMENTS_API && { retryPreparation: true }) };
     }
