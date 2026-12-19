@@ -2756,7 +2756,24 @@ async function main() {
 
       assert.equal(await readText(indicator, '#equation-level'), 'Level 4');
       const promptFinal = await readText(indicator, '#equation-prompt');
-      assert.ok(/x.*x/.test(promptFinal));
+      const [left, right] = promptFinal.split(' = ').map(side => side.replaceAll(' ', '').split('x').map(Number));
+      const levelFourAnswer = (right[1] - left[1]) / (left[0] - right[0]);
+      assert.ok(Number.isInteger(levelFourAnswer));
+      await click(indicator, '#equation-input');
+      await indicator.webContents.insertText(String(levelFourAnswer));
+      await click(indicator, '#equation-check');
+      await click(indicator, '#save-level');
+      await until(() => levelRecords[studyOfferScope] === 5, 'saved level 5');
+      await click(indicator, '#retry-dismiss');
+      await openMath();
+      await click(indicator, '#retry-coach');
+      await click(indicator, '#retry-coach');
+      await until(() => shownControl(indicator, 'resume-level'), 'resume');
+      await click(indicator, '#resume-level');
+      assert.equal(await readText(indicator, '#equation-level'), 'Level 5');
+      assert.ok((await readText(indicator, '#equation-prompt')).includes('(x'));
+      await script(indicator, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await captureForReview(indicator, 'practice-distribution.png');
       await click(indicator, '#forget-level');
       await until(() => levelRecords[studyOfferScope] === undefined, 'forgot');
       await click(indicator, '#retry-dismiss');

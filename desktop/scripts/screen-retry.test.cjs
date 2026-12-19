@@ -252,7 +252,7 @@ test('practice initialization and progression', () => {
   assert.equal(gameInvalid.current().level, 1);
 
   // Verify valid starts
-  [1, 2, 3, 4].forEach(lvl => {
+  [1, 2, 3, 4, 5].forEach(lvl => {
     const game = makeEquationPractice(() => 0.5, lvl);
     assert.equal(game.current().level, lvl);
   });
@@ -294,7 +294,33 @@ test('level 4 agrees with the screen coach and varies consecutive answers', () =
     assert.ok(coach(game.current().equation).checkSolo(answer).done);
     assert.ok(game.check(answer).correct);
     game.next();
-    assert.equal(game.current().level, 4);
+    assert.equal(game.current().level, 5);
     assert.equal(game.check(answer).correct, false);
   }
+});
+
+test('level 5 agrees with the screen coach and varies consecutive answers', () => {
+  const coach = require('../src/screen-circle-coach');
+  for (const seed of [0, .1, .25, .55, .999]) {
+    const game = makeEquationPractice(() => seed, 5);
+    const firstAnswer = String(-Math.floor(seed * 10) - 1);
+    const checkResult = game.check(firstAnswer);
+    assert.ok(checkResult.correct);
+    game.next();
+    assert.equal(game.current().level, 5);
+    const secondCheck = game.check(firstAnswer);
+    assert.equal(secondCheck.correct, false);
+    assert.ok(coach(game.current().equation).checkSolo(firstAnswer).correct === false);
+  }
+});
+
+test('level 5 offers a shortcut after division and scales back after repeated misses', () => {
+  const game = makeEquationPractice(() => 0, 5);
+  assert.equal(game.current().equation, '3(x - 10) = -33');
+  assert.match(makeEquationPractice(() => 0, 5).check('-11').message, /Add 10/);
+  assert.match(game.check('0').message, /Multiply/);
+  assert.match(game.check('0').message, /3x - 30 = -33/);
+  assert.match(game.check('0').message, /Divide/);
+  assert.equal(game.check('-1').message, 'Correct. 3 × ((-1) - 10) = -33');
+  assert.equal(game.recommendedLevel(), 4);
 });

@@ -384,7 +384,9 @@ the constant and isolating x. A correct answer shows the substitution.
 **Next problem** increases difficulty after a first-try solution and eases
 it after two or more misses. The first three levels cover addition, subtraction and
 negative solutions. Level 4 puts x on both sides. If you get stuck, Plani
-shows how to collect terms before isolating x. Choose **Save level** to keep the suggested difficulty
+shows how to collect terms before isolating x. Level 5 introduces parentheses. If you divide correctly
+but miss the last step, Plani shows how to undo the constant inside the
+parentheses. Choose **Save level** to keep the suggested difficulty
 for your account on this device. The next walkthrough starts at level 1
 and offers to resume a higher saved level before you type. **Forget level** removes it without changing the current
 problem. Only the level is saved. Practice works without a verified
