@@ -177,17 +177,14 @@ def test_uploaded_file_deletion_is_limited_to_owned_names(tmp_path):
         owned_upload_paths(7, str(notes), str(lessons), ["../user_8/note.pdf"], [])
 
 
-def test_directory_badges_use_provider_images(client):
-    html = client.get("/").data.decode()
-    for host, alt in (("1000saas", "Featured on 1000 Saas"), ("saashunt", "Featured on SaasHunt"), ("devhub", "Featured on DevHub")):
-        assert f'https://{host}.best/projects/intelliplan?utm_source=badge' in html
-        assert alt in html
-    assert "https://boostdomainrating.com/item/intelliplan.tech?utm_source=badge" in html
-    assert 'src="https://boostdomainrating.com/api/badge/intelliplan.tech"' in html
-    assert 'src="https://1000saas.best/images/badges/featured-on-dark.svg"' in html
-    assert 'src="https://saashunt.best/images/badges/featured-on-dark.svg"' in html
-    assert 'src="https://r2.direasy-multi-tenant.focusapps.app/uploads/' in html
-    assert 'referrerpolicy="no-referrer"' in html
+def test_homepage_does_not_embed_third_party_directory_badges(client):
+    html = client.get("/").get_data(as_text=True)
+    _, main_start, remainder = html.partition('<main id="main-content"')
+    main, main_end, _ = remainder.partition("</main>")
+    assert main_start and main_end
+    for provider in ("1000saas.best", "saashunt.best", "devhub.best", "boostdomainrating.com",
+                     "r2.direasy-multi-tenant.focusapps.app", "foundrlist.com/api/badge", "semilaunch.com/assets/badge"):
+        assert provider not in main
 
 
 @pytest.mark.parametrize("sql_failure", [False, True])
