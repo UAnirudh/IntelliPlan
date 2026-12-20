@@ -991,6 +991,29 @@ class OneDriveIntegration(db.Model):
     account_name = db.Column(db.String(255), nullable=True)
     connected_at = db.Column(db.DateTime, default=datetime.utcnow)
 
+class DesktopPair(db.Model):
+    __tablename__ = 'desktop_pairs'
+
+    desktop_hash = db.Column(db.String(64), primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), index=True, nullable=False)
+    session_epoch = db.Column(db.Integer, nullable=False)
+    device_label = db.Column(db.String(60), nullable=False)
+    request_id = db.Column(db.String(64), unique=True, nullable=True)
+    expires_at = db.Column(db.DateTime, nullable=True)
+    comparison = db.Column(db.String(6), nullable=True)
+    pending_hash = db.Column(db.String(64), nullable=True)
+    pending_origin = db.Column(db.String(100), nullable=True)
+    pending_label = db.Column(db.String(60), nullable=True)
+    pending_token_id = db.Column(db.Integer)
+    pending_token_hash = db.Column(db.String(64), nullable=True)
+    pair_id = db.Column(db.String(64), unique=True, nullable=True)
+    browser_hash = db.Column(db.String(64), nullable=True)
+    browser_origin = db.Column(db.String(100), nullable=True)
+    browser_label = db.Column(db.String(60), nullable=True)
+    token_id = db.Column(db.Integer)
+    token_hash = db.Column(db.String(64), nullable=True)
+
+
 class DesktopAuthCode(db.Model):
     """A one-time ticket letting the desktop app claim a browser sign-in.
 
@@ -9479,6 +9502,10 @@ def login_schoology():
 
 @app.route("/logout", methods=["POST", "GET"])
 def logout():
+    if session.get("desktop_registration") and current_user.is_authenticated:
+        DesktopPair.query.filter_by(desktop_hash=session["desktop_registration"],
+                                    user_id=current_user.id).delete(synchronize_session=False)
+        db.session.commit()
     logout_user()
     session.clear()
     response = redirect(url_for("login_account" if _is_parent_app_request() else "login"))
@@ -10928,6 +10955,7 @@ def _account_delete_impl():
         # ── Identity / profile / credentials ───────────────────────────
         ("user_identities", "DELETE FROM user_identities WHERE user_id = :uid"),
         ("api_keys", "DELETE FROM api_keys WHERE user_id = :uid"),
+        ("desktop_pairs", "DELETE FROM desktop_pairs WHERE user_id = :uid"),
         ("extension_tokens", "DELETE FROM extension_tokens WHERE user_id = :uid"),
         # Check-ins first: they reference the course rows.
         ("course_checkins", "DELETE FROM course_checkins WHERE user_id = :uid"),
@@ -24003,6 +24031,10 @@ app.view_functions['study_camera.sync'] = limiter.limit(
 app.register_blueprint(active_bp)
 app.register_blueprint(companion_active_bp)
 app.register_blueprint(extension_pair_bp)
+from intelliplan.api.desktop_pairing import desktop_pair_bp
+app.register_blueprint(desktop_pair_bp)
+for _pair_endpoint in ("request_desktop", "claim_desktop", "approve_desktop"):
+    limiter.limit("10 per minute;40 per hour")(app.view_functions["desktop_pair." + _pair_endpoint])
 # "Break it down" + "Just 5 minutes" (steps reuse the Active timer above), and
 # quick-add from the palette, the extension and bearer-token apps.
 from breakdown_glue import breakdown_bp

@@ -62,7 +62,7 @@ def accounts(client):
         with App.app.app_context():
             ids = [first[0], second[0]]
             for model in (App.StudentSignal, App.TaskFeedback, App.ActiveSession,
-                          App.ExtensionToken, App.DesktopAuthCode):
+                          App.DesktopPair, App.ExtensionToken, App.DesktopAuthCode):
                 model.query.filter(model.user_id.in_(ids)).delete(synchronize_session=False)
             App.User.query.filter(App.User.id.in_(ids)).delete(synchronize_session=False)
             App.db.session.commit()
@@ -495,3 +495,196 @@ def test_desktop_bar_reports_only_saved_companion_clock(client, accounts):
     assert browser.get(url).json == {'clock': {'state': 'paused', 'seconds': 0}}
     assert client.post(path + '/finish', json={'completed': True}, headers=headers).status_code == 200
     assert browser.get(url).json == {'clock': None}
+
+
+@pytest.mark.parametrize("disconnect", ["desktop", "browser", "logout", "replace"])
+def test_desktop_pair(client, accounts, monkeypatch, disconnect):
+    (uid, token), (_, token2) = accounts
+    monkeypatch.setenv("EXTENSION_PAIRING_ALLOWED_ORIGINS", ORIGIN)
+
+    set_browser_session(client, uid)
+    response = client.post("/api/desktop/pair/request",
+                            json={"label": "Laptop"},
+                            headers={"Origin": f"{client.application.config['PREFERRED_URL_SCHEME']}://localhost", "X-Plani-Pair": "1"})
+    assert response.status_code == 201
+    desktop = response.get_json()
+    assert response.headers["Cache-Control"] == "no-store"
+    rid = response.get_json()["requestId"]
+
+    res1 = client.post("/api/extension/desktop/pending", headers=bearer(token)).get_json()
+    assert any(r["requestId"] == rid for r in res1["requests"])
+
+    res2 = client.post("/api/extension/desktop/pending", headers=bearer(token2)).get_json()
+    assert len(res2["requests"]) == 0
+
+    claim = {"requestId": rid, "label": "School"}
+    path = "/api/extension/desktop/claim"
+    assert client.post(path, json=claim, headers=bearer(token2)).status_code == 403
+    assert client.post(path, json=claim, headers={"Authorization": "Bearer " + token}).status_code == 403
+    response = client.post("/api/extension/desktop/claim",
+                            json={"requestId": rid, "label": "School"}, headers=bearer(token))
+    assert response.status_code == 201
+
+    browser = response.get_json()
+    assert client.post(path, json=claim, headers=bearer(token)).status_code == 403
+    response = client.get(f"/extension/desktop/approve/{rid}")
+    assert desktop["comparison"] in response.text
+    assert browser["registration"] not in response.text
+    assert response.status_code == 200
+
+    with client.session_transaction() as cookie:
+        csrf = cookie['desktop_approval']['csrf']
+
+    response = client.post(f"/extension/desktop/approve/{rid}",
+                            data={"csrf_token": csrf, "confirm": "yes"},
+                            headers={"Origin": f"{client.application.config['PREFERRED_URL_SCHEME']}://localhost"})
+    assert response.status_code == 200
+
+    response = client.post(f"/extension/desktop/approve/{rid}",
+                            data={"csrf_token": csrf, "confirm": "yes"},
+                            headers={"Origin": f"{client.application.config['PREFERRED_URL_SCHEME']}://localhost"})
+    assert response.status_code == 403
+
+    res_final = client.post("/api/extension/desktop/pending", headers=bearer(token)).get_json()
+    assert len(res_final["requests"]) == 0
+
+    web = {**bearer(token), "X-Plani-Registration": browser["registration"]}
+    pc = {"Origin": f"{client.application.config['PREFERRED_URL_SCHEME']}://localhost",
+          "X-Plani-Pair": "1", "X-Plani-Registration": desktop["registration"]}
+    web_url, pc_url = "/api/extension/desktop/", "/api/desktop/pair/"
+    status = client.post(web_url + "status", headers=web).get_json()
+    assert status["label"] == "Laptop"
+    pair = status["pairId"]
+    assert client.post(pc_url + "status", headers=pc, json={}).get_json() == {"pairId": pair, "label": "School"}
+    assert client.post(web_url + "status", headers=bearer(token)).status_code == 403
+    url, headers = (pc_url, pc) if disconnect == "desktop" else (web_url, web)
+    assert client.post(url + "disconnect", headers=headers, json={"pairId": "stale"}).status_code == 403
+    if disconnect == "replace":
+        replacement = client.post(pc_url + "request", headers=pc, json={"label": "Laptop"}).get_json()
+        new_id = replacement["requestId"]
+        claimed = client.post(path, headers=bearer(token), json={"requestId": new_id, "label": "Home"})
+        new_web = {**bearer(token), "X-Plani-Registration": claimed.get_json()["registration"]}
+        assert client.post(web_url + "status", headers=web).get_json() == status
+        assert client.post(web_url + "status", headers=new_web).status_code == 403
+        approve = f"/extension/desktop/approve/{new_id}"
+        assert "replace the connection" in client.get(approve).text
+        with client.session_transaction() as cookie:
+            csrf = cookie["desktop_approval"]["csrf"]
+        assert client.post(approve, data={"csrf_token": csrf, "confirm": "yes"},
+                           headers={"Origin": pc["Origin"]}).status_code == 200
+        assert client.post(web_url + "status", headers=web).status_code == 403
+        assert client.post(web_url + "status", headers=new_web).get_json()["pairId"] != pair
+        assert client.post(pc_url + "status", headers=pc, json={}).get_json()["label"] == "Home"
+        return
+    if disconnect == "logout":
+        client.post("/logout")
+    else:
+        assert client.post(url + "disconnect", headers=headers, json={"pairId": pair}).status_code == 200
+    assert client.post(web_url + "status", headers=web).status_code == 403
+    assert client.post(pc_url + "status", headers=pc, json={}).status_code == 403
+
+
+@pytest.mark.parametrize("invalid", ["expired", "revoked", "csrf", "wrong_account", "wrong_origin"])
+def test_desktop_pair_denials(client, accounts, monkeypatch, invalid):
+    (uid, token), (other, _) = accounts
+
+    monkeypatch.setenv("EXTENSION_PAIRING_ALLOWED_ORIGINS", ORIGIN)
+    set_browser_session(client, uid)
+
+    origin = f"{client.application.config['PREFERRED_URL_SCHEME']}://localhost"
+
+    resp = client.post("/api/desktop/pair/request",
+                       json={"label": "Laptop"},
+                       headers={"Origin": origin, "X-Plani-Pair": "1"})
+    rid = resp.get_json()["requestId"]
+
+    resp = client.post("/api/extension/desktop/claim",
+                 json={"requestId": rid, "label": "School"},
+                 headers=bearer(token))
+    assert resp.status_code == 201
+
+    resp = client.get(f"/extension/desktop/approve/{rid}")
+    assert resp.status_code == 200
+
+    with client.session_transaction() as cookie:
+        csrf = cookie['desktop_approval']['csrf']
+
+    if invalid == "expired":
+        with App.app.app_context():
+            App.DesktopPair.query.filter_by(request_id=rid).update({"expires_at": utcnow()})
+            App.db.session.commit()
+
+    elif invalid == "revoked":
+        with App.app.app_context():
+            App.ExtensionToken.query.filter_by(token=token).delete()
+            App.db.session.commit()
+
+    elif invalid == "csrf":
+        csrf = "bad"
+
+    elif invalid == "wrong_account":
+        set_browser_session(client, other)
+
+    elif invalid == "wrong_origin":
+        origin = "https://other.example"
+
+    resp = client.post(f"/extension/desktop/approve/{rid}",
+                       data={"csrf_token": csrf, "confirm": "yes"},
+                       headers={"Origin": origin})
+    assert resp.status_code == 403
+
+
+def test_pairing_form_browser(client, accounts, monkeypatch):
+    sync_api = pytest.importorskip("playwright.sync_api")
+    (uid, token), _ = accounts
+    monkeypatch.setenv("EXTENSION_PAIRING_ALLOWED_ORIGINS", ORIGIN)
+    set_browser_session(client, uid)
+    origin = f"{client.application.config['PREFERRED_URL_SCHEME']}://localhost"
+    result = client.post("/api/desktop/pair/request", json={"label": "Laptop"},
+                         headers={"Origin": origin, "X-Plani-Pair": "1"}).get_json()
+    rid = result["requestId"]
+    client.post("/api/extension/desktop/claim", json={"requestId": rid, "label": "School"},
+                headers=bearer(token))
+    screen = client.get(f"/extension/desktop/approve/{rid}")
+    approval_url = f"https://localhost/extension/desktop/approve/{rid}"
+    expected_code = result["comparison"]
+    origins = []
+    with sync_api.sync_playwright() as p:
+        from pathlib import Path
+        if not Path(p.chromium.executable_path).exists():
+            pytest.skip("Chromium is not installed")
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page()
+
+        def handler(route):
+            request = route.request
+            if request.url == approval_url:
+                if request.method == "GET":
+                    route.fulfill(
+                        status=200,
+                        content_type="text/html",
+                        headers={
+                            "Content-Security-Policy": screen.headers.get("Content-Security-Policy"),
+                            "Referrer-Policy": screen.headers.get("Referrer-Policy"),
+                        },
+                        body=screen.text
+                    )
+                elif request.method == "POST":
+                    origins.append(request.all_headers().get("origin"))
+                    route.fulfill(
+                        status=200,
+                        content_type="text/html",
+                        body="Connected"
+                    )
+            else:
+                route.abort()
+
+        page.route("**/*", handler)
+        page.goto(approval_url)
+
+        assert expected_code in page.locator("main").inner_text()
+        page.get_by_role("button", name="Pair devices").click()
+
+        page.wait_for_selector("text=Connected", timeout=5000)
+        assert origins == ["https://localhost"]
+        browser.close()

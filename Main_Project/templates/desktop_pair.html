@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pair IntelliPlan devices</title>
+  <style>
+    :root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; }
+    body { margin: 0; padding: 2rem; }
+    main { max-width: 28rem; margin: 3rem auto; }
+    h1 { font-size: 1.75rem; line-height: 1.2; }
+    button { font: inherit; padding: .55rem .9rem; cursor: pointer; }
+    strong { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Pair IntelliPlan devices</h1>
+    {% if done %}
+      <p>Browser connected successfully. No sites were affected.</p>
+    {% elif error %}
+      <p>{{ error }}</p>
+    {% else %}
+      <p>{{ row.device_label }} - {{ row.pending_label }} ({{ current_user.email }})</p>
+      <p>Check that this code matches the one on your desktop before you confirm.</p>
+      <p><strong>{{ row.comparison }}</strong></p>
+      <p>Pairing alone will not block sites or close tabs.</p>
+      {% if row.pair_id %}
+        <p>This will replace the connection to <strong>{{ row.browser_label }}</strong>.</p>
+      {% endif %}
+      <form method="POST" action="">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <button type="submit" name="confirm" value="yes">Pair devices</button>
+      </form>
+    {% endif %}
+  </main>
+</body>
+</html>
