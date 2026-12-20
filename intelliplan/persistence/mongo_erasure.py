@@ -38,6 +38,7 @@ DIRECT_USER_COLLECTIONS = (
     'course_checkins',
     'tracked_courses',
     'desktop_auth_codes',
+    'desktop_pairs',
     'app_link_codes',
     'focus_shield_settings',
     'accessibility_prefs',
