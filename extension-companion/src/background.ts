@@ -1,4 +1,4 @@
-import { pauseUntil, validTargets, warningHost } from './focus-warnings.ts';
+import { type FocusTab, closeCandidate, verifiedCloseId, pauseUntil, validTargets, warningHost } from './focus-warnings.ts';
 import { createAccountService } from './account.ts';
 import { createStudyService, STUDY_ALARM } from './study.ts';
 import { newPairing, pairedCode } from './pairing.ts';
@@ -288,7 +288,7 @@ function id(value: unknown): value is string {
 function desktopCommand(payload: Record<string, unknown>): DesktopCommand | null {
   const { type, requestId, pairId } = payload;
   if (type === 'desktop.read' || type === 'desktop.stop') return { type };
-  if (type === 'desktop.warn' && id(pairId) && typeof payload.sessionRef === 'string' &&
+  if ((type === 'desktop.warn' || type === 'desktop.closeTabs') && id(pairId) && typeof payload.sessionRef === 'string' &&
       /^[a-f0-9]{64}$/.test(payload.sessionRef) && typeof payload.host === 'string' && validTargets([payload.host])) {
     return { type, pairId, sessionRef: payload.sessionRef, host: payload.host };
   }
@@ -326,7 +326,7 @@ async function post(action: string, body: object, registration?: string): Promis
   return data as Record<string, unknown>;
 }
 
-type Warning = { key: string; pairId: string; sessionRef: string; host: string; lastShown: number };
+type Warning = { closing: boolean; key: string; pairId: string; sessionRef: string; host: string; lastShown: number };
 const NOTICE_ID = 'study-site-reminder';
 const WARNING_KEY = 'sessionSiteWarning';
 
@@ -381,7 +381,73 @@ async function paused(warning: Warning) {
   return pauseUntil(sitePause, warning.key, Date.now()) > 0;
 }
 
-async function checkWarning() {
+// Invalidate in-flight checks synchronously, including requests waiting on the account queue.
+let closeRevision = 0;
+function invalidateClose() { closeRevision++; }
+
+// Subscribe only while checking a candidate. Ordinary browsing must not wake the worker.
+async function checkClosingWindow(warning: Warning, revision: number, deadline: number) {
+  chrome.tabs.onUpdated.addListener(invalidateClose);
+  chrome.tabs.onRemoved.addListener(invalidateClose);
+  chrome.tabs.onDetached.addListener(invalidateClose);
+  chrome.permissions.onRemoved.addListener(invalidateClose);
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (tab && closeCandidate(tab, warning.host)) {
+      await closeFocusedTab(warning, tab, revision, deadline);
+    }
+  } finally {
+    chrome.tabs.onUpdated.removeListener(invalidateClose);
+    chrome.tabs.onRemoved.removeListener(invalidateClose);
+    chrome.tabs.onDetached.removeListener(invalidateClose);
+    chrome.permissions.onRemoved.removeListener(invalidateClose);
+  }
+}
+
+async function closeFocusedTab(
+  warning: Warning,
+  before: FocusTab,
+  revision: number,
+  deadline: number
+) {
+  const [current, pausedStatus, hasPermission] = await Promise.all([
+    readWarning(),
+    paused(warning),
+    chrome.permissions.contains({ origins: ['https://*.' + warning.host + '/*'] })
+  ]);
+
+  if (
+    current && current.key === warning.key &&
+    current.closing === true &&
+    current.sessionRef === warning.sessionRef &&
+    current.pairId === warning.pairId &&
+    current.host === warning.host &&
+    !pausedStatus &&
+    hasPermission
+  ) {
+    const win = await chrome.windows.getLastFocused({ populate: true });
+
+    if (
+      win &&
+      win.type === 'normal' &&
+      win.focused && win.incognito === false && Array.isArray(win.tabs) &&
+      win.id === before.windowId
+    ) {
+      const tabId = verifiedCloseId(before, win.tabs, warning.host);
+
+      if (
+        tabId !== null &&
+        revision === closeRevision &&
+        Date.now() < deadline
+      ) {
+        await chrome.tabs.remove(tabId);
+      }
+    }
+  }
+}
+
+async function checkWarning(revision: number) {
+  const deadline = Date.now() + 8000;
   try {
     const warning = await readWarning();
     if (!warning) return;
@@ -400,8 +466,11 @@ async function checkWarning() {
 
     await scheduleWarning();
     if (Date.now() - warning.lastShown < 300000 || await paused(warning)) return;
-    const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    const tab = tabs[0];
+    if (warning.closing === true) {
+      await checkClosingWindow(warning, revision, deadline);
+      return;
+    }
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
 
     if (!tab || tab.incognito || !warningHost(tab.url, [warning.host]) || await paused(warning)) {
       return;
@@ -430,6 +499,7 @@ async function desktopAction(command: DesktopCommand): Promise<DesktopState> {
       case 'desktop.stop':
         await stopWarning();
         return desktopAction({ type: 'desktop.read' });
+      case 'desktop.closeTabs':
       case 'desktop.warn': {
         const { pairId, sessionRef, host } = command;
         const existing = await readWarning();
@@ -443,7 +513,7 @@ async function desktopAction(command: DesktopCommand): Promise<DesktopState> {
               !await chrome.permissions.contains({ origins: ['https://*.' + host + '/*'] })) {
             throw new Error('Site reminders unavailable');
           }
-          await saveWarning({ key: crypto.randomUUID(), pairId, sessionRef, host, lastShown: 0 });
+          await saveWarning({ closing: command.type === 'desktop.closeTabs', key: crypto.randomUUID(), pairId, sessionRef, host, lastShown: 0 });
           await scheduleWarning();
           const result = await desktopAction({ type: 'desktop.read' });
           if (result.status !== 'paired') await stopWarning();
@@ -539,7 +609,10 @@ function restoreCompanion() {
 chrome.runtime.onInstalled.addListener(restoreCompanion);
 chrome.runtime.onStartup.addListener(restoreCompanion);
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === WARNING_KEY) void queueAccount(checkWarning).catch(() => undefined);
+  if (alarm.name === WARNING_KEY) {
+    const revision = closeRevision;
+    void queueAccount(() => checkWarning(revision)).catch(() => undefined);
+  }
   if (alarm.name === ALARM) restoreTimer();
   if (alarm.name === STUDY_ALARM) void queueAccount(study.tick).catch(() => undefined);
   if (alarm.name === SCHEDULE_ALARM) void queueAccount(scheduler.tick).catch(() => undefined);
@@ -562,6 +635,9 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const studyMessage = studyCommand(payload);
   const scheduleMessage = scheduleCommand(payload);
   const tutorMessage = tutorCommand(payload);
+  if (payload.type === 'reminder.pause' || desktop?.type === 'desktop.stop' ||
+      desktop?.type === 'desktop.disconnect' || (accountMessage && accountMessage.type !== 'account.read') ||
+      (studyMessage && studyMessage.type !== 'study.read')) closeRevision++;
   const operation = timer ? queueTimer(() => doTimer(timer))
     : payload.type === 'reminder.pause' && typeof payload.key === 'string' && typeof payload.resume === 'boolean'
       ? setReminderPause(payload.key, payload.resume)

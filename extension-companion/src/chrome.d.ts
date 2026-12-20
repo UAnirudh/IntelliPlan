@@ -56,15 +56,28 @@ declare namespace chrome {
     function open(options: { windowId: number }): Promise<void>;
   }
   namespace windows {
+    function getLastFocused(options: { populate: true }): Promise<{
+      focused: boolean; id?: number; type?: string; incognito: boolean;
+      tabs?: import('./focus-warnings.ts').FocusTab[];
+    }>;
     function getCurrent(): Promise<{ id?: number }>;
   }
+  interface InvalidationEvent {
+    addListener(listener: () => void): void;
+    removeListener(listener: () => void): void;
+  }
   namespace permissions {
+    const onRemoved: InvalidationEvent;
     function request(options: { origins: string[] }): Promise<boolean>;
     function contains(options: { origins: string[] }): Promise<boolean>;
     function remove(options: { origins: string[] }): Promise<boolean>;
   }
   namespace tabs {
-    function query(options: { active: boolean; lastFocusedWindow: boolean }): Promise<{ url?: string; incognito: boolean }[]>;
+    function query(options: { active: boolean; lastFocusedWindow: boolean }): Promise<import('./focus-warnings.ts').FocusTab[]>;
+    function remove(tabId: number): Promise<void>;
+    const onUpdated: InvalidationEvent;
+    const onRemoved: InvalidationEvent;
+    const onDetached: InvalidationEvent;
     function create(options: { url: string; active?: boolean }): Promise<unknown>;
   }
 }

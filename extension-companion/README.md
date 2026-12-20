@@ -31,7 +31,30 @@ browser permission for that HTTPS site and its subdomains. Every 30 seconds
 the companion checks that the same session is running before checking the
 active tab of the most recently focused browser window. The extension sends
 only the pair ID in its check, never the tab URL. A matching site can prompt
-a notification at most once every five minutes. No tabs close.
+a notification at most once every five minutes. Reminders never close tabs.
+
+### Automatic tab closing
+
+In **Desktop connection**, select one Focus Shield site during a running
+paired session. Choose **Set up automatic tab closing** and review the
+domains before choosing **Enable automatic tab closing**. Matching tabs
+will close automatically. Unsaved work may be lost. This choice applies
+only to this browser profile and this run of the session. It is off by
+default and separate from enabling reminders.
+
+The companion checks the focused tab about every 30 seconds. Closing
+applies only to the selected HTTPS host and its www address, even though
+the browser grants access to subdomains. It skips pinned, loading, audible,
+private and last tabs, and requires a focused normal browser window.
+A fresh session check and local permission, pause, navigation and window
+checks precede each close. Chrome checks and removes a tab in separate
+operations, so a change after the last check can still race with removal.
+The companion sends no URLs, tab IDs or closure reports to IntelliPlan.
+
+Use **Stop closing** to end this mode. Pausing the study timer ends eligibility.
+Choose **Resume closing** to end a local pause early.
+
+### Pausing site checks
 
 **Pause 10 min** clears the current notice and skips reminder lookups for
 ten minutes without changing the study timer. **Resume reminders** ends

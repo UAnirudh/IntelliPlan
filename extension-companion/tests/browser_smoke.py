@@ -1,5 +1,7 @@
 """Load the built MV3 extension in an isolated Chromium profile with fake endpoints."""
 
+import json
+import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,7 +16,7 @@ TEST_TOKEN = "synthetic-extension-token"
 DEBUG = False
 
 
-def test_companion():
+def run_companion(test_closing):
     session = None
     rid, registration, pair = "r" * 43, "s" * 43, "p" * 43
     approved = False
@@ -97,11 +99,20 @@ def test_companion():
             route.abort()
 
     def launch(playwright, profile):
+        # Grant access to the intercepted test domain only in this temporary profile.
+        extension = Path(profile) / "fixture" if test_closing else DIST
+        if test_closing and not extension.exists():
+            shutil.copytree(DIST, extension)
+            manifest = extension / "manifest.json"
+            data = json.loads(manifest.read_text())
+            data["host_permissions"].append("https://*.games.example/*")
+            manifest.write_text(json.dumps(data))
         context = playwright.chromium.launch_persistent_context(
             profile, channel="chromium", headless=True, viewport={"width": 390, "height": 800},
-            args=[f"--disable-extensions-except={DIST}", f"--load-extension={DIST}",
+            args=[f"--disable-extensions-except={extension}", f"--load-extension={extension}",
                   "--host-resolver-rules=MAP intelliplan.tech ~NOTFOUND, MAP school.example ~NOTFOUND"],
         )
+        context.route("https://games.example/**", lambda route: route.fulfill(content_type="text/html", body="Disposable test tab"))
         context.route("https://intelliplan.tech/**", api)
         context.route("https://school.example/**", lambda route: route.fulfill(body="Synthetic Canvas assignment"))
         context.set_default_timeout(7_000)
@@ -245,6 +256,7 @@ def test_companion():
             chrome.permissions.contains = async request => request.origins[0] === 'https://*.games.example/*';
             globalThis.removals = 0;
             chrome.permissions.remove = async () => { globalThis.removals++; return true; };
+            globalThis.originalQuery = chrome.tabs.query;
             chrome.tabs.query = async () => {
                 globalThis.queries++;
                 return [{url:'https://play.games.example/private', incognito:false}];
@@ -321,6 +333,75 @@ def test_companion():
         assert worker.evaluate("globalThis.removals") == 3
         card.get_by_role("button", name="Check connection").click()
         expect(card.get_by_text("Site reminders need", exact=False)).to_be_visible()
+        if test_closing:
+            running = True
+            card.get_by_role("button", name="Check connection").click()
+            card.get_by_role("button", name="Set up automatic tab closing").click()
+            expect(card.get_by_text("Unsaved work may be lost")).to_be_visible()
+            card.screenshot(path=f"{ARTIFACTS}/closing.png")
+            card.get_by_role("button", name="Cancel").click()
+            expect(card.get_by_role("button", name="Stop closing")).to_be_hidden()
+
+            card.get_by_role("button", name="Set up automatic tab closing").click()
+            card.get_by_role("button", name="Enable automatic tab closing").click()
+            expect(card.get_by_role("button", name="Stop closing")).to_be_visible()
+
+            worker.evaluate("() => { chrome.tabs.query = globalThis.originalQuery; }")
+            target = context.new_page()
+            target.goto("https://games.example/play")
+            target.bring_to_front()
+
+            # Hold the final browser snapshot to simulate a navigation or pause during validation.
+            worker.evaluate("""() => {
+                const readWindow = chrome.windows.getLastFocused.bind(chrome.windows);
+                globalThis.holdWindow = true;
+                chrome.windows.getLastFocused = async options => {
+                    const snapshot = await readWindow(options);
+                    if (globalThis.holdWindow) await new Promise(resolve => { globalThis.releaseWindow = resolve; });
+                    return snapshot;
+                };
+            }""")
+
+            def hold_close():
+                worker.evaluate("chrome.alarms.create('sessionSiteWarning', {when:Date.now()+100})")
+                for _ in range(80):
+                    panel.wait_for_timeout(50)
+                    if worker.evaluate("!!globalThis.releaseWindow"):
+                        return
+                raise AssertionError("No pending close")
+
+            def release_close():
+                worker.evaluate("() => { globalThis.releaseWindow(); delete globalThis.releaseWindow; }")
+                panel.wait_for_timeout(200)
+                assert not target.is_closed()
+
+            hold_close()
+            target.goto("https://games.example/changed")
+            release_close()
+            hold_close()
+            panel.evaluate("""async () => {
+                const {sessionSiteWarning} = await chrome.storage.session.get('sessionSiteWarning');
+                await chrome.runtime.sendMessage({type:'reminder.pause', key:sessionSiteWarning.key, resume:false});
+            }""")
+            expect(card.get_by_role("button", name="Resume closing")).to_be_visible()
+            release_close()
+            card.get_by_role("button", name="Resume closing").click()
+            expect(card.get_by_role("button", name="Pause 10 min")).to_be_visible()
+            target.bring_to_front()
+            worker.evaluate("globalThis.holdWindow = false")
+            with target.expect_event("close", timeout=5000):
+                worker.evaluate("chrome.alarms.create('sessionSiteWarning', {when:Date.now()+100})")
+
+            assert not panel.is_closed()
+            panel.bring_to_front()
+            running = False
+            survivor = context.new_page()
+            survivor.goto("https://games.example/play")
+            survivor.bring_to_front()
+            alarm()
+            assert not survivor.is_closed()
+            panel.bring_to_front()
+            expect(card.get_by_role("button", name="Stop closing")).to_be_hidden()
         card.get_by_role("button", name="Disconnect").click()
         expect(panel.get_by_text("Connected to Study computer")).to_be_hidden()
         expect(card.get_by_text("Choose Connect browser", exact=False)).to_be_visible()
@@ -331,6 +412,15 @@ def test_companion():
         context.close()
 
 
+def test_companion():
+    run_companion(test_closing=False)
+
+
+def test_automatic_closing():
+    run_companion(test_closing=True)
+
+
 if __name__ == "__main__":
     test_companion()
+    test_automatic_closing()
     print("Chromium extension smoke test passed.")

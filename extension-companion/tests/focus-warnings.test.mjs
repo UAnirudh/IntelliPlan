@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pauseUntil, warningHost, validTargets } from '../src/focus-warnings.ts';
+import { verifiedCloseId, pauseUntil, warningHost, validTargets } from '../src/focus-warnings.ts';
 
 test('only warn on matching HTTPS study distractions', () => {
   const check = url => warningHost(url, ['games.example', 'google.com', 'intelliplan.tech']);
@@ -74,4 +74,33 @@ test('pause is bound to its reminder and expires after ten minutes', () => {
 
   const missing = pauseUntil({}, 'a', now);
   assert.strictEqual(missing, 0);
+});
+
+const original = {id:3, windowId:1, url:'https://www.games.example/play',active:true, pinned:false, incognito:false, status:'complete', audible:false, discarded:false};
+const other = {id:4, windowId:1, incognito:false};
+
+test('close only a stable selected site tab with a verified sibling in its window', () => {
+  const verify = tabs => verifiedCloseId(original, tabs, 'games.example');
+  assert.equal(verify([original, other]), 3);
+  assert.equal(verify([original]), null);
+  assert.equal(verify([original, { ...other, windowId: 2 }]), null);
+  assert.equal(verify([original, { ...other, id: undefined }]), null);
+  for (const change of [
+    { pendingUrl: 'https://games.example/new' }, { url: original.url + '?moved' },
+    { status: 'loading' },
+    { id: undefined },
+    { url: 'https://games.example/home' },
+    { windowId: 99 },
+    { status: 'pending' },
+    { pinned: true },
+    { incognito: true },
+    { active: false },
+    { audible: true },
+    { discarded: true },
+    { url: 'https://sub.games.example/play' },
+    { url: 'https://other.com/play' },
+    { url: 'https://login.games.example/play' },
+  ]) {
+    assert.equal(verify([{ ...original, ...change }, other]), null, JSON.stringify(change));
+  }
 });

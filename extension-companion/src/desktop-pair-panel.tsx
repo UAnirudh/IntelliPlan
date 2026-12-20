@@ -77,7 +77,7 @@ export function DesktopPairPanel() {
           {state ? 'Check connection' : 'Pair desktop'}
         </button>
       </div>
-      {reminding && <ReminderStatus host={reminding.host} until={reminding.until}
+      {reminding && <ReminderStatus closing={reminding.closing} host={reminding.host} until={reminding.until}
         onToggle={togglePause} onStop={() => void run({ type: 'desktop.stop' })} />}
       <div role="status" className="synced-content">{isBusy ? 'Checking…' : renderContent()}</div>
     </section>
@@ -91,7 +91,7 @@ function WarningControls({ pairId, plan, run }: {
   const [selectedHost, setSelectedHost] = useState(plan?.targets[0] ?? '');
   const [error, setError] = useState<string | null>(null);
 
-  const handleEnable = async (host: string) => {
+  const handleEnable = async (host: string, closing = false) => {
     if (!plan || !plan.targets.includes(host)) return;
     setError(null);
     try {
@@ -101,7 +101,7 @@ function WarningControls({ pairId, plan, run }: {
 
       if (permission) {
         await run({
-          type: "desktop.warn",
+          type: closing ? 'desktop.closeTabs' : 'desktop.warn',
           pairId,
           sessionRef: plan.sessionRef, host,
         });
@@ -109,7 +109,7 @@ function WarningControls({ pairId, plan, run }: {
         throw new Error("Permission denied");
       }
     } catch (err) {
-      setError("Site access wasn’t granted. Reminders are off.");
+      setError("Site access wasn’t granted. Site checks are off.");
     }
   };
 
@@ -124,9 +124,9 @@ function WarningControls({ pairId, plan, run }: {
   return (
     <div className="site-reminder">
       <label className="form-field">
-        Remind me on
+        Focus site
         <select
-          aria-label="Remind me on"
+          aria-label="Focus site"
           value={selectedHost}
           onChange={(e) => setSelectedHost(e.target.value)}
         >
@@ -146,13 +146,14 @@ function WarningControls({ pairId, plan, run }: {
       {error && <div role="alert">{error}</div>}
       <p className="muted">
         During this session, check the active tab every 30 seconds for this site and its subdomains.
-        URLs stay in this browser. Tabs stay open.
+        URLs stay in this browser. Reminders leave tabs open.
       </p>
+      <ClosingConsent key={selectedHost} host={selectedHost} enable={() => void handleEnable(selectedHost, true)} />
     </div>
   );
 }
 
-type Reminder = { key: string; host: string; until: number } | null;
+type Reminder = { closing: boolean; key: string; host: string; until: number } | null;
 
 function useReminder() {
   const [reminder, setReminder] = useState<Reminder>(null);
@@ -165,10 +166,10 @@ function useReminder() {
       try {
         const data = await chrome.storage.session.get(['sessionSiteWarning', 'sitePause']);
         if (currentGen !== generation) return;
-        const warning = data.sessionSiteWarning as { key?: string; host?: string } | undefined;
+        const warning = data.sessionSiteWarning as { closing?: boolean; key?: string; host?: string } | undefined;
         if (!warning?.key || !warning.host) return setReminder(null);
         const { key, host } = warning;
-        setReminder({ key, host, until: pauseUntil(data.sitePause, key, Date.now()) });
+        setReminder({ closing: warning.closing === true, key, host, until: pauseUntil(data.sitePause, key, Date.now()) });
       } catch {
         if (currentGen === generation) setReminder(null);
       }
@@ -188,7 +189,7 @@ function useReminder() {
   return reminder;
 }
 
-function ReminderStatus({ host, until, onStop, onToggle }: { host: string; until: number; onStop: () => void; onToggle: (resume: boolean) => void }) {
+function ReminderStatus({ closing, host, until, onStop, onToggle }: { closing: boolean; host: string; until: number; onStop: () => void; onToggle: (resume: boolean) => void }) {
   const [, refresh] = useState(0);
   const isPaused = until > Date.now();
   useEffect(() => {
@@ -203,22 +204,68 @@ function ReminderStatus({ host, until, onStop, onToggle }: { host: string; until
       <p className="muted" role="status">
         {isPaused
           ? `Paused until ${time} · ${host}`
-          : `Reminders for ${host}`}
+          : closing ? `Auto-close on · ${host} and www.${host}` : `Reminders for ${host}`}
       </p>
       <div className="panel-actions">
         <button
           type="button" className="button button-secondary"
           onClick={() => onToggle(isPaused)}
         >
-          {isPaused ? 'Resume reminders' : 'Pause 10 min'}
+          {isPaused ? (closing ? 'Resume closing' : 'Resume reminders') : 'Pause 10 min'}
         </button>
         <button
           type="button" className="button button-text"
           onClick={onStop}
         >
-          Stop reminders
+          {closing ? 'Stop closing' : 'Stop reminders'}
         </button>
       </div>
+    </div>
+  );
+}
+
+function ClosingConsent({ host, enable }: { host: string; enable: () => void }) {
+  const [showDetails, setShowDetails] = useState(false);
+
+  const handleEnable = (event: React.MouseEvent) => {
+    if (!event.isTrusted) return;
+    enable();
+    setShowDetails(false);
+  };
+
+  const handleCancel = () => {
+    setShowDetails(false);
+  };
+
+  return (
+    <div className="closing-consent">
+      {!showDetails ? (
+        <button type="button"
+          className="button button-text"
+          onClick={() => setShowDetails(true)}
+        >
+          Set up automatic tab closing
+        </button>
+      ) : (
+        <div>
+          <div className="synced-content">
+            <strong>Matching tabs will close automatically. Unsaved work may be lost.</strong>
+            <p className="muted">
+              Only {host} and www.{host} over HTTPS in this paired browser profile, for this study session.
+              Every 30 seconds, check the focused tab. Pinned tabs, tabs playing audio and the last tab in a window stay open.
+            </p>
+          </div>
+          <button type="button"
+            className="button button-primary"
+            onClick={handleEnable}
+          >
+            Enable automatic tab closing
+          </button>
+          <button type="button" className="button button-text" onClick={handleCancel}>
+            Cancel
+          </button>
+        </div>
+      )}
     </div>
   );
 }

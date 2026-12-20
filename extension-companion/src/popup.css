@@ -221,6 +221,9 @@
     border: 1px solid var(--line);
     border-radius: 12px;
   }
+  .closing-consent { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 6px; overflow-wrap: anywhere; }
+  .closing-consent strong { font-size: 13px; }
+  .closing-consent .button-primary { margin-top: 8px; width: 100%; }
   .site-reminder select { min-width: 0; width: 100%; }
   .site-reminder .button { min-height: 38px; }
   .site-reminder :is(p, [role="alert"]) { grid-column: 1 / -1; }

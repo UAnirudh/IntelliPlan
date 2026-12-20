@@ -103,3 +103,63 @@ export function pauseUntil(value: unknown, key: string, now: number): number {
 
   return 0;
 }
+
+export type FocusTab = {
+  id?: number;
+  windowId?: number;
+  url?: string;
+  pendingUrl?: string;
+  active?: boolean;
+  pinned?: boolean;
+  incognito?: boolean;
+  audible?: boolean;
+  status?: string;
+  discarded?: boolean;
+};
+
+export function closeCandidate(tab: FocusTab, host: string): boolean {
+  const isIdValid = typeof tab.id === 'number' && Number.isSafeInteger(tab.id) && tab.id >= 0;
+  const isWindowIdValid = typeof tab.windowId === 'number' && Number.isSafeInteger(tab.windowId) && tab.windowId >= 0;
+
+  if (
+    !isIdValid ||
+    !isWindowIdValid ||
+    tab.active !== true ||
+    tab.pinned !== false ||
+    tab.incognito !== false ||
+    tab.status !== 'complete' ||
+    tab.audible !== false ||
+    tab.discarded !== false ||
+    Boolean(tab.pendingUrl)
+  ) {
+    return false;
+  }
+
+  const warning = warningHost(tab.url, [host]);
+  return warning === host || warning === 'www.' + host;
+}
+
+export function verifiedCloseId(before: FocusTab, tabs: FocusTab[], host: string): number | null {
+  if (!closeCandidate(before, host)) {
+    return null;
+  }
+
+  const currentTab = tabs.find(t => t.id === before.id);
+  if (!currentTab || !closeCandidate(currentTab, host)) {
+    return null;
+  }
+
+  const hasIdenticalUrlAndWindow = currentTab.url === before.url && currentTab.windowId === before.windowId;
+  if (!hasIdenticalUrlAndWindow) {
+    return null;
+  }
+
+  const hasOtherValidTab = tabs.some(t =>
+    t.windowId === before.windowId && t.id !== before.id &&
+    typeof t.id === 'number' &&
+    Number.isSafeInteger(t.id) && t.id >= 0 &&
+    t.incognito === false
+  );
+
+  return hasOtherValidTab ? before.id ?? null : null;
+}

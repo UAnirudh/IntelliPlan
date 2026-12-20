@@ -91,7 +91,7 @@ export type TutorReply =
 export type WarningPlan = { sessionRef: string; targets: string[] };
 
 export type DesktopCommand =
-  | { type: 'desktop.warn'; pairId: string; sessionRef: string; host: string }
+  | { type: 'desktop.warn' | 'desktop.closeTabs'; pairId: string; sessionRef: string; host: string }
   | { type: 'desktop.stop' }
   | { type: 'desktop.read' }
   | { type: 'desktop.claim'; requestId: string }
