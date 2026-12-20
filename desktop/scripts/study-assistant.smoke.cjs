@@ -34,7 +34,8 @@ const limitedSession = process.argv.includes('--scheduled-materials-limited-only
 const deniedSession = limitedSession || process.argv.includes('--scheduled-materials-denied-only');
 const retrySession = deniedSession || process.argv.includes('--scheduled-materials-retry-only');
 const splitSession = process.argv.includes('--scheduled-materials-split-only');
-const courseQuiz = process.argv.includes('--scheduled-materials-course-quiz-only');
+const numbered = process.argv.includes('--scheduled-materials-chapter-only');
+const courseQuiz = numbered || process.argv.includes('--scheduled-materials-course-quiz-only');
 const courseSession = courseQuiz || process.argv.includes('--scheduled-materials-course-only');
 const deadlineQuiz = process.argv.includes('--scheduled-materials-deadline-quiz-only');
 const deadlineSession = deadlineQuiz || process.argv.includes('--scheduled-materials-deadline-only');
@@ -172,7 +173,7 @@ const server = http.createServer(async (req, res) => {
   if (req.url === '/api/active/scheduled-start' && req.method === 'POST') {
     if (verificationFailure) scheduledPosts++;
     if (studyOfferCandidate || process.argv.includes('--shared-clock-only') || process.argv.includes('--shared-panel-only')) return send(200, { started: false });
-    active = { id: 823, state: 'running', title: courseQuiz ? 'Review triangle area' : courseSession ? 'Prepare for the midterm' : 'Synthetic automatic session' + (splitSession ? ' (part 2 of 3)' : ''),
+    active = { id: 823, state: 'running', title: numbered ? 'Review chapter 4' : courseQuiz ? 'Review triangle area' : courseSession ? 'Prepare for the midterm' : 'Synthetic automatic session' + (splitSession ? ' (part 2 of 3)' : ''),
       active_seconds: process.argv.includes('--goal-reminder-only') ? 1490 : process.argv.includes('--goal-review-only') ? 1500 : process.argv.includes('--bar-clock-only') ? 750 : 0,
       planned_minutes: 25, due_date: splitSession ? '2026-12-18' : null,
       course: 'Synthetic Algebra' };
@@ -296,7 +297,7 @@ const server = http.createServer(async (req, res) => {
         ] : []),
         ...(splitSession || deadlineSession ? [{ id: '26', course_id: '98', title: 'Synthetic automatic session',
           course: 'Synthetic Algebra', due_date: '2026-12-11' }] : []),
-        { id: '25', course_id: '98', title: courseQuiz ? 'Triangle area and height' : 'Synthetic automatic session',
+        { id: '25', course_id: '98', title: numbered ? 'Ch. 04 geometry' : courseQuiz ? 'Triangle area and height' : 'Synthetic automatic session',
           course: 'Synthetic Algebra', due_date: courseQuiz ? '2099-12-29' : courseSession ? '2099-12-18' : '2026-12-18' },
       ] : []),
       ...(ambiguousMatch ? [{ id: '26', course_id: '98', title: 'Synthetic geometry review', course: 'Synthetic Algebra' }] : []),
@@ -2498,8 +2499,10 @@ async function main() {
     if (courseSession) {
       await until(() => shownControl(panel, 'course-options'), 'same-course suggestions');
       assert.deepEqual(await script(panel, 'Array.from(document.querySelectorAll("#course-options strong"), el => el.textContent)'),
-        [courseQuiz ? 'Triangle area and height' : 'Synthetic automatic session', 'Linear equations', 'Practice exam']);
-      assert.equal((await readText(panel, '#course-options small')).includes('Related topic'), courseQuiz);
+        [numbered ? 'Ch. 04 geometry' : courseQuiz ? 'Triangle area and height' : 'Synthetic automatic session', 'Linear equations', 'Practice exam']);
+      const reason = await readText(panel, '#course-options small');
+      if (numbered) assert.match(reason, /^Chapter 4 .*Due/);
+      else assert.equal(reason.includes('Related topic'), courseQuiz);
       assert.equal(await script(panel, '$("read-deadline").disabled && $("quiz-deadline").disabled'), true);
       assert.equal(await script(panel, 'document.querySelector("#course-options input:checked")'), null);
       await click(panel, '#course-options input');

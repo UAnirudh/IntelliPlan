@@ -267,7 +267,8 @@ function renderCourseOptions(choices) {
     label.appendChild(title);
 
     const due = document.createElement('small');
-    due.textContent = (choice.topicMatch ? 'Related topic · ' : '') + choice.due;
+    const reason = choice.unitLabel || (choice.topicMatch ? 'Related topic' : '');
+    due.textContent = reason ? reason + ' · ' + choice.due : choice.due;
     label.appendChild(due);
 
     input.addEventListener('change', updateControls);

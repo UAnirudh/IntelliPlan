@@ -202,3 +202,53 @@ test('a distinctive word reorders the picker without selecting an assignment', (
   const repeated = [...rows, { ...rows[1], title: 'Photosynthesis basics', selection: 'e' }];
   assert.deepEqual(group(repeated, active, date).courseChoices.map(x => x.topicMatch), [false, false, false]);
 });
+
+test('numbered chapter outranks topic words and conflicting chapters', () => {
+  const session = { kind: 'running', course: 'Biology', title: 'Review Chapter 4 cell structure' };
+  const items = [
+    { title: 'Chapter 5 cell structure', course: 'Biology', dueDate: '2027-01-01', selection: 'b' },
+    { title: 'Ch. 04 notes', course: 'Biology', dueDate: '2027-01-03', selection: 'a' },
+    { title: 'Cell structure notes', course: 'Biology', dueDate: '2027-01-02', selection: 'c' }
+  ];
+  const topThree = group(items, session, '2027-01-01').courseChoices;
+  assert.deepEqual(topThree.map(x => x.selection), ['a', 'c', 'b']);
+  assert.equal(topThree[0].unitLabel, 'Chapter 4');
+  assert.equal(topThree[2].topicMatch, false);
+});
+
+test('section identifiers preserve trailing zeros', () => {
+  const session = { kind: 'running', course: 'Biology', title: 'Review Section 2.10' };
+  const items = [
+    { title: 'Section 2.10 notes', course: 'Biology', dueDate: '2027-01-03', selection: 'a' },
+    { title: 'Section 2.1 notes', course: 'Biology', dueDate: '2027-01-02', selection: 'b' }
+  ];
+  const topThree = group(items, session, '2027-01-01').courseChoices;
+  assert.strictEqual(topThree[0].selection, 'a');
+  assert.equal(topThree[0].unitLabel, 'Section 2.10');
+  assert.equal(topThree[1].topicMatch, false);
+});
+
+test('ambiguous numbers, unrelated categories and conflicting subsections never boost a suggestion', () => {
+  const active = { kind: 'running', title: 'Review Chapter 4 Section 2', course: 'Biology' };
+  for (const title of ['Unit 4', 'Chapter 4-5', 'Chapter 4 and 5', 'Chapter 4, 5', 'Chapter 4/5',
+    'Chapter 4A', 'Chapter 4.2B', 'Chapter 4.2.1', 'Chapter 4 Section 3', 'Chapter 4 Chapter 5', '2024 review']) {
+    const row = { selection: 'a', title, course: 'Biology', dueDate: '2027-01-02' };
+    const result = group([row], active, '2027-01-01');
+    assert.equal(result.match, null);
+    assert.equal(result.courseChoices[0].topicMatch, false, title);
+  }
+});
+
+test('numbered suggestions reorder the picker without attaching, including next and paused sessions', () => {
+  for (const type of ['Chapter', 'Unit', 'Lesson', 'Module', 'Lab', 'Section']) {
+    const items = ['Other notes', type + ' 5', type + ' #04 exercise'].map((title, i) =>
+      ({ selection: String(i), course: 'History', dueDate: '2027-02-0' + (i + 1), title }));
+    for (const kind of ['running', 'next', 'paused']) {
+      const result = group(items, { kind, course: 'History', title: type + ' 4 review' }, '2027-01-01');
+      assert.equal(result.match, null);
+      assert.equal(result.matches[0].selection, '2');
+      if (kind === 'running') assert.equal(result.courseChoices[0].unitLabel, type + ' 4');
+      else assert.deepEqual(result.courseChoices, []);
+    }
+  }
+});

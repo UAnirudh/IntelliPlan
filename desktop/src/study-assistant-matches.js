@@ -40,9 +40,54 @@ function canvasDeadlineChoices(candidates) {
 
 const normalizeCanvasText = s => typeof s === 'string' ? s.normalize('NFKC').trim().toUpperCase().replace(/\s+/g, ' ') : '';
 
+function canvasUnits(title) {
+  const text = normalizeCanvasText(title);
+  const regex = /(?<![\p{L}\p{N}_])(CHAPTER|CH\.?|UNIT|MODULE|LESSON|SECTION|LAB)\s*#?\s*(\d+(?:\.\d+)*)(?![\p{L}\p{N}_]|\.\d)/gu;
+  const results = {};
+  for (const match of text.matchAll(regex)) {
+    const [token, keyword, id] = match;
+    const tail = text.slice(match.index + token.length);
+    // A range or list is not a single assignment identifier.
+    if (!/^\d{1,3}(?:\.\d{1,3})?$/.test(id) ||
+        /^\s*(?:[-–—&,+/]|AND|OR|TO|THROUGH)\s*#?\d/.test(tail)) return null;
+    const key = keyword.startsWith('CH') ? 'CHAPTER' : keyword;
+    const cleanId = id.split('.').map(Number).join('.');
+    if (key in results && results[key] !== cleanId) return null;
+    results[key] = cleanId;
+  }
+  return results;
+}
+
+function compareCanvasUnits(sessionUnits, itemUnits) {
+  if (!sessionUnits || !itemUnits) {
+    return { conflict: false, count: 0, label: '' };
+  }
+
+  const sharedKeys = Object.keys(sessionUnits).filter(key =>
+    Object.prototype.hasOwnProperty.call(itemUnits, key)
+  );
+
+  if (sharedKeys.length === 0) {
+    return { conflict: false, count: 0, label: '' };
+  }
+
+  for (const key of sharedKeys) {
+    const val1 = sessionUnits[key];
+    const val2 = itemUnits[key];
+
+    if (val1 !== val2) {
+      return { conflict: true, count: 0, label: '' };
+    }
+  }
+
+  const firstKey = sharedKeys[0];
+  const label = firstKey[0] + firstKey.slice(1).toLowerCase() + ' ' + sessionUnits[firstKey];
+  return { conflict: false, count: sharedKeys.length, label };
+}
+
 function rankCanvasTopics(items, session) {
   const STOPWORDS = new Set([
-    'REVIEW', 'PRACTICE', 'STUDY', 'MIDTERM', 'EXAM', 'QUIZ', 'PREPARE',
+    'LAB', 'REVIEW', 'PRACTICE', 'STUDY', 'MIDTERM', 'EXAM', 'QUIZ', 'PREPARE',
     'ASSIGNMENT', 'LESSON', 'CHAPTER', 'WORKSHEET', 'NOTES', 'PROJECT',
     'PROBLEM', 'PROBLEMS', 'HOMEWORK', 'TEST', 'UNIT', 'PART', 'MODULE',
     'FINAL', 'FOR', 'AND', 'WITH', 'CLASS', 'COURSE', 'READING', 'WRITE',
@@ -59,6 +104,7 @@ function rankCanvasTopics(items, session) {
 
   if (!session) return items.map(item => ({ item, topicMatch: false }));
 
+  const sessionUnits = canvasUnits(session.title);
   const sessionTitleWords = getWords(session.title);
   const sessionCourseWords = getWords(session.course);
 
@@ -67,7 +113,8 @@ function rankCanvasTopics(items, session) {
   const itemData = items.map(item => {
     const itemWords = getWords(item.title);
     const shared = [...itemWords].filter(w => filteredSessionWords.has(w));
-    return { item, shared };
+    const units = compareCanvasUnits(sessionUnits, canvasUnits(item.title));
+    return { item, units, shared: units.conflict ? [] : shared };
   });
 
   const sharedWordFreq = new Map();
@@ -90,12 +137,14 @@ function rankCanvasTopics(items, session) {
     return { ...data, score };
   });
 
-  // Stable sort: descending score, then original order (deadline order)
-  const sorted = scored.sort((a, b) => b.score - a.score);
+  // Match explicit section numbers before topic words. Preserve deadline order on ties.
+  const sorted = scored.sort((a, b) => b.units.count - a.units.count ||
+    b.score - a.score || Number(a.units.conflict) - Number(b.units.conflict));
 
   return sorted.map(data => ({
     item: data.item,
-    topicMatch: data.score > 0
+    unitLabel: data.units.label,
+    topicMatch: data.units.count > 0 || data.score > 0
   }));
 }
 
@@ -139,7 +188,8 @@ function canvasCourseChoices(matches, today, session) {
   finalCandidates.sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.title.localeCompare(b.title));
   return rankCanvasTopics(finalCandidates, session)
     .slice(0, 3)
-    .map(({ item, topicMatch }) => ({
+    .map(({ item, topicMatch, unitLabel }) => ({
+      ...(unitLabel ? { unitLabel } : {}),
       topicMatch,
       selection: item.selection,
       title: item.title,

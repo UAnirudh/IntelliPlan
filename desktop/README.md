@@ -122,7 +122,11 @@ you reopen the overlay. It rechecks the account, setting and running timer.
 Access denials and rate limits stop automatic lookups for that session.
 
 If the title has no match, Plani lists up to three assignments from the
-same course due today or later (UTC). **Related topic** suggestions come
+same course due today or later (UTC). A matching chapter, unit, module, lesson,
+section or lab number takes priority and appears beside the deadline.
+For example, a Chapter 4 session can suggest Ch. 04 notes. Conflicting
+numbers prevent a topic match. Plani still asks you to pick the assignment.
+After numbered matches, **Related topic** suggestions come
 first when titles share two topic words or one distinctive long word.
 Plani compares titles on this device and breaks ties by deadline.
 Entries with the same title and due date are omitted. Choose an assignment before opening
@@ -533,6 +537,7 @@ npm run test:assistant -- --agenda-canvas-only
 npm run test:assistant -- --agenda-canvas-conflict-only
 npm run test:assistant -- --offer-course-only
 npm run test:assistant -- --offer-deadline-only
+npm run test:assistant -- --scheduled-materials-chapter-only
 npm run test:assistant -- --scheduled-materials-retry-only
 npm run test:assistant -- --scheduled-materials-denied-only
 npm run test:assistant -- --scheduled-materials-limited-only
