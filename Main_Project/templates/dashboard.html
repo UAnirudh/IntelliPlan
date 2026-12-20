@@ -1151,6 +1151,8 @@ function renderTaskList() {
     var titleEsc = (t.title || 'Untitled').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
     var courseEsc = (t.course || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
     var dueText = t.due_date || '';
+    var dueDateLabel = dueText.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    var deadlineLabel = tab === 'today' ? 'Due today' : tab === 'overdue' ? 'Overdue' : 'Due';
     var estText = t.estimated_time ? t.estimated_time + ' min' : '';
     var timeLabel = [courseEsc, estText].filter(Boolean).join(' · ');
 
@@ -1159,9 +1161,9 @@ function renderTaskList() {
       '<div class="ipd-task-body">' +
         '<div class="ipd-task-time">' + timeLabel + '</div>' +
         '<div class="ipd-task-title">' + titleEsc + '</div>' +
-        (dueText ? '<div class="ipd-task-due">Due ' + dueText + '</div>' : '') +
+        (dueText ? '<div class="ipd-task-due">' + deadlineLabel + (tab === 'today' ? '' : ' ' + dueDateLabel) + '</div>' : '') +
       '</div>' +
-      '<span class="ipd-task-badge ' + prio + '">' + prio + '</span>' +
+      '<span class="ipd-task-badge ' + prio + '">' + prio + ' priority</span>' +
       '<div class="ipd-task-actions">' +
         '<button class="ipd-task-action-btn" onclick="openEditTask(event, ' + taskJson + ')" title="Edit"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><use href="#i-edit"/></svg></button>' +
         '<button class="ipd-task-action-btn" onclick="openFeedbackModal(event, ' + i + ')" title="Mark done" aria-label="Mark done"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><use href="#i-check-circle"/></svg></button>' +

@@ -217,7 +217,7 @@ select {
     right: auto !important;
     width: min(86vw, 320px) !important;
     max-width: calc(100vw - 18px) !important;
-    height: 100dvh !important;
+    height: 100svh !important;
     max-height: none !important;
     /* Top pad clears the notch + the 54px header; bottom pad clears the home indicator. */
     padding: calc(70px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-left)) calc(18px + env(safe-area-inset-bottom)) !important;
@@ -1009,7 +1009,7 @@ select {
     width: 100% !important;
     max-width: none !important;
     /* Leave the notch + a little breathing room at top; scroll inside. */
-    max-height: calc(100dvh - 20px - env(safe-area-inset-top)) !important;
+    max-height: calc(100svh - 20px - env(safe-area-inset-top)) !important;
     margin: 0 !important;
     padding: 1.1rem !important;
     overflow-y: auto !important;
@@ -1279,7 +1279,7 @@ select {
   #prepModal .prep-panel {
     width: 100% !important;
     max-width: none !important;
-    max-height: calc(100dvh - 20px) !important;
+    max-height: calc(100svh - 20px) !important;
     border-radius: 16px !important;
     padding: 1.1rem !important;
   }

@@ -407,6 +407,21 @@ def test_faq_metadata_matches_visible_copy(client, path):
     assert not any("aggregateRating" in entry for entry in entries)
 
 
+def test_homepage_social_cards_point_to_a_served_image(client):
+    body = client.get("/").get_data(as_text=True)
+    tags = dict(re.findall(r'<meta (?:property|name)="([^"]+)" content="([^"]*)">', body))
+    assert tags["og:image"] == tags["twitter:image"]
+    assert tags["og:image:alt"] == tags["twitter:image:alt"]
+    assert tags["og:image:alt"].strip()
+    assert tags["og:image"].startswith("https://intelliplan.tech/static/")
+    image = client.get(tags["og:image"].removeprefix("https://intelliplan.tech"))
+    assert image.status_code == 200
+    assert image.mimetype == tags["og:image:type"] == "image/png"
+    assert image.data.startswith(b"\x89PNG\r\n\x1a\n")
+    assert int.from_bytes(image.data[16:20], "big") == int(tags["og:image:width"]) == 1200
+    assert int.from_bytes(image.data[20:24], "big") == int(tags["og:image:height"]) == 630
+
+
 def test_public_ai_reference_points_to_current_site_pages(client):
     body = client.get("/llms.txt").get_data(as_text=True)
     assert "accounts for children under 13 are unavailable" in body

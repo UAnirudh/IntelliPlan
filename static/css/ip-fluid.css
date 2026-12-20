@@ -281,7 +281,7 @@ body :is(.tutor-bubble, .command-chat__message) :is(h3,h4,h5,h6) { font-size: 1.
 body :is(.tutor-bubble, .command-chat__message) p { margin: .7em 0; }
 body :is(.tutor-bubble, .command-chat__message) :is(ul,ol) { padding-left: 1.5em; margin: .8em 0; }
 body :is(.tutor-bubble, .command-chat__message) li { margin: .4em 0; padding-left: .25em; }
-body :is(.tutor-bubble, .command-chat__message) pre { max-width: 100%; overflow-x: auto; white-space: pre; font-size: .85em; padding: 18px; border: 1px solid var(--workspace-edge); border-radius: 16px; line-height: 1.65; background: var(--bg-card); }
+body :is(.tutor-bubble, .command-chat__message) pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85em; padding: 18px; border: 1px solid var(--workspace-edge); border-radius: 16px; line-height: 1.65; background: var(--bg-card); }
 body :is(.tutor-bubble, .command-chat__message) :not(pre) > code { font-size: .88em; padding: .15em .4em; border-radius: 6px; background: var(--bg-elevated); }
 body :is(.tutor-bubble, .command-chat__message) pre code { font-size: inherit; }
 body :is(.tutor-bubble, .command-chat__message) table { display: block; overflow-x: auto; max-width: 100%; border-collapse: collapse; margin: 1em 0; font-size: .9em; }

@@ -103,8 +103,8 @@ body .ip-table-scroll > table { display: table; width: 100%; border-collapse: co
 .ip-code-block { border: 1px solid var(--border-strong); border-radius: 16px; overflow: hidden; margin: 18px 0; background: var(--bg-secondary); }
 .ip-code-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 12px 6px 16px; background: var(--bg-elevated); font: 500 .75rem/1.5 var(--font-mono); color: var(--text-secondary); }
 body .ip-code-toolbar button { min-height: 36px; padding: 6px 10px; color: var(--text-primary); background: transparent; border: 1px solid var(--border-strong); border-radius: 8px; font: 500 .75rem/1.5 var(--font-ui); cursor: pointer; }
-body .ip-code-block pre { margin: 0; padding: 18px; border: 0; background: transparent; border-radius: 0; box-shadow: none; white-space: pre; font: calc(var(--workspace-reading-size, 1rem) * .9)/1.75 var(--font-mono); }
-body .ip-code-block pre code { color: var(--text-primary); background: transparent; padding: 0; font: inherit; white-space: pre; }
+body .ip-code-block pre { margin: 0; padding: 18px; border: 0; background: transparent; border-radius: 0; box-shadow: none; white-space: pre-wrap; overflow-wrap: anywhere; font-size: calc(var(--workspace-reading-size, 1rem) * .9); line-height: 1.75; }
+body .ip-code-block pre code { color: var(--text-primary); background: transparent; padding: 0; font-size: inherit; }
 @media (max-width: 768px) {
   body.has-side :is(.ds-shell,#studyApp,.learning-hub) { padding-top: 24px; }
   body.has-side .command-chat__header { min-height: 60px; padding-inline: 16px; }
