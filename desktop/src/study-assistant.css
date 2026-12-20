@@ -863,7 +863,16 @@ body:not(.cropping) #tutor-panel:has(#comparison:not([hidden])) #snapshot { max-
   color: var(--muted);
   min-height: 2.5em; margin-top: 10px;
 }
-#skill-check, #skill-save {
+#skill-form:has(#skill-again:not([hidden])) #skill-input { display: none; }
+#skill-again:not([hidden]), #skill-form:has(#skill-again:not([hidden])) #skill-save { flex: 1; }
+#skill-form:has(#skill-again:not([hidden])) #skill-save {
+  background: var(--inset);
+  color: var(--ink);
+  border: 1px solid var(--border);
+}
+#skill-form button:active { opacity: .75; }
+#skill-check, #skill-save, #skill-again {
+  min-height: 34px;
   background: var(--accent);
   color: var(--on-accent);
   border: none;

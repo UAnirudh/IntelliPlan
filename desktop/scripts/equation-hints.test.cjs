@@ -42,3 +42,26 @@ test('one hint keeps the current level without marking an independent solve', ()
   assert.equal(game.independent(), false);
   assert.equal(game.recommendedLevel(), 1);
 });
+
+const newAnswers = ['3', '2', '-2', '-2', '-2', '-6'];
+
+for (let level = 1; level <= 6; level++) {
+  test(`Level ${level} retry logic and independent solve`, () => {
+    const game = makeEquationPractice(() => 0, level);
+
+    const original = game.current();
+    game.hint();
+    game.hint();
+    game.retry();
+    assert.deepEqual(game.current(), original);
+    assert.strictEqual(game.check(answers[level - 1]).correct, true);
+    assert.strictEqual(game.independent(), false);
+
+    game.retry();
+    assert.strictEqual(game.current().level, level);
+    assert.notStrictEqual(game.current().equation, original.equation);
+    assert.strictEqual(game.canHint(), true);
+    assert.strictEqual(game.check(newAnswers[level - 1]).correct, true);
+    assert.strictEqual(game.independent(), true);
+  });
+}

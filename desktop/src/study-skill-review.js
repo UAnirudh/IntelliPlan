@@ -6,6 +6,7 @@ function setupSkillReview($, assistant) {
   const input = $('skill-input');
   const check = $('skill-check');
   const save = $('skill-save');
+  const skillAgain = $('skill-again');
   const status = $('skill-feedback');
   const equationEl = $('skill-equation');
   const form = $('skill-form');
@@ -14,21 +15,50 @@ function setupSkillReview($, assistant) {
 
   let game = null;
   let saving = false;
+
   const entry = createReviewEntry(launch, { reviews: () => assistant.skillReviews() }, level => {
     if (dialog.open || saving || !document.hasFocus() || document.querySelector('dialog[open]') ||
         $('empty-chat').hidden || !launch.getClientRects().length) return;
     game = makeEquationPractice(Math.random, level);
     $('skill-heading').textContent = 'Review ' + skillNames[level];
+    present('Solve for x. Your answer stays on this device.');
+  });
+
+  function present(message) {
     equationEl.textContent = game.current().equation;
     input.value = '';
     input.disabled = false;
     check.hidden = false;
     save.hidden = true;
+    skillAgain.hidden = true;
     hintBtn.hidden = false;
-    status.textContent = 'Solve for x. Your answer stays on this device.';
-    dialog.showModal();
+    status.textContent = message;
+    if (!dialog.open) dialog.showModal();
     input.focus();
-  });
+  }
+
+  const handleSave = async (e) => {
+    const attempt = game;
+    const retry = e.currentTarget === skillAgain;
+    if (!e.isTrusted || saving || !dialog.open || !attempt?.current().solved) return;
+    saving = save.disabled = skillAgain.disabled = true;
+    try {
+      const result = await assistant.skillReviews({
+        level: attempt.current().level,
+        independent: attempt.independent()
+      });
+      if (!result?.records) throw new Error();
+      entry.show(result);
+      if (attempt !== game || !dialog.open) return;
+      if (!retry) return dialog.close();
+      game.retry();
+      present('Same skill, new numbers. Try it without a hint.');
+    } catch {
+      if (attempt === game) status.textContent = 'Could not save this review. Check your account and try again.';
+    } finally {
+      saving = save.disabled = skillAgain.disabled = false;
+    }
+  };
 
   form.addEventListener('submit', e => {
     e.preventDefault();
@@ -41,9 +71,11 @@ function setupSkillReview($, assistant) {
     if (result.correct) {
       input.disabled = true;
       check.hidden = true;
-      if (!game.independent()) status.textContent += ' Try this skill again today.';
+      const independent = game.independent();
       save.hidden = false;
-      save.focus();
+      skillAgain.hidden = independent;
+      save.textContent = independent ? 'Schedule review' : 'Save & finish';
+      (independent ? save : skillAgain).focus();
     } else {
       input.focus();
       input.select();
@@ -58,25 +90,8 @@ function setupSkillReview($, assistant) {
     input.focus();
   });
 
-  save.addEventListener('click', async (e) => {
-    e.preventDefault();
-    if (!e.isTrusted || saving || !dialog.open || !game?.current().solved) return;
-    const attempt = game;
-    saving = save.disabled = true;
-    try {
-      const result = await assistant.skillReviews({
-        level: game.current().level,
-        independent: game.independent()
-      });
-      if (!result?.records) throw new Error();
-      entry.show(result);
-      if (attempt === game && dialog.open) dialog.close();
-    } catch {
-      if (attempt === game) status.textContent = 'Could not save this review. Check your account and try again.';
-    } finally {
-      saving = save.disabled = false;
-    }
-  });
+  save.addEventListener('click', handleSave);
+  skillAgain.addEventListener('click', handleSave);
 
   closeBtn.addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => {

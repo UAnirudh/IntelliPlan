@@ -1071,11 +1071,38 @@ async function main() {
       await click(panel, '#skill-check');
       const checkFeedback = await readText(panel, '#skill-feedback');
       assert.match(checkFeedback, /Correct/);
-      await click(panel, '#skill-save');
-      await until(() => reviewRecords[studyOfferScope][0].due > 1, 'saved');
-      assert.strictEqual(reviewRecords[studyOfferScope][0].stage, 0);
-      const skillLaunchVisible = await shownControl(panel, 'skill-launch');
-      assert.strictEqual(skillLaunchVisible, true);
+      if (process.argv.includes('--retry-only')) {
+        assert.strictEqual(await shownControl(panel, 'skill-again'), true);
+        await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+        await captureForReview(panel, 'skill-again.png');
+        await click(panel, '#skill-again');
+        await until(() => script(panel, 'document.activeElement.id === "skill-input"'), 'input focus');
+        assert.strictEqual(reviewRecords[studyOfferScope][0].stage, 0);
+
+        await captureForReview(panel, 'skill-retry.png');
+        const equation = await readText(panel, '#skill-equation');
+        const match = equation.match(/^x \/ (\d+) ([+-]) (\d+) = (-?\d+)$/);
+        const divisor = parseInt(match[1]);
+        const operator = match[2];
+        const offset = parseInt(match[3]);
+        const rhs = parseInt(match[4]);
+
+        const newAnswer = (operator === '+' ? rhs - offset : rhs + offset) * divisor;
+
+        assert.notStrictEqual(newAnswer, answer);
+
+        await panel.webContents.insertText(String(newAnswer));
+        await click(panel, '#skill-check');
+        assert.strictEqual(await shownControl(panel, 'skill-again'), false);
+        await click(panel, '#skill-save');
+        await until(() => reviewRecords[studyOfferScope][0].stage === 1, 'saved');
+      } else {
+        await click(panel, '#skill-save');
+        await until(() => reviewRecords[studyOfferScope][0].due > 1, 'saved');
+        assert.strictEqual(reviewRecords[studyOfferScope][0].stage, 0);
+        const skillLaunchVisible = await shownControl(panel, 'skill-launch');
+        assert.strictEqual(skillLaunchVisible, true);
+      }
       console.log('Guided workflow passed');
       assistant.suspend();
       tray.destroy();

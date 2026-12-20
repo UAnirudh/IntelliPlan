@@ -390,6 +390,12 @@ function makeEquationPractice(random = Math.random, start = 1) {
       return { correct: false, message: feedback(val) };
     },
 
+    retry() {
+      if (!state.solved) return;
+      attempts = 0;
+      state = generate();
+    },
+
     next() {
       if (!state.solved) return;
 
