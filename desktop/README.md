@@ -419,7 +419,9 @@ for your account on this device. The next walkthrough starts at level 1
 and offers to resume a higher saved level before you type. **Forget level** removes it without changing the current
 problem. Only the level is saved. Practice works without a verified
 account, but saving and resuming require an account check.
-After a solution, **Schedule review** saves a separate review for that skill
+Circled one-step equations such as `x + 4 = 9`, `x - 3 = 5`, `3x = 12` and
+`x / 3 = 4` each have a separate review schedule. They do not change your
+saved difficulty for multi-step practice. After a solution, **Schedule review** saves a separate review for that skill
 on this device. Only the skill level, interval stage and due day are kept.
 A first-try solution schedules practice for tomorrow. Later first-try
 solutions on or after the due day extend the interval to 3, 7 and 14 days.
@@ -434,7 +436,7 @@ Windows monitoring panel, a due skill also appears above the walkthrough.
 When several skills are due, use **Next skill** to cycle through them.
 Select the displayed skill to open a fresh problem without starting screen
 capture. Plani checks that the skill is still due before opening it. **Clear reviews**
-deletes all six skills’ schedules for this account and keeps the saved level.
+deletes all ten skills’ schedules for this account and keeps the saved level.
 Freeform writing and reading responses are ungraded.
 Use **Back** and **Next** to revisit your optional scratch answers. Switching
 guides or closing the walkthrough clears them. Opening a guide leaves

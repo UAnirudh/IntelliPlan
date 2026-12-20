@@ -37,7 +37,7 @@ function makeCircleCoach(text) {
   const regex = /^(?<a_val>[1-9]\d?)\s*x\s*(?<op>[+-])\s*(?<b_val>[1-9]\d{0,2})\s*=\s*(?<c_val>-?\d{1,4})$/i;
   const match = text.match(regex);
 
-  if (!match) return makeBothSidesCoach(text) || makeDistributionCoach(text) || makeQuotientCoach(text);
+  if (!match) return makeOneStepCoach(text) || makeBothSidesCoach(text) || makeDistributionCoach(text) || makeQuotientCoach(text);
 
   const a = parseInt(match.groups.a_val);
   const op = match.groups.op;
@@ -45,6 +45,43 @@ function makeCircleCoach(text) {
   const c = parseInt(match.groups.c_val);
 
   return a < 2 ? null : makeLinearCoach(a, op, b, c);
+}
+
+function makeOneStepCoach(text) {
+  const sum = text.match(/^x\s*([+-])\s*([1-9]\d{0,2})\s*=\s*(-?\d{1,4})$/i);
+  const product = text.match(/^([1-9]\d?)\s*x\s*=\s*(-?\d{1,4})$/i);
+  const quotient = text.match(/^x\s*[\/÷]\s*([1-9]\d?)\s*=\s*(-?\d{1,4})$/i);
+  const match = sum || product || quotient;
+  if (!match) return null;
+  const level = sum ? (sum[1] === '+' ? 7 : 8) : product ? 9 : 10;
+  const operand = Number(match.at(-2));
+  if (!sum && operand < 2) return null;
+  const rhs = Number(match.at(-1));
+  const lhs = text.split('=')[0].trim().toLowerCase();
+  const n = level === 7 ? rhs - operand : level === 8 ? rhs + operand : level === 10 ? rhs * operand : rhs;
+  const d = level === 9 ? operand : 1;
+  const hint = level === 7 ? `Subtract ${operand} from both sides.`
+    : level === 8 ? `Add ${operand} to both sides.`
+    : level === 9 ? `Divide both sides by ${operand}.` : `Multiply both sides by ${operand}.`;
+
+  function check(input) {
+    const val = readCoachNumber(input);
+    if (!val) return { correct: false, done: false, message: 'Enter a whole number, decimal or fraction.' };
+    if (val.n * d === n * val.d) {
+      const proof = lhs.replace('x', '(' + coachFraction(n, d) + ')');
+      return { correct: true, done: true, message: `Correct. ${proof} = ${rhs}` };
+    }
+    const sign = val.n * d === -n * val.d ? 'Check the sign. ' : '';
+    return { correct: false, done: false, message: sign + hint };
+  }
+
+  function similar(random = Math.random) {
+    const delta = random() < 0.5 ? d : -d;
+    const next = Math.abs(rhs + delta) <= 9999 ? rhs + delta : rhs - delta;
+    return `${lhs} = ${next}`;
+  }
+
+  return { level, prompt: () => 'Step 1 of 1 · ' + hint + ' What is x?', check, checkSolo: check, similar };
 }
 
 function makeQuotientCoach(text) {

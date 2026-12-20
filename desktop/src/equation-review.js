@@ -3,8 +3,8 @@
 function updateReviews(saved, action, today) {
   const map = new Map();
   if (Array.isArray(saved)) {
-    saved.slice(0, 6).forEach(r => {
-      if (Number.isInteger(r?.level) && r.level >= 1 && r.level <= 6 &&
+    saved.slice(0, 10).forEach(r => {
+      if (Number.isInteger(r?.level) && r.level >= 1 && r.level <= 10 &&
           Number.isInteger(r.due) && r.due >= 0 && r.due <= today + 30 &&
           Number.isInteger(r.stage) && r.stage >= 0 && r.stage <= 4) {
         map.set(r.level, { level: r.level, due: r.due, stage: r.stage });
@@ -16,7 +16,7 @@ function updateReviews(saved, action, today) {
   if (action === '') return [];
   if (!action || typeof action !== 'object' || Array.isArray(action) || Object.keys(action).length !== 2) return null;
   const { level, independent } = action;
-  if (!Number.isInteger(level) || level < 1 || level > 6 || typeof independent !== 'boolean') return null;
+  if (!Number.isInteger(level) || level < 1 || level > 10 || typeof independent !== 'boolean') return null;
 
   const current = map.get(level);
   if (!independent || !current || current.due <= today) {

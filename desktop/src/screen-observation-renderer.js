@@ -640,7 +640,7 @@ function setupEquationPractice() {
     hintBtn.hidden = !game.canHint();
     const recommended = game.recommendedLevel();
     saveBtn.textContent = `Save level ${recommended}`;
-    saveBtn.hidden = !ready || recommended === savedLevel;
+    saveBtn.hidden = recommended > 6 || !ready || recommended === savedLevel;
     resumeBtn.hidden = !savedLevel || touched || game.current().level === savedLevel;
     resumeBtn.textContent = `Start level ${savedLevel}`;
     forgetBtn.hidden = !savedLevel;
@@ -705,7 +705,7 @@ function setupEquationPractice() {
     const { equation, level } = game.current();
 
     promptEl.textContent = equation;
-    levelEl.textContent = `Level ${level}`;
+    levelEl.textContent = level > 6 ? skillNames[level] : `Level ${level}`;
     result.textContent = '';
 
     input.value = '';

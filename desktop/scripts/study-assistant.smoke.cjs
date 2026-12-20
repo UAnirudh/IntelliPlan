@@ -3199,6 +3199,7 @@ async function main() {
     assert.equal(await script(indicator, 'selectionMode'), 'selected');
     if (process.argv.includes('--test-local-ocr')) await exerciseCropCoach();
     async function exerciseCropCoach(fraction = false) {
+      const simple = !fraction && process.argv.includes('--one-step');
       const quotient = !fraction && process.argv.includes('--quotient');
       const distribute = !fraction && process.argv.includes('--distribute');
       const both = !fraction && process.argv.includes('--both-sides');
@@ -3212,15 +3213,15 @@ async function main() {
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.fillStyle = 'black';
           ctx.font = '32px "Times New Roman"';
-          ctx.fillText('${quotient ? 'x / 3 + 4 = 9' : distribute ? '3(x + 4) = 21' : both ? '5x + 3 = 2x + 15' : fraction ? '6x + 2 = 6' : '3x + 12 = 27'}', 15, 65);
+          ctx.fillText('${simple ? '3x = 12' : quotient ? 'x / 3 + 4 = 9' : distribute ? '3(x + 4) = 21' : both ? '5x + 3 = 2x + 15' : fraction ? '6x + 2 = 6' : '3x + 12 = 27'}', 15, 65);
         })()`);
       await click(indicator, '#crop-read');
       await until(() => shownControl(indicator, 'crop-work'), 'OCR finished');
 
       const equationValue = await script(indicator, '$("crop-equation").value.toLowerCase()');
-      assert.equal(equationValue.replaceAll(' ', ''), quotient ? 'x/3+4=9' : distribute ? '3(x+4)=21' : both ? '5x+3=2x+15' : fraction ? '6x+2=6' : '3x+12=27');
-      if (both || distribute || quotient) {
-        const steps = quotient ? ['5', '15'] : distribute ? ['12', '9', '3'] : ['3', '12', '4'];
+      assert.equal(equationValue.replaceAll(' ', ''), simple ? '3x=12' : quotient ? 'x/3+4=9' : distribute ? '3(x+4)=21' : both ? '5x+3=2x+15' : fraction ? '6x+2=6' : '3x+12=27');
+      if (simple || both || distribute || quotient) {
+        const steps = simple ? ['4'] : quotient ? ['5', '15'] : distribute ? ['12', '9', '3'] : ['3', '12', '4'];
         await click(indicator, '#crop-start');
         for (const [index, step] of steps.entries()) {
           assert.match(await readText(indicator, '#coach-display'), new RegExp('Step ' + (index + 1) + ' of ' + steps.length));
@@ -3229,13 +3230,25 @@ async function main() {
           await click(indicator, '#crop-check');
           if (index === 0) {
             await pause(150);
-            await captureForReview(indicator, quotient ? 'crop-quotient.png' : distribute ? 'crop-distribute.png' : 'crop-both.png');
+            await captureForReview(indicator, simple ? 'crop-one-step.png' : quotient ? 'crop-quotient.png' : distribute ? 'crop-distribute.png' : 'crop-both.png');
           }
         }
         assert.match(await readText(indicator, '#crop-status'), /Correct/);
         await click(indicator, '#crop-similar');
         const result = await script(indicator, '$("crop-equation").value');
-        if (quotient) {
+        if (simple) {
+          assert.match(result, /^3x = /);
+          const parts = result.split('=');
+          const rightSide = parseInt(parts[1].trim());
+          const answer = rightSide / 3;
+
+          await click(indicator, '#crop-answer');
+          await indicator.webContents.insertText(String(answer));
+          await click(indicator, '#crop-check');
+          assert.match(await readText(indicator, '#crop-status'), /Correct/);
+          await click(indicator, '#crop-schedule');
+          await until(() => reviewRecords[studyOfferScope]?.some(r => r.level === 9 && r.stage === 1), 'one-step review scheduled');
+        } else if (quotient) {
           assert.ok(['x/3+4=8', 'x/3+4=10'].includes(result.replaceAll(' ', '')));
           for (const value of ['999', '998']) {
             await click(indicator, '#crop-answer');

@@ -358,10 +358,77 @@ test('invalid denominators 0, 1, 100', () => {
   assert.strictEqual(makeCircleCoach('x / 100 + 1 = 2'), null);
 });
 
-test('missing offset', () => {
-  assert.strictEqual(makeCircleCoach('x / 3 = 9'), null);
+test('one-step division needs no offset', () => {
+  assert.equal(makeCircleCoach('x / 3 = 9').check('27').done, true);
 });
 
 test('trailing junk return null', () => {
   assert.strictEqual(makeCircleCoach('x / 3 + 4 = 9 junk'), null);
+});
+
+const { makeEquationPractice } = require('../src/screen-retry');
+const testCases = [
+    ['x + 5 = 2', '-3', 7],
+    ['X − 4 = -4', '0', 8],
+    ['6x = 4', '2/3', 9],
+    ['x ÷ 3 = -5', '-15', 10]
+];
+
+for (const [text, answer, level] of testCases) {
+  test(`one-step skill ${level} supports guided and independent review`, () => {
+    const coach = makeCircleCoach(text);
+
+    assert.strictEqual(coach.level, level, `Level mismatch for "${text}"`);
+
+    const checkResult = coach.check('999');
+    assert.strictEqual(checkResult.correct, false, "Should be incorrect for 999");
+
+    assert.equal(coach.check(answer).done, true);
+    const similar = makeCircleCoach(coach.similar(() => 0));
+    assert.equal(similar.level, level);
+    assert.equal(similar.checkSolo(answer).correct, false);
+    const soloCheck = coach.checkSolo(answer);
+    assert.strictEqual(soloCheck.correct, true, "Should be correct for provided answer");
+
+    const game = makeEquationPractice(() => 0, level);
+
+    assert.equal(makeCircleCoach(game.current().equation).level, level);
+    const hint1 = game.hint();
+    const hint2 = game.hint();
+    assert(hint1 && hint1.length > 0, "First hint empty");
+    assert(hint2 && hint2.length > 0, "Second hint empty");
+    assert.equal(game.check(level === 10 ? '-20' : '-10').correct, true);
+    game.retry();
+    assert.equal(game.check(level === 10 ? '-18' : '-9').correct, true);
+    assert.equal(game.independent(), true);
+  });
+}
+
+test('one-step follow-ups stay within the OCR limits', () => {
+  for (const rhs of [-9999, 9999]) {
+    for (const seed of [0, 0.99]) {
+      for (const lhs of ['99x', 'x / 99', 'x + 999', 'x - 999']) {
+        const equation = `${lhs} = ${rhs}`;
+        const coach = makeCircleCoach(equation);
+        const next = coach.similar(() => seed);
+
+        assert.notEqual(next, equation);
+        assert.equal(makeCircleCoach(next).level, coach.level);
+      }
+    }
+  }
+});
+
+test('exact fraction 6x = 4 rejects rounded decimal but accepts fraction', () => {
+  const coach = makeCircleCoach('6x = 4');
+
+  assert.notEqual(coach.check('0.666667').correct, true);
+
+  assert.equal(coach.check('4/6').correct, true);
+});
+
+test('one-step coach rejects ambiguous or invalid input', () => {
+  for (const input of ['0x = 3', '100x = 3', 'x / 0 = 3', 'x / 1 = 2', 'x + 2 = 5 junk', 'x - 1000 = 4']) {
+    assert.equal(makeCircleCoach(input), null);
+  }
 });

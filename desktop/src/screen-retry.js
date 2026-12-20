@@ -314,12 +314,34 @@ function twoSideHint({ a, b, c, k }, attempts) {
   return `Divide both sides of ${a}x = ${c - b} by ${a}.`;
 }
 
+function oneStepPractice(level, random, lastX) {
+  const rand = (min, max) => Math.floor(random() * (max - min + 1)) + min;
+  const a = rand(2, 9);
+  let value = rand(-10, 10);
+  const scale = level === 10 ? a : 1;
+  if (value * scale === lastX) value += value === 10 ? -1 : 1;
+  const x = value * scale;
+  const c = level === 7 ? x + a : level === 8 ? x - a : level === 9 ? a * x : value;
+  const [lhs, first, inverse] = {
+    7: [`x + ${a}`, 'Subtract the added number from both sides.', '−'],
+    8: [`x - ${a}`, 'Add the subtracted number to both sides.', '+'],
+    9: [`${a}x`, 'Divide both sides by the coefficient of x.', '÷'],
+    10: [`x / ${a}`, 'Multiply both sides by the divisor to isolate x.', '×']
+  }[level];
+  return { eq: `${lhs} = ${c}`, x, hints: [first, `What is ${c} ${inverse} ${a}?`] };
+}
+
 function makeEquationPractice(random = Math.random, start = 1) {
-  let level = [1, 2, 3, 4, 5, 6].includes(start) ? start : 1;
+  let level = Number.isInteger(start) && start >= 1 && start <= 10 ? start : 1;
   let attempts = 0;
   let lastX = null;
 
   const generate = () => {
+    if (level >= 7) {
+      const problem = oneStepPractice(level, random, lastX);
+      lastX = problem.x;
+      return problem;
+    }
     let a, b, x;
     if (level === 1) {
       a = Math.floor(random() * 3) + 2;
@@ -353,7 +375,7 @@ function makeEquationPractice(random = Math.random, start = 1) {
 
   let state = generate();
   function recommendedLevel() {
-    if (!state.solved) return level;
+    if (!state.solved || level >= 7) return level;
     return Math.min(6, Math.max(1, level + (attempts === 0 ? 1 : attempts >= 2 ? -1 : 0)));
   }
 
@@ -382,7 +404,7 @@ function makeEquationPractice(random = Math.random, start = 1) {
         state.solved = true;
         return {
           correct: true,
-          message: state.quotient ? 'Correct. ' + state.eq.replace('x', '(' + state.x + ')') :
+          message: state.quotient || (state.hints && level !== 9) ? 'Correct. ' + state.eq.replace('x', '(' + state.x + ')') :
             state.distribution ? distributionProof(state) : 'Correct. ' + state.eq.replaceAll('x', ' × (' + state.x + ')')
         };
       }
@@ -412,6 +434,7 @@ function makeEquationPractice(random = Math.random, start = 1) {
   function feedback(val) {
     attempts++;
 
+    if (state.hints) return state.hints[Math.min(attempts - 1, 1)];
     if (state.quotient) return quotientHint(state, attempts, val);
     if (state.distribution) return distributionHint(state, attempts, val);
     if (state.k) return twoSideHint(state, attempts);
