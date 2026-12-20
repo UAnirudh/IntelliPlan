@@ -104,7 +104,9 @@ export type DesktopState =
 
 export type WorkerResponse<T> = { ok: true; data: T } | { ok: false; message: string };
 
-export async function send<T>(command: TimerCommand | AccountCommand | StudyCommand | ScheduleCommand | TutorCommand | DesktopCommand): Promise<T> {
+type ReminderCommand = { type: 'reminder.pause'; key: string; resume: boolean };
+
+export async function send<T>(command: ReminderCommand | TimerCommand | AccountCommand | StudyCommand | ScheduleCommand | TutorCommand | DesktopCommand): Promise<T> {
   const response = await chrome.runtime.sendMessage(command) as WorkerResponse<T> | undefined;
   if (!response?.ok) throw new Error(response?.message ?? 'The companion is unavailable. Reopen the popup to retry.');
   return response.data;

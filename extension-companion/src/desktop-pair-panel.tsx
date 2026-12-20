@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { pauseUntil } from './focus-warnings.ts';
 import { send } from './protocol.ts';
 import type { DesktopCommand, DesktopState, WarningPlan } from './protocol.ts';
 
@@ -6,32 +7,15 @@ export function DesktopPairPanel() {
   const [state, setState] = useState<DesktopState | null>(null);
   const [isBusy, setIsBusy] = useState(false);
 
-  const [reminding, setReminding] = useState(false);
-
-  useEffect(() => {
-    let isStale = false;
-
-    // Initial read
-    chrome.storage.session.get('sessionSiteWarning').then((data) => {
-      if (isStale) return;
-      setReminding(Boolean(data.sessionSiteWarning));
-    });
-
-    // Listener for changes
-    const listener = (changes: Record<string, { newValue?: unknown }>, area: string) => {
-      if (area === 'session' && changes.sessionSiteWarning) {
-        isStale = true;
-        setReminding(Boolean(changes.sessionSiteWarning.newValue));
-      }
-    };
-
-    chrome.storage.onChanged.addListener(listener);
-
-    return () => {
-      isStale = true;
-      chrome.storage.onChanged.removeListener(listener);
-    };
-  }, []);
+  const reminding = useReminder();
+  async function togglePause(resume: boolean) {
+    if (!reminding) return;
+    try {
+      await send<boolean>({ type: 'reminder.pause', key: reminding.key, resume });
+    } catch {
+      setState({ status: 'error' });
+    }
+  }
 
   async function run(command: DesktopCommand) {
     setIsBusy(true);
@@ -93,8 +77,8 @@ export function DesktopPairPanel() {
           {state ? 'Check connection' : 'Pair desktop'}
         </button>
       </div>
-      {reminding && <button className="button button-secondary"
-        onClick={() => void run({ type: 'desktop.stop' })}>Stop reminders</button>}
+      {reminding && <ReminderStatus host={reminding.host} until={reminding.until}
+        onToggle={togglePause} onStop={() => void run({ type: 'desktop.stop' })} />}
       <div role="status" className="synced-content">{isBusy ? 'Checking…' : renderContent()}</div>
     </section>
   );
@@ -164,6 +148,77 @@ function WarningControls({ pairId, plan, run }: {
         During this session, check the active tab every 30 seconds for this site and its subdomains.
         URLs stay in this browser. Tabs stay open.
       </p>
+    </div>
+  );
+}
+
+type Reminder = { key: string; host: string; until: number } | null;
+
+function useReminder() {
+  const [reminder, setReminder] = useState<Reminder>(null);
+
+  useEffect(() => {
+    let generation = 0;
+
+    const fetchReminder = async () => {
+      const currentGen = ++generation;
+      try {
+        const data = await chrome.storage.session.get(['sessionSiteWarning', 'sitePause']);
+        if (currentGen !== generation) return;
+        const warning = data.sessionSiteWarning as { key?: string; host?: string } | undefined;
+        if (!warning?.key || !warning.host) return setReminder(null);
+        const { key, host } = warning;
+        setReminder({ key, host, until: pauseUntil(data.sitePause, key, Date.now()) });
+      } catch {
+        if (currentGen === generation) setReminder(null);
+      }
+    };
+    const handleChanged = (changes: Record<string, unknown>, area: string) => {
+      if (area === 'session' && (changes.sessionSiteWarning || changes.sitePause)) void fetchReminder();
+    };
+    void fetchReminder();
+    chrome.storage.onChanged.addListener(handleChanged);
+
+    return () => {
+      chrome.storage.onChanged.removeListener(handleChanged);
+      generation++; // Invalidate any pending async reads
+    };
+  }, []);
+
+  return reminder;
+}
+
+function ReminderStatus({ host, until, onStop, onToggle }: { host: string; until: number; onStop: () => void; onToggle: (resume: boolean) => void }) {
+  const [, refresh] = useState(0);
+  const isPaused = until > Date.now();
+  useEffect(() => {
+    if (until <= Date.now()) return;
+    const timeout = window.setTimeout(() => refresh(tick => tick + 1), until - Date.now() + 1);
+    return () => window.clearTimeout(timeout);
+  }, [until]);
+
+  const time = new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return (
+    <div className="synced-content">
+      <p className="muted" role="status">
+        {isPaused
+          ? `Paused until ${time} · ${host}`
+          : `Reminders for ${host}`}
+      </p>
+      <div className="panel-actions">
+        <button
+          type="button" className="button button-secondary"
+          onClick={() => onToggle(isPaused)}
+        >
+          {isPaused ? 'Resume reminders' : 'Pause 10 min'}
+        </button>
+        <button
+          type="button" className="button button-text"
+          onClick={onStop}
+        >
+          Stop reminders
+        </button>
+      </div>
     </div>
   );
 }

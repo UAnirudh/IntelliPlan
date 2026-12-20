@@ -33,6 +33,12 @@ active tab of the most recently focused browser window. The extension sends
 only the pair ID in its check, never the tab URL. A matching site can prompt
 a notification at most once every five minutes. No tabs close.
 
+**Pause 10 min** clears the current notice and skips reminder lookups for
+ten minutes without changing the study timer. **Resume reminders** ends
+the pause early. The next check verifies the session and permission before
+reading the active tab again. While paused, the site grant remains in place
+until checks resume or you choose **Stop reminders**.
+
 **Stop reminders** ends the local check. Pausing, finishing, starting a break,
 losing access or losing connectivity stops reminders at the next check.
 Enable them again after resuming. Browser site permissions may persist after

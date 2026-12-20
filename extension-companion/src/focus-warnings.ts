@@ -81,3 +81,25 @@ export function validTargets(value: unknown): value is string[] {
 
   return unique.size === value.length;
 }
+
+export function pauseUntil(value: unknown, key: string, now: number): number {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return 0;
+  }
+
+  const until = (value as Record<string, unknown>).until;
+  const objKey = (value as Record<string, unknown>).key;
+
+  if (
+    typeof until === 'number' &&
+    Number.isSafeInteger(until) &&
+    until > now &&
+    until <= now + 600000 &&
+    objKey === key &&
+    typeof key === 'string' && key.length > 0
+  ) {
+    return until;
+  }
+
+  return 0;
+}

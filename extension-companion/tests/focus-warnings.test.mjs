@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { warningHost, validTargets } from '../src/focus-warnings.ts';
+import { pauseUntil, warningHost, validTargets } from '../src/focus-warnings.ts';
 
 test('only warn on matching HTTPS study distractions', () => {
   const check = url => warningHost(url, ['games.example', 'google.com', 'intelliplan.tech']);
@@ -44,4 +44,34 @@ test('reject invalid or excessive lists', () => {
 
   const manyHosts = Array.from({ length: 61 }, (_, i) => `host${i}.com`);
   assert.equal(validTargets(manyHosts), false);
+});
+
+test('pause is bound to its reminder and expires after ten minutes', () => {
+  const now = 1000000;
+  const valid = pauseUntil({ key: 'a', until: now + 600000 }, 'a', now);
+  assert.strictEqual(valid, now + 600000);
+
+  const stale = pauseUntil({ key: 'a', until: now + 100 }, 'b', now);
+  assert.strictEqual(stale, 0);
+
+  const expired = pauseUntil({ key: 'a', until: now + 100 }, 'a', now + 100);
+  assert.strictEqual(expired, 0);
+
+  const fractional = pauseUntil({ key: 'a', until: now + 600000.5 }, 'a', now);
+  assert.strictEqual(fractional, 0);
+
+  const nullKey = pauseUntil(null, 'a', now);
+  assert.strictEqual(nullKey, 0);
+
+  const arrayKey = pauseUntil([], 'a', now);
+  assert.strictEqual(arrayKey, 0);
+
+  const overTenMin = pauseUntil({ key: 'a', until: now + 600001 }, 'a', now);
+  assert.strictEqual(overTenMin, 0);
+
+  const stringTs = pauseUntil({ key: 'a', until: "1600000" }, 'a', now);
+  assert.strictEqual(stringTs, 0);
+
+  const missing = pauseUntil({}, 'a', now);
+  assert.strictEqual(missing, 0);
 });

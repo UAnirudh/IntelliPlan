@@ -212,6 +212,8 @@ def test_companion():
         expect(region.get_by_text("Desktop review")).to_be_hidden()
         expect(region.get_by_role("button", name="Start 25 min synced session")).to_be_visible()
 
+        # Undo the synthetic time jumps before comparing worker and UI deadlines.
+        panel.clock.set_system_time(datetime.now())
         card = panel.get_by_role("region", name="Desktop connection")
         card.get_by_role("button", name="Pair desktop").click()
 
@@ -255,11 +257,47 @@ def test_companion():
         enable.click()
         stop = card.get_by_role("button", name="Stop reminders")
         expect(stop).to_be_visible()
+        card.get_by_role("button", name="Pause 10 min").click()
+        expect(card.get_by_role("button", name="Resume reminders")).to_be_visible()
+        previous = worker.evaluate("chrome.storage.session.get('sitePause').then(x => x.sitePause.key)")
         stop.click()
         expect(stop).to_be_hidden()
         expect(enable).to_be_visible()
+        assert worker.evaluate("chrome.storage.session.get('sitePause').then(x => !x.sitePause)")
         enable.click()
         expect(stop).to_be_visible()
+        stale = panel.evaluate("""key => chrome.runtime.sendMessage({
+            type:'reminder.pause', key, resume:false
+        })""", previous)
+        assert stale["ok"] is False
+
+        card.get_by_role("button", name="Pause 10 min").click()
+        expect(card.get_by_role("button", name="Resume reminders")).to_be_visible()
+        card.screenshot(path=ARTIFACTS / "paused.png")
+        worker.evaluate("chrome.alarms.create('sessionSiteWarning', {when:Date.now() + 10})")
+
+        for _ in range(80):
+            panel.wait_for_timeout(50)
+            if worker.evaluate("chrome.alarms.get('sessionSiteWarning').then(a => a && a.scheduledTime > Date.now()+15000)"):
+                break
+        else:
+            raise AssertionError("Alarm condition not met")
+
+        snapshot = worker.evaluate("""async () => {
+            const {sitePause, sessionSiteWarning} = await chrome.storage.session.get(['sitePause', 'sessionSiteWarning']);
+            return [globalThis.queries, globalThis.warned, sitePause?.key === sessionSiteWarning?.key, sitePause?.until - Date.now()];
+        }""")
+        assert snapshot[:3] == [0, 0, True] and 580000 < snapshot[3] <= 600000, snapshot
+        card.get_by_role("button", name="Resume reminders").click()
+        expect(card.get_by_role("button", name="Pause 10 min")).to_be_visible()
+        # Simulate the deadline without waiting ten minutes.
+        card.get_by_role("button", name="Pause 10 min").click()
+        expect(card.get_by_role("button", name="Resume reminders")).to_be_visible()
+        worker.evaluate("""async () => {
+            const {sitePause} = await chrome.storage.session.get('sitePause');
+            await chrome.storage.session.set({sitePause:{...sitePause, until:Date.now()+500}});
+        }""")
+        expect(card.get_by_role("button", name="Pause 10 min")).to_be_visible()
 
         def alarm():
             worker.evaluate("chrome.alarms.create('sessionSiteWarning', {when:Date.now() + 10})")

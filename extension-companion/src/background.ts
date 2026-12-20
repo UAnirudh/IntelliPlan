@@ -1,4 +1,4 @@
-import { validTargets, warningHost } from './focus-warnings.ts';
+import { pauseUntil, validTargets, warningHost } from './focus-warnings.ts';
 import { createAccountService } from './account.ts';
 import { createStudyService, STUDY_ALARM } from './study.ts';
 import { newPairing, pairedCode } from './pairing.ts';
@@ -326,7 +326,7 @@ async function post(action: string, body: object, registration?: string): Promis
   return data as Record<string, unknown>;
 }
 
-type Warning = { pairId: string; sessionRef: string; host: string; lastShown: number };
+type Warning = { key: string; pairId: string; sessionRef: string; host: string; lastShown: number };
 const NOTICE_ID = 'study-site-reminder';
 const WARNING_KEY = 'sessionSiteWarning';
 
@@ -338,6 +338,7 @@ async function readWarning(): Promise<Warning | null> {
 async function stopWarning() {
   const old = await readWarning();
   await chrome.storage.session.remove(WARNING_KEY);
+  await chrome.storage.session.remove('sitePause');
   await chrome.alarms.clear(WARNING_KEY);
   await chrome.notifications.clear(NOTICE_ID);
   if (old) await releaseSite(old.host);
@@ -365,10 +366,29 @@ async function scheduleWarning() {
   await chrome.alarms.create(WARNING_KEY, { when: Date.now() + 30000 });
 }
 
+// Keep the local override responsive even while the account queue is fetching a plan.
+async function setReminderPause(key: string, resume: boolean) {
+  const warning = await readWarning();
+  if (!warning || warning.key !== key) throw new Error('Reminder changed');
+  const until = resume ? 0 : Date.now() + 600000;
+  await chrome.storage.session.set({ sitePause: { key, until } });
+  if (!resume) await chrome.notifications.clear(NOTICE_ID);
+  return true;
+}
+
+async function paused(warning: Warning) {
+  const { sitePause } = await chrome.storage.session.get('sitePause');
+  return pauseUntil(sitePause, warning.key, Date.now()) > 0;
+}
+
 async function checkWarning() {
   try {
     const warning = await readWarning();
     if (!warning) return;
+    if (await paused(warning)) {
+      await scheduleWarning();
+      return;
+    }
 
     const plan = await readPlan(warning.pairId);
     const hasPermission = await chrome.permissions.contains({ origins: [`https://*.${warning.host}/*`] });
@@ -379,11 +399,11 @@ async function checkWarning() {
     }
 
     await scheduleWarning();
-    if (Date.now() - warning.lastShown < 300000) return;
+    if (Date.now() - warning.lastShown < 300000 || await paused(warning)) return;
     const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     const tab = tabs[0];
 
-    if (!tab || tab.incognito || !warningHost(tab.url, [warning.host])) {
+    if (!tab || tab.incognito || !warningHost(tab.url, [warning.host]) || await paused(warning)) {
       return;
     }
 
@@ -394,6 +414,7 @@ async function checkWarning() {
       message: 'Ready to return to your study session?'
     });
 
+    if (await paused(warning)) await chrome.notifications.clear(NOTICE_ID);
     await saveWarning({ ...warning, lastShown: Date.now() });
   } catch {
     await stopWarning();
@@ -422,7 +443,7 @@ async function desktopAction(command: DesktopCommand): Promise<DesktopState> {
               !await chrome.permissions.contains({ origins: ['https://*.' + host + '/*'] })) {
             throw new Error('Site reminders unavailable');
           }
-          await saveWarning({ pairId, sessionRef, host, lastShown: 0 });
+          await saveWarning({ key: crypto.randomUUID(), pairId, sessionRef, host, lastShown: 0 });
           await scheduleWarning();
           const result = await desktopAction({ type: 'desktop.read' });
           if (result.status !== 'paired') await stopWarning();
@@ -542,6 +563,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const scheduleMessage = scheduleCommand(payload);
   const tutorMessage = tutorCommand(payload);
   const operation = timer ? queueTimer(() => doTimer(timer))
+    : payload.type === 'reminder.pause' && typeof payload.key === 'string' && typeof payload.resume === 'boolean'
+      ? setReminderPause(payload.key, payload.resume)
     : desktop ? queueAccount(() => desktopAction(desktop))
     : accountMessage ? queueAccount(() => doAccount(accountMessage))
     : studyMessage ? queueAccount(() => study.command(studyMessage))
