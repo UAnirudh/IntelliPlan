@@ -526,6 +526,9 @@ def test_desktop_pair(client, accounts, monkeypatch, disconnect):
     assert response.status_code == 201
 
     browser = response.get_json()
+    guest = client.application.test_client().get(f"/extension/desktop/approve/{rid}")
+    assert "Sign in to IntelliPlan" in guest.text
+    assert desktop["comparison"] not in guest.text
     assert client.post(path, json=claim, headers=bearer(token)).status_code == 403
     response = client.get(f"/extension/desktop/approve/{rid}")
     assert desktop["comparison"] in response.text

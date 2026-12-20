@@ -16,9 +16,12 @@ DEBUG = False
 
 def test_companion():
     session = None
+    rid, registration, pair = "r" * 43, "s" * 43, "p" * 43
+    approved = False
+    disconnected = False
 
     def api(route):
-        nonlocal session
+        nonlocal session, disconnected
         request = route.request
         path = request.url.split("intelliplan.tech", 1)[1]
         if DEBUG:
@@ -59,6 +62,28 @@ def test_companion():
             assert payload["messages"] == [{"role": "user", "content": "What is a motif?"}]
             route.fulfill(json={"reply": "A motif is a recurring element that gains meaning through repetition.",
                                 "conversation_id": 17})
+        elif path.startswith("/api/extension/desktop/"):
+            headers = request.all_headers()
+            assert request.method == "POST"
+            assert headers["authorization"] == "Bearer " + TEST_TOKEN
+            assert headers.get("origin") == panel.url.rsplit("/", 1)[0], headers.get("origin")
+            if path.endswith("/pending"):
+                route.fulfill(json={"requests": [{"requestId": rid, "label": "Study computer"}]})
+            elif path.endswith("/claim"):
+                assert request.post_data_json["requestId"] == rid
+                route.fulfill(status=201, json={"registration": registration})
+            elif path.endswith("/status"):
+                assert headers["x-plani-registration"] == registration
+                route.fulfill(status=200 if approved else 403, json={"pairId": pair, "label": "Study computer"})
+            elif path.endswith("/disconnect"):
+                assert headers["x-plani-registration"] == registration
+                assert request.post_data_json == {"pairId": pair}
+                disconnected = True
+                route.fulfill(json={"disconnected": True})
+            else:
+                route.abort()
+        elif path == "/extension/desktop/approve/" + rid:
+            route.fulfill(content_type="text/html", body="Compare code")
         elif path == "/extension/logout":
             assert request.headers["x-extension-token"] == TEST_TOKEN
             route.fulfill(json={"status": "ok"})
@@ -180,6 +205,28 @@ def test_companion():
         panel.clock.fast_forward(30000)
         expect(region.get_by_text("Desktop review")).to_be_hidden()
         expect(region.get_by_role("button", name="Start 25 min synced session")).to_be_visible()
+
+        card = panel.get_by_role("region", name="Desktop connection")
+        card.get_by_role("button", name="Pair desktop").click()
+
+        pair_button = card.get_by_role("button", name="Pair with Study computer")
+        pair_button.wait_for(state="visible")
+
+        with context.expect_page() as popup_info:
+            pair_button.click()
+
+        popup = popup_info.value
+        popup.wait_for_url("https://intelliplan.tech/extension/desktop/approve/" + rid)
+        approved = True
+        panel.bring_to_front()
+        card.get_by_role("button", name="Check connection").click()
+        expect(card.get_by_text("Connected to Study computer")).to_be_visible()
+        assert registration not in card.inner_text()
+        card.screenshot(path=ARTIFACTS / "paired.png")
+        card.get_by_role("button", name="Disconnect").click()
+        expect(panel.get_by_text("Connected to Study computer")).to_be_hidden()
+        expect(card.get_by_text("Choose Connect browser", exact=False)).to_be_visible()
+        assert disconnected
 
         page.get_by_role("button", name="Sign out", exact=True).click()
         expect(panel.get_by_role("button", name="Connect account")).to_be_visible()

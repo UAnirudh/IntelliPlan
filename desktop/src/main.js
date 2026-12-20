@@ -23,7 +23,7 @@
 
 const {
   app, BrowserWindow, Tray, Menu, shell, Notification,
-  globalShortcut, ipcMain, nativeImage, dialog, powerMonitor, screen, session,
+  globalShortcut, ipcMain, nativeImage, dialog, powerMonitor, screen, session, safeStorage,
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -474,12 +474,17 @@ function returnToActive(reload = false, selection) {
   else openPath('/active');
 }
 
+const connectBrowser = require('./browser-pair').createBrowserPair({
+  dialog, safeStorage, session, readSetting, writeSetting, origin: targetOrigin, userAgent,
+});
+
 function studyAssistantMenuItems() {
   const registered = globalShortcut.isRegistered(SHORTCUT_STUDY_ASSISTANT);
   return [
     { label: 'Study Assistant', ...(registered ? { accelerator: SHORTCUT_STUDY_ASSISTANT } : {}),
       click: studyAssistant.toggle },
     { label: 'Plani setup…', click: planiSetup.show },
+    { label: 'Connect browser…', click: connectBrowser },
     { label: 'Show Study Bar', type: 'checkbox', checked: readSetting('studyBar') !== false,
       click: item => setStudyBar(item.checked) },
     { label: 'Enable Study Assistant shortcut', type: 'checkbox', checked: registered,

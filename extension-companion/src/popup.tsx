@@ -1,3 +1,4 @@
+import { DesktopPairPanel } from './desktop-pair-panel.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -360,6 +361,7 @@ function Popup() {
         scheduleCommand={scheduleCommand}
         minutes={minutes ?? timer?.settings.minutes ?? DEFAULT_SETTINGS.minutes}
       /></div>}
+      {linked && <DesktopPairPanel />}
       <AssignmentPanel state={account} busy={accountBusy} command={accountCommand} onSelect={useAssignment}
         timerBusy={studyMode === 'local' && (!timer || !!timer.session || timerBusy)} />
       </div>

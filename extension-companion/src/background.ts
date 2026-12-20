@@ -6,9 +6,9 @@ import { askTutor, TUTOR_MAX_QUESTION } from './tutor.ts';
 import { changeSession, deadline, reconcile, startSession } from './clock.ts';
 import type { FocusSession } from './clock.ts';
 import {
-  ACTIVE_STUDY_URL, DEFAULT_SETTINGS, SETTINGS_KEY, TIMER_KEY,
+  ORIGIN, ACTIVE_STUDY_URL, DEFAULT_SETTINGS, SETTINGS_KEY, TIMER_KEY,
 } from './protocol.ts';
-import type { AccountCommand, AccountState, ScheduleCommand, ScheduledStudy, StudyCommand, TimerCommand, TimerSettings, TimerState, TutorCommand } from './protocol.ts';
+import type { DesktopCommand, DesktopState, AccountCommand, AccountState, ScheduleCommand, ScheduledStudy, StudyCommand, TimerCommand, TimerSettings, TimerState, TutorCommand } from './protocol.ts';
 
 const ALARM = 'focus-timer';
 const NOTICE = 'focus-timer-done';
@@ -278,6 +278,102 @@ async function pairAccount(): Promise<AccountState> {
   }
 }
 
+const DESKTOP_KEY = 'desktopRegistration';
+
+function id(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-zA-Z0-9_-]{43}$/.test(value);
+}
+
+function desktopCommand(payload: Record<string, unknown>): DesktopCommand | null {
+  const { type, requestId, pairId } = payload;
+  if (type === 'desktop.read') return { type };
+  if (type === 'desktop.claim' && id(requestId)) return { type, requestId };
+  if (type === 'desktop.disconnect' && id(pairId)) return { type, pairId };
+  return null;
+}
+
+async function post(action: string, body: object, registration?: string): Promise<Record<string, unknown> | null> {
+  const token = await account.getToken();
+  if (!token) throw new Error();
+
+  const response = await fetch(ORIGIN + '/api/extension/desktop/' + action, {
+    method: 'POST',
+    credentials: 'omit',
+    cache: 'no-store',
+    redirect: 'error',
+    signal: AbortSignal.timeout(8000),
+    headers: {
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json',
+      ...(registration ? { 'X-Plani-Registration': registration } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (response.status === 403) return null;
+  if (!response.ok) throw new Error();
+
+  const data = await response.json();
+
+  if (Array.isArray(data)) throw new Error();
+  if (typeof data !== 'object' || data === null) throw new Error();
+
+  return data as Record<string, unknown>;
+}
+
+async function desktopAction(command: DesktopCommand): Promise<DesktopState> {
+  try {
+    const storage = await trustedStorage.get(DESKTOP_KEY);
+    const registration = storage[DESKTOP_KEY];
+
+    switch (command.type) {
+      case 'desktop.claim': {
+        if (id(registration) && await post('status', {}, registration)) return { status: 'error' };
+        const res = await post('claim', { requestId: command.requestId, label: 'Study Companion' });
+        if (res && id(res.registration)) {
+          await trustedStorage.set({ [DESKTOP_KEY]: res.registration });
+          await chrome.tabs.create({ url: `${ORIGIN}/extension/desktop/approve/${command.requestId}` });
+          return { status: 'waiting' };
+        }
+        break;
+      }
+
+      case 'desktop.disconnect': {
+        if (registration && id(registration)) {
+          const res = await post('disconnect', { pairId: command.pairId }, registration);
+          if (res && res.disconnected === true) {
+            await trustedStorage.remove(DESKTOP_KEY);
+            return { status: 'available', requests: [] };
+          }
+        }
+        return { status: 'error' };
+      }
+
+      case 'desktop.read': {
+        if (registration && id(registration)) {
+          const res = await post('status', {}, registration);
+          if (res && id(res.pairId) && typeof res.label === 'string' && res.label.length <= 60) {
+            return { status: 'paired', label: res.label, pairId: res.pairId };
+          }
+        }
+
+        const pending = await post('pending', {});
+        if (pending && Array.isArray(pending.requests)) {
+          const validRequests = pending.requests.slice(0, 10).filter(req =>
+            req && id(req.requestId) && typeof req.label === 'string'
+          ).map(req => ({ requestId: req.requestId, label: req.label }));
+
+          return { status: 'available', requests: validRequests };
+        }
+        break;
+      }
+    }
+    return { status: 'error' };
+  } catch (e) {
+    return { status: 'error' };
+  }
+}
+
 async function doAccount(command: AccountCommand) {
   switch (command.type) {
     case 'account.read':
@@ -289,6 +385,7 @@ async function doAccount(command: AccountCommand) {
       await study.reset();
       return account.connect(command.email, command.password);
     case 'account.disconnect':
+      await trustedStorage.remove(DESKTOP_KEY);
       await scheduler.clear();
       await study.reset();
       return account.disconnect();
@@ -321,12 +418,14 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || !trustedPage) return;
   if (!message || typeof message !== 'object') return;
   const payload = message as Record<string, unknown>;
+  const desktop = desktopCommand(payload);
   const timer = timerCommand(payload);
   const accountMessage = accountCommand(payload);
   const studyMessage = studyCommand(payload);
   const scheduleMessage = scheduleCommand(payload);
   const tutorMessage = tutorCommand(payload);
   const operation = timer ? queueTimer(() => doTimer(timer))
+    : desktop ? queueAccount(() => desktopAction(desktop))
     : accountMessage ? queueAccount(() => doAccount(accountMessage))
     : studyMessage ? queueAccount(() => study.command(studyMessage))
     : scheduleMessage ? queueAccount(() => scheduler.command(scheduleMessage))

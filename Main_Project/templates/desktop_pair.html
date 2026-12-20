@@ -18,6 +18,9 @@
     <h1>Pair IntelliPlan devices</h1>
     {% if done %}
       <p>Browser connected successfully. No sites were affected.</p>
+    {% elif sign_in %}
+      <p>Sign in to the account you use in the desktop app. Then return here and reload this page within five minutes.</p>
+      <a href="/login/account" target="_blank" rel="noopener noreferrer">Sign in to IntelliPlan</a>
     {% elif error %}
       <p>{{ error }}</p>
     {% else %}

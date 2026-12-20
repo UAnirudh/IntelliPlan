@@ -228,6 +228,8 @@ def _consume(row):
 
 @desktop_pair_bp.route("/extension/desktop/approve/<request_id>", methods=["GET", "POST"])
 def approve_desktop(request_id):
+    if request.method == "GET" and not _browser_signed_in():
+        return render_template("desktop_pair.html", sign_in=True)
     if not _browser_signed_in() or not _study_access(current_user):
         return _denied()
 
@@ -302,7 +304,7 @@ def desktop_pair_status():
     row = DesktopPair.query.filter_by(user_id=current_user.id, session_epoch=current_user.session_epoch or 0,
                                       desktop_hash=desktop_auth.hash_code(secret)).first()
     if not row:
-        return _denied()
+        return jsonify(error="registration_missing"), 403
     session["desktop_registration"] = row.desktop_hash
     if not request.path.endswith("/disconnect"):
         token = db.session.get(ExtensionToken, row.token_id) if row.token_id else None

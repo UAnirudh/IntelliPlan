@@ -512,8 +512,14 @@ device during the same tray refresh and after returning from another window.
 Shared progress is read-only. Checks skip capture, note and materials review,
 assignment selection, in-flight actions and finish confirmation. Returning after
 at least three seconds away also refreshes the plan.
-Browser tab controls and device-specific pairing are separate work described
-in the [proposed pairing contract](../docs/plani-desktop-extension-contract-v1.md).
+
+To pair a browser, sign in to the same account in the desktop app, the
+IntelliPlan website and Study Companion. Choose **Connect browser** from the
+desktop tray, then **Pair desktop** in the companion. Select the computer,
+compare the six digits and confirm in the browser within five minutes.
+Choose **Check connection** on the desktop. Use **Connect browser** again
+to replace or disconnect the browser. Pairing requires the hosted SQL relay,
+a server-approved extension ID and secure storage. It grants no tab controls.
 
 Run the focused Electron checks from this directory with synthetic data:
 

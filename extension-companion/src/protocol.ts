@@ -88,9 +88,19 @@ export type TutorReply =
   | { status: 'answered'; reply: string; conversationId?: number }
   | { status: 'unauthenticated' | 'restricted' | 'unsupported' | 'conversation-missing' | 'limited' | 'unavailable' };
 
+export type DesktopCommand =
+  | { type: 'desktop.read' }
+  | { type: 'desktop.claim'; requestId: string }
+  | { type: 'desktop.disconnect'; pairId: string };
+
+export type DesktopState =
+  | { status: 'paired'; label: string; pairId: string }
+  | { status: 'available'; requests: { requestId: string; label: string }[] }
+  | { status: 'waiting' | 'error' };
+
 export type WorkerResponse<T> = { ok: true; data: T } | { ok: false; message: string };
 
-export async function send<T>(command: TimerCommand | AccountCommand | StudyCommand | ScheduleCommand | TutorCommand): Promise<T> {
+export async function send<T>(command: TimerCommand | AccountCommand | StudyCommand | ScheduleCommand | TutorCommand | DesktopCommand): Promise<T> {
   const response = await chrome.runtime.sendMessage(command) as WorkerResponse<T> | undefined;
   if (!response?.ok) throw new Error(response?.message ?? 'The companion is unavailable. Reopen the popup to retry.');
   return response.data;

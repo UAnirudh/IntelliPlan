@@ -15,3 +15,10 @@ in the desktop Study Bar or on the web. The companion checks on opening,
 when you return, and every 30 seconds while the view is visible. It shows
 the last recorded time. These checks do not start a timer, change the
 session, or control browser tabs.
+
+To link one desktop installation, choose **Connect browser** in IntelliPlan's
+desktop tray menu. With the same account signed in on the web and in the
+companion, choose **Pair desktop**, select the computer, and compare the
+six digits before approving. Open **Pair desktop** again to check status or
+disconnect. Browser pairing needs a server-approved extension ID and the SQL
+pairing routes. It does not grant permission to inspect or close tabs.
