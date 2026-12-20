@@ -1,10 +1,37 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { send } from './protocol.ts';
-import type { DesktopCommand, DesktopState } from './protocol.ts';
+import type { DesktopCommand, DesktopState, WarningPlan } from './protocol.ts';
 
 export function DesktopPairPanel() {
   const [state, setState] = useState<DesktopState | null>(null);
   const [isBusy, setIsBusy] = useState(false);
+
+  const [reminding, setReminding] = useState(false);
+
+  useEffect(() => {
+    let isStale = false;
+
+    // Initial read
+    chrome.storage.session.get('sessionSiteWarning').then((data) => {
+      if (isStale) return;
+      setReminding(Boolean(data.sessionSiteWarning));
+    });
+
+    // Listener for changes
+    const listener = (changes: Record<string, { newValue?: unknown }>, area: string) => {
+      if (area === 'session' && changes.sessionSiteWarning) {
+        isStale = true;
+        setReminding(Boolean(changes.sessionSiteWarning.newValue));
+      }
+    };
+
+    chrome.storage.onChanged.addListener(listener);
+
+    return () => {
+      isStale = true;
+      chrome.storage.onChanged.removeListener(listener);
+    };
+  }, []);
 
   async function run(command: DesktopCommand) {
     setIsBusy(true);
@@ -25,7 +52,8 @@ export function DesktopPairPanel() {
         return (
           <>
             <span className="muted">Connected to {state.label}</span>
-            <button className="button button-secondary" onClick={() => void run({ type: 'desktop.disconnect', pairId: state.pairId })}>
+            {!reminding && <WarningControls pairId={state.pairId} plan={state.plan} run={run} />}
+            <button className="button button-text" onClick={() => void run({ type: 'desktop.disconnect', pairId: state.pairId })}>
               Disconnect
             </button>
           </>
@@ -65,7 +93,77 @@ export function DesktopPairPanel() {
           {state ? 'Check connection' : 'Pair desktop'}
         </button>
       </div>
+      {reminding && <button className="button button-secondary"
+        onClick={() => void run({ type: 'desktop.stop' })}>Stop reminders</button>}
       <div role="status" className="synced-content">{isBusy ? 'Checking…' : renderContent()}</div>
     </section>
+  );
+}
+
+function WarningControls({ pairId, plan, run }: {
+  pairId: string; plan: WarningPlan | null;
+  run: (command: DesktopCommand) => Promise<void>;
+}) {
+  const [selectedHost, setSelectedHost] = useState(plan?.targets[0] ?? '');
+  const [error, setError] = useState<string | null>(null);
+
+  const handleEnable = async (host: string) => {
+    if (!plan || !plan.targets.includes(host)) return;
+    setError(null);
+    try {
+      const permission = await chrome.permissions.request({
+        origins: [`https://*.${host}/*`],
+      });
+
+      if (permission) {
+        await run({
+          type: "desktop.warn",
+          pairId,
+          sessionRef: plan.sessionRef, host,
+        });
+      } else {
+        throw new Error("Permission denied");
+      }
+    } catch (err) {
+      setError("Site access wasn’t granted. Reminders are off.");
+    }
+  };
+
+  if (!plan) {
+    return (
+      <div className="muted synced-content">
+        Site reminders need a running session and Focus Shield sites.
+      </div>
+    );
+  }
+
+  return (
+    <div className="site-reminder">
+      <label className="form-field">
+        Remind me on
+        <select
+          aria-label="Remind me on"
+          value={selectedHost}
+          onChange={(e) => setSelectedHost(e.target.value)}
+        >
+          {plan.targets.map((host) => (
+            <option key={host} value={host}>
+              {host}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        className="button button-primary"
+        onClick={() => handleEnable(selectedHost)}
+      >
+        Enable reminders
+      </button>
+      {error && <div role="alert">{error}</div>}
+      <p className="muted">
+        During this session, check the active tab every 30 seconds for this site and its subdomains.
+        URLs stay in this browser. Tabs stay open.
+      </p>
+    </div>
   );
 }

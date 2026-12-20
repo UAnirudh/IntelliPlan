@@ -58,7 +58,13 @@ declare namespace chrome {
   namespace windows {
     function getCurrent(): Promise<{ id?: number }>;
   }
+  namespace permissions {
+    function request(options: { origins: string[] }): Promise<boolean>;
+    function contains(options: { origins: string[] }): Promise<boolean>;
+    function remove(options: { origins: string[] }): Promise<boolean>;
+  }
   namespace tabs {
+    function query(options: { active: boolean; lastFocusedWindow: boolean }): Promise<{ url?: string; incognito: boolean }[]>;
     function create(options: { url: string; active?: boolean }): Promise<unknown>;
   }
 }

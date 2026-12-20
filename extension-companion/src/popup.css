@@ -209,3 +209,22 @@
     .clock-face { padding-inline: 8px; }
   }
 }
+
+@layer components {
+  .site-reminder {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 9px 12px;
+    align-items: end;
+    padding: 12px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .site-reminder select { min-width: 0; width: 100%; }
+  .site-reminder .button { min-height: 38px; }
+  .site-reminder :is(p, [role="alert"]) { grid-column: 1 / -1; }
+  @media (max-width: 365px) {
+    .site-reminder { grid-template-columns: minmax(0, 1fr); }
+  }
+}

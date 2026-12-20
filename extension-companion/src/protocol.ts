@@ -88,13 +88,17 @@ export type TutorReply =
   | { status: 'answered'; reply: string; conversationId?: number }
   | { status: 'unauthenticated' | 'restricted' | 'unsupported' | 'conversation-missing' | 'limited' | 'unavailable' };
 
+export type WarningPlan = { sessionRef: string; targets: string[] };
+
 export type DesktopCommand =
+  | { type: 'desktop.warn'; pairId: string; sessionRef: string; host: string }
+  | { type: 'desktop.stop' }
   | { type: 'desktop.read' }
   | { type: 'desktop.claim'; requestId: string }
   | { type: 'desktop.disconnect'; pairId: string };
 
 export type DesktopState =
-  | { status: 'paired'; label: string; pairId: string }
+  | { status: 'paired'; label: string; pairId: string; plan: WarningPlan | null }
   | { status: 'available'; requests: { requestId: string; label: string }[] }
   | { status: 'waiting' | 'error' };
 

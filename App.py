@@ -24122,7 +24122,7 @@ _install_focus_shield(app)
 # is thirty students polling, and a per-IP budget would lock all of them out.
 def _focus_shield_limit_key():
     token = _extension_bearer_token()
-    return f"ext:{token[:16]}" if token else get_remote_address()
+    return f"ext:{desktop_auth.hash_code(token)}" if token else get_remote_address()
 limiter.limit("120 per hour", key_func=_focus_shield_limit_key)(app.view_functions["focus_shield.focus_current"])
 limiter.limit("30 per hour", key_func=_focus_shield_limit_key)(app.view_functions["focus_shield.focus_break"])
 limiter.limit("30 per hour", key_func=_focus_shield_limit_key)(app.view_functions["focus_shield.focus_done"])
@@ -24206,6 +24206,10 @@ limiter.limit("240 per hour", key_func=lambda: (
 ))(app.view_functions["active.scheduled_start"])
 limiter.limit("60 per minute")(app.view_functions["extension_active.heartbeat"])
 limiter.limit("30 per hour")(app.view_functions["extension_active.start_session"])
+# Pair status and session reminder checks share one handler. A visible
+# reminder can check twice per minute throughout a long study session.
+limiter.limit("20 per minute", key_func=_focus_shield_limit_key)(
+    app.view_functions["desktop_pair.browser_pair_status"])
 limiter.limit("20 per minute")(app.view_functions["extension_pair.approve"])
 limiter.limit("10 per minute;40 per hour")(app.view_functions["extension_pair.exchange"])
 limiter.limit("20 per minute")(app.view_functions[EXTENSION_TUTOR_ENDPOINT])

@@ -1,6 +1,6 @@
 # Plani desktop and browser extension contract
 
-**Proposed v1.** The [server policy evaluator](../intelliplan/services/focus_bridge.py) resolves local schedule windows and builds time-limited focus snapshots. The [SQL pairing routes](../intelliplan/api/desktop_pairing.py) support request, claim, browser approval, status and disconnect. The desktop tray and companion expose pairing controls. Focus transport and browser enforcement are still pending. It defines coordination for a paired browser profile. A desktop session can run before the browser connects, and a missing browser acknowledgement means its enforcement state is unknown.
+**Proposed v1.** The [server policy evaluator](../intelliplan/services/focus_bridge.py) resolves local schedule windows and builds time-limited focus snapshots. The [SQL pairing routes](../intelliplan/api/desktop_pairing.py) support request, claim, browser approval, status and disconnect. The desktop tray and companion expose pairing controls. The paired browser supports an opt-in reminder for a single HTTPS site during a running session. It checks eligibility through a separate read-only endpoint and keeps matching local. Full policy snapshots, acknowledgements, blocking and tab closing are still pending. It defines coordination for a paired browser profile. A desktop session can run before the browser connects, and a missing browser acknowledgement means its enforcement state is unknown.
 
 ## Existing integration points
 

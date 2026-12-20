@@ -62,7 +62,7 @@ def accounts(client):
         with App.app.app_context():
             ids = [first[0], second[0]]
             for model in (App.StudentSignal, App.TaskFeedback, App.ActiveSession,
-                          App.DesktopPair, App.ExtensionToken, App.DesktopAuthCode):
+                          App.FocusShieldSettings, App.DesktopPair, App.ExtensionToken, App.DesktopAuthCode):
                 model.query.filter(model.user_id.in_(ids)).delete(synchronize_session=False)
             App.User.query.filter(App.User.id.in_(ids)).delete(synchronize_session=False)
             App.db.session.commit()
@@ -497,7 +497,7 @@ def test_desktop_bar_reports_only_saved_companion_clock(client, accounts):
     assert browser.get(url).json == {'clock': None}
 
 
-@pytest.mark.parametrize("disconnect", ["desktop", "browser", "logout", "replace"])
+@pytest.mark.parametrize("disconnect", ["desktop", "browser", "logout", "replace", "warnings"])
 def test_desktop_pair(client, accounts, monkeypatch, disconnect):
     (uid, token), (_, token2) = accounts
     monkeypatch.setenv("EXTENSION_PAIRING_ALLOWED_ORIGINS", ORIGIN)
@@ -562,6 +562,45 @@ def test_desktop_pair(client, accounts, monkeypatch, disconnect):
     assert client.post(web_url + "status", headers=bearer(token)).status_code == 403
     url, headers = (pc_url, pc) if disconnect == "desktop" else (web_url, web)
     assert client.post(url + "disconnect", headers=headers, json={"pairId": "stale"}).status_code == 403
+    if disconnect == "warnings":
+        def warning_plan():
+            return client.post(web_url + "warnings", headers=web, json={"pairId": pair}).get_json()
+
+        assert client.post(web_url + "warnings", headers=web, json={"pairId": "old"}).status_code == 403
+        assert warning_plan() == {"available": False}
+        active = client.post(PREFIX + "/start", headers=web, json=START).get_json()["session"]
+        first = warning_plan()
+        assert set(first) == {"available", "sessionRef", "targets"}
+        assert first["available"] and first["targets"] and len(first["sessionRef"]) == 64
+        assert warning_plan() == first
+        from datetime import timedelta
+        with App.app.app_context():
+            settings = App.FocusShieldSettings(user_id=uid, enabled=False, blocklist_json='["games.example"]')
+            App.db.session.add(settings)
+            App.db.session.commit()
+        assert warning_plan() == {"available": False}
+        with App.app.app_context():
+            settings = App.FocusShieldSettings.query.filter_by(user_id=uid).one()
+            settings.enabled = True
+            settings.break_block_key = f"active-{active['id']}"
+            settings.break_until = utcnow() + timedelta(minutes=3)
+            App.db.session.commit()
+        assert warning_plan() == {"available": False}
+        with App.app.app_context():
+            settings = App.FocusShieldSettings.query.filter_by(user_id=uid).one()
+            settings.break_until = None
+            App.db.session.commit()
+        assert warning_plan()["targets"] == ["games.example"]
+        study = f"{PREFIX}/{active['id']}"
+        payload = {"state": "paused", "pause_count": 1, "active_seconds": 0, "paused_seconds": 0}
+        assert client.post(study + "/heartbeat", headers=web, json=payload).status_code == 200
+        assert warning_plan() == {"available": False}
+        payload["state"] = "running"
+        assert client.post(study + "/heartbeat", headers=web, json=payload).status_code == 200
+        assert warning_plan()["sessionRef"] != first["sessionRef"]
+        assert client.post(study + "/finish", headers=web, json={"completed": True}).status_code == 200
+        assert warning_plan() == {"available": False}
+        return
     if disconnect == "replace":
         replacement = client.post(pc_url + "request", headers=pc, json={"label": "Laptop"}).get_json()
         new_id = replacement["requestId"]

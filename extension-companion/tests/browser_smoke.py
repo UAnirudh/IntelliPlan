@@ -19,6 +19,7 @@ def test_companion():
     rid, registration, pair = "r" * 43, "s" * 43, "p" * 43
     approved = False
     disconnected = False
+    running = True
 
     def api(route):
         nonlocal session, disconnected
@@ -75,6 +76,11 @@ def test_companion():
             elif path.endswith("/status"):
                 assert headers["x-plani-registration"] == registration
                 route.fulfill(status=200 if approved else 403, json={"pairId": pair, "label": "Study computer"})
+            elif path.endswith("/warnings"):
+                assert headers["x-plani-registration"] == registration
+                assert request.post_data_json == {"pairId": pair}
+                route.fulfill(json={"available": True, "sessionRef": "a" * 64, "targets": ["games.example"]}
+                              if running else {"available": False})
             elif path.endswith("/disconnect"):
                 assert headers["x-plani-registration"] == registration
                 assert request.post_data_json == {"pairId": pair}
@@ -223,6 +229,60 @@ def test_companion():
         expect(card.get_by_text("Connected to Study computer")).to_be_visible()
         assert registration not in card.inner_text()
         card.screenshot(path=ARTIFACTS / "paired.png")
+        # Simulate browser permission prompts and tab state without inspecting real tabs.
+        panel.evaluate("chrome.permissions.request = async () => false")
+        enable = card.get_by_role("button", name="Enable reminders")
+        enable.click()
+        expect(card.get_by_role("alert")).to_be_visible()
+        panel.evaluate("""() => {
+            chrome.permissions.request = async request => request.origins[0] === 'https://*.games.example/*';
+        }""")
+        worker.evaluate("""() => {
+            globalThis.warned = 0;
+            globalThis.queries = 0;
+            chrome.permissions.contains = async request => request.origins[0] === 'https://*.games.example/*';
+            globalThis.removals = 0;
+            chrome.permissions.remove = async () => { globalThis.removals++; return true; };
+            chrome.tabs.query = async () => {
+                globalThis.queries++;
+                return [{url:'https://play.games.example/private', incognito:false}];
+            };
+            chrome.notifications.create = async (name, data) => {
+                if (name === 'study-site-reminder' && !JSON.stringify(data).includes('games.example')) globalThis.warned++;
+                return name;
+            };
+        }""")
+        enable.click()
+        stop = card.get_by_role("button", name="Stop reminders")
+        expect(stop).to_be_visible()
+        stop.click()
+        expect(stop).to_be_hidden()
+        expect(enable).to_be_visible()
+        enable.click()
+        expect(stop).to_be_visible()
+
+        def alarm():
+            worker.evaluate("chrome.alarms.create('sessionSiteWarning', {when:Date.now() + 10})")
+            for _ in range(80):
+                panel.wait_for_timeout(50)
+                if worker.evaluate("globalThis.warned === 1" if running else
+                                   "chrome.storage.session.get('sessionSiteWarning').then(x => !x.sessionSiteWarning)"):
+                    return
+            raise AssertionError("Reminder alarm did not reconcile")
+
+        alarm()
+        assert worker.evaluate("globalThis.queries") == 1
+        running = False
+        alarm()
+        assert worker.evaluate("globalThis.queries") == 1
+        assert worker.evaluate("globalThis.warned") == 1
+        assert worker.evaluate("globalThis.removals") == 2
+        # The form still has the old session. Refuse setup and release its grant.
+        enable.click()
+        expect(card.get_by_text("Connection error", exact=False)).to_be_visible()
+        assert worker.evaluate("globalThis.removals") == 3
+        card.get_by_role("button", name="Check connection").click()
+        expect(card.get_by_text("Site reminders need", exact=False)).to_be_visible()
         card.get_by_role("button", name="Disconnect").click()
         expect(panel.get_by_text("Connected to Study computer")).to_be_hidden()
         expect(card.get_by_text("Choose Connect browser", exact=False)).to_be_visible()

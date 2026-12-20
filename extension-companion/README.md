@@ -21,4 +21,19 @@ desktop tray menu. With the same account signed in on the web and in the
 companion, choose **Pair desktop**, select the computer, and compare the
 six digits before approving. Open **Pair desktop** again to check status or
 disconnect. Browser pairing needs a server-approved extension ID and the SQL
-pairing routes. It does not grant permission to inspect or close tabs.
+pairing routes. Pairing alone does not grant access to other sites.
+
+### Site reminders
+
+During a synced session, open **Desktop connection** and check the connection.
+Select one Focus Shield site, choose **Enable reminders**, and approve the
+browser permission for that HTTPS site and its subdomains. Every 30 seconds
+the companion checks that the same session is running before checking the
+active tab of the most recently focused browser window. The extension sends
+only the pair ID in its check, never the tab URL. A matching site can prompt
+a notification at most once every five minutes. No tabs close.
+
+**Stop reminders** ends the local check. Pausing, finishing, starting a break,
+losing access or losing connectivity stops reminders at the next check.
+Enable them again after resuming. Browser site permissions may persist after
+a browser shutdown and can be reviewed in the browser's extension settings.

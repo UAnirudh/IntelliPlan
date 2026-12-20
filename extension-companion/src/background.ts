@@ -1,3 +1,4 @@
+import { validTargets, warningHost } from './focus-warnings.ts';
 import { createAccountService } from './account.ts';
 import { createStudyService, STUDY_ALARM } from './study.ts';
 import { newPairing, pairedCode } from './pairing.ts';
@@ -8,7 +9,7 @@ import type { FocusSession } from './clock.ts';
 import {
   ORIGIN, ACTIVE_STUDY_URL, DEFAULT_SETTINGS, SETTINGS_KEY, TIMER_KEY,
 } from './protocol.ts';
-import type { DesktopCommand, DesktopState, AccountCommand, AccountState, ScheduleCommand, ScheduledStudy, StudyCommand, TimerCommand, TimerSettings, TimerState, TutorCommand } from './protocol.ts';
+import type { WarningPlan, DesktopCommand, DesktopState, AccountCommand, AccountState, ScheduleCommand, ScheduledStudy, StudyCommand, TimerCommand, TimerSettings, TimerState, TutorCommand } from './protocol.ts';
 
 const ALARM = 'focus-timer';
 const NOTICE = 'focus-timer-done';
@@ -286,7 +287,11 @@ function id(value: unknown): value is string {
 
 function desktopCommand(payload: Record<string, unknown>): DesktopCommand | null {
   const { type, requestId, pairId } = payload;
-  if (type === 'desktop.read') return { type };
+  if (type === 'desktop.read' || type === 'desktop.stop') return { type };
+  if (type === 'desktop.warn' && id(pairId) && typeof payload.sessionRef === 'string' &&
+      /^[a-f0-9]{64}$/.test(payload.sessionRef) && typeof payload.host === 'string' && validTargets([payload.host])) {
+    return { type, pairId, sessionRef: payload.sessionRef, host: payload.host };
+  }
   if (type === 'desktop.claim' && id(requestId)) return { type, requestId };
   if (type === 'desktop.disconnect' && id(pairId)) return { type, pairId };
   return null;
@@ -321,13 +326,115 @@ async function post(action: string, body: object, registration?: string): Promis
   return data as Record<string, unknown>;
 }
 
+type Warning = { pairId: string; sessionRef: string; host: string; lastShown: number };
+const NOTICE_ID = 'study-site-reminder';
+const WARNING_KEY = 'sessionSiteWarning';
+
+async function readWarning(): Promise<Warning | null> {
+  const value = (await chrome.storage.session.get(WARNING_KEY))[WARNING_KEY] as Warning | undefined;
+  return value && id(value.pairId) && validTargets([value.host]) ? value : null;
+}
+
+async function stopWarning() {
+  const old = await readWarning();
+  await chrome.storage.session.remove(WARNING_KEY);
+  await chrome.alarms.clear(WARNING_KEY);
+  await chrome.notifications.clear(NOTICE_ID);
+  if (old) await releaseSite(old.host);
+}
+
+async function releaseSite(host: string) {
+  await chrome.permissions.remove({ origins: ['https://*.' + host + '/*'] });
+}
+
+async function readPlan(pairId: string): Promise<WarningPlan | null> {
+  const registration = (await trustedStorage.get(DESKTOP_KEY))[DESKTOP_KEY];
+  if (!id(registration)) return null;
+  const result = await post('warnings', { pairId }, registration);
+  if (result?.available !== true || typeof result.sessionRef !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(result.sessionRef) || !validTargets(result.targets)) return null;
+  const targets = result.targets.filter(host => warningHost('https://' + host, [host]));
+  return targets.length ? { sessionRef: result.sessionRef, targets } : null;
+}
+
+async function saveWarning(warning: Warning) {
+  await chrome.storage.session.set({ [WARNING_KEY]: warning });
+}
+
+async function scheduleWarning() {
+  await chrome.alarms.create(WARNING_KEY, { when: Date.now() + 30000 });
+}
+
+async function checkWarning() {
+  try {
+    const warning = await readWarning();
+    if (!warning) return;
+
+    const plan = await readPlan(warning.pairId);
+    const hasPermission = await chrome.permissions.contains({ origins: [`https://*.${warning.host}/*`] });
+
+    if (!plan || plan.sessionRef !== warning.sessionRef || !plan.targets.includes(warning.host) || !hasPermission) {
+      await stopWarning();
+      return;
+    }
+
+    await scheduleWarning();
+    if (Date.now() - warning.lastShown < 300000) return;
+    const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    const tab = tabs[0];
+
+    if (!tab || tab.incognito || !warningHost(tab.url, [warning.host])) {
+      return;
+    }
+
+    await chrome.notifications.create(NOTICE_ID, {
+      type: 'basic',
+      iconUrl: 'icons/icon-128.png',
+      title: 'Study check-in',
+      message: 'Ready to return to your study session?'
+    });
+
+    await saveWarning({ ...warning, lastShown: Date.now() });
+  } catch {
+    await stopWarning();
+  }
+}
+
 async function desktopAction(command: DesktopCommand): Promise<DesktopState> {
   try {
     const storage = await trustedStorage.get(DESKTOP_KEY);
     const registration = storage[DESKTOP_KEY];
 
     switch (command.type) {
+      case 'desktop.stop':
+        await stopWarning();
+        return desktopAction({ type: 'desktop.read' });
+      case 'desktop.warn': {
+        const { pairId, sessionRef, host } = command;
+        const existing = await readWarning();
+        if (existing) {
+          if (existing.host !== host) await releaseSite(host);
+          return { status: 'error' };
+        }
+        try {
+          const plan = await readPlan(pairId);
+          if (!plan || plan.sessionRef !== sessionRef || !plan.targets.includes(host) ||
+              !await chrome.permissions.contains({ origins: ['https://*.' + host + '/*'] })) {
+            throw new Error('Site reminders unavailable');
+          }
+          await saveWarning({ pairId, sessionRef, host, lastShown: 0 });
+          await scheduleWarning();
+          const result = await desktopAction({ type: 'desktop.read' });
+          if (result.status !== 'paired') await stopWarning();
+          return result;
+        } catch {
+          await stopWarning();
+          await releaseSite(host);
+          return { status: 'error' };
+        }
+      }
       case 'desktop.claim': {
+        await stopWarning();
         if (id(registration) && await post('status', {}, registration)) return { status: 'error' };
         const res = await post('claim', { requestId: command.requestId, label: 'Study Companion' });
         if (res && id(res.registration)) {
@@ -339,6 +446,7 @@ async function desktopAction(command: DesktopCommand): Promise<DesktopState> {
       }
 
       case 'desktop.disconnect': {
+        await stopWarning();
         if (registration && id(registration)) {
           const res = await post('disconnect', { pairId: command.pairId }, registration);
           if (res && res.disconnected === true) {
@@ -353,10 +461,15 @@ async function desktopAction(command: DesktopCommand): Promise<DesktopState> {
         if (registration && id(registration)) {
           const res = await post('status', {}, registration);
           if (res && id(res.pairId) && typeof res.label === 'string' && res.label.length <= 60) {
-            return { status: 'paired', label: res.label, pairId: res.pairId };
+            const plan = await readPlan(res.pairId).catch(() => null);
+            const warning = await readWarning();
+            if (warning && (warning.pairId !== res.pairId || warning.sessionRef !== plan?.sessionRef ||
+                !plan?.targets.includes(warning.host))) await stopWarning();
+            return { status: 'paired', label: res.label, pairId: res.pairId, plan };
           }
         }
 
+        if (await readWarning()) await stopWarning();
         const pending = await post('pending', {});
         if (pending && Array.isArray(pending.requests)) {
           const validRequests = pending.requests.slice(0, 10).filter(req =>
@@ -379,12 +492,15 @@ async function doAccount(command: AccountCommand) {
     case 'account.read':
       return account.read();
     case 'account.pair':
+      await stopWarning();
       await study.reset();
       return pairAccount();
     case 'account.connect':
+      await stopWarning();
       await study.reset();
       return account.connect(command.email, command.password);
     case 'account.disconnect':
+      await stopWarning();
       await trustedStorage.remove(DESKTOP_KEY);
       await scheduler.clear();
       await study.reset();
@@ -402,12 +518,13 @@ function restoreCompanion() {
 chrome.runtime.onInstalled.addListener(restoreCompanion);
 chrome.runtime.onStartup.addListener(restoreCompanion);
 chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === WARNING_KEY) void queueAccount(checkWarning).catch(() => undefined);
   if (alarm.name === ALARM) restoreTimer();
   if (alarm.name === STUDY_ALARM) void queueAccount(study.tick).catch(() => undefined);
   if (alarm.name === SCHEDULE_ALARM) void queueAccount(scheduler.tick).catch(() => undefined);
 });
 chrome.notifications.onClicked.addListener((id) => {
-  if (id !== NOTICE && id !== SCHEDULE_NOTICE) return;
+  if (id !== NOTICE_ID && id !== NOTICE && id !== SCHEDULE_NOTICE) return;
   void chrome.tabs.create({ url: ACTIVE_STUDY_URL }).catch(() => undefined);
   void chrome.notifications.clear(id).catch(() => undefined);
 });

@@ -268,6 +268,7 @@ def approve_desktop(request_id):
     return _denied()
 
 
+@desktop_pair_bp.post("/api/extension/desktop/warnings")
 @desktop_pair_bp.post("/api/extension/desktop/status")
 @desktop_pair_bp.post("/api/extension/desktop/disconnect")
 def browser_pair_status():
@@ -290,6 +291,11 @@ def browser_pair_status():
     if not row or not row.pair_id:
         return _denied()
 
+    if request.path.endswith("/warnings"):
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or body.get("pairId") != row.pair_id:
+            return _denied()
+        return _warning_session(row, user)
     return _status_or_disconnect(row, row.device_label)
 
 
@@ -329,3 +335,46 @@ def _status_or_disconnect(row, label):
         db.session.commit()
         return jsonify(disconnected=True)
     return jsonify(pairId=row.pair_id, label=label)
+
+
+def _warning_session(row, user):
+    """Return only the eligible sites and a reference for this run of the timer."""
+    from App import ActiveSession, ActiveFocusSample, db
+    from focus_shield_glue import _settings_for, _blocklist
+    from intelliplan.repositories.active_sessions import ActiveSessionRepository, STALE_SESSION_MINUTES
+
+    now = utcnow()
+    settings = _settings_for(user.id)
+    if settings and not settings.enabled:
+        return jsonify(available=False)
+
+    active = ActiveSessionRepository(ActiveSession, ActiveFocusSample, db.session).active(
+        user_id=user.id, guest_id=None
+    )
+
+    if (
+        not active
+        or active.state != "running"
+        or not active.updated_at
+        or (now - active.updated_at) > timedelta(minutes=STALE_SESSION_MINUTES)
+    ):
+        return jsonify(available=False)
+
+    break_key = f"active-{active.id}"
+    if settings:
+        if (settings.break_block_key == break_key and settings.break_until and settings.break_until > now
+                or settings.released_block_key == break_key and settings.released_until and settings.released_until > now):
+            return jsonify(available=False)
+
+    key = current_app.secret_key
+    ref = hmac.digest(
+        key.encode() if isinstance(key, str) else key,
+        f"warn:{row.pair_id}:{active.id}:{active.started_at}:{active.pause_count}".encode(),
+        "sha256",
+    ).hex()
+
+    targets = _blocklist(settings)
+    if targets:
+        return jsonify(available=True, sessionRef=ref, targets=targets)
+
+    return jsonify(available=False)
