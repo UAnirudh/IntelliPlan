@@ -159,6 +159,17 @@ test('transport failure restores the draft and removes the unprocessed turn', as
   assert.deepEqual(JSON.parse(h.storage.get(STORE)).history, []);
   assert.match(h.ids.chatInner.children.at(-1).innerHTML, /Check your connection/);
 });
+test('an unreadable successful response restores the message for retry', async () => {
+  const h = harness('17');
+  h.submit('Help me plan');
+  h.requests[0].resolve({ status: 200, json: async () => { throw new SyntaxError('Not JSON'); } });
+  await flush();
+
+  assert.equal(h.ids.chatInput.value, 'Help me plan');
+  assert.deepEqual(JSON.parse(h.storage.get(STORE)).history, []);
+  assert.match(h.ids.chatInner.children.at(-1).innerHTML, /retry from the composer/);
+});
+
 test('Navigation offers a link and waits for the user to open it', async () => {
   const h = harness('17'); h.submit();
   h.requests[0].resolve({ status: 200, json: async () => ({ status: 'ok', reply: 'Open plan', navigate: '/scheduler' }) });

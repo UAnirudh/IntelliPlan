@@ -214,3 +214,36 @@ test('weekly review previews only open work due next week and saves only after c
   assert.deepEqual(persisted, {unrelated: {done: true}});
   assert.match(elements.get('reviewDraftStatus').textContent, /Saved as your active/);
 });
+
+
+test('only a saved plan writes the shared checklist and offline updates carry its identity', () => {
+  const begin = template.indexOf('function saveChecklistState(state)');
+  const end = template.indexOf('let _checklistState', begin);
+  const progressStart = template.indexOf('function pushProgress()');
+  const progressEnd = template.indexOf('function stateFor(', progressStart);
+  const writes = [], queued = [];
+  const queue = { push: async operation => queued.push(operation) };
+  const context = vm.createContext({
+    _progressSyncEnabled: false, CK_STATE_KEY: 'checklist',
+    _activeSavedScheduleId: 42, _scheduleEditRevision: 'loaded-revision',
+    _lastScheduleData: {schedule: [{blocks: [{block_id: 'd1-b1'}]}]},
+    _checklistState: {'d1-b1': {done: true}},
+    navigator: {onLine: false}, window: {IP: {queue}}, IP: {queue},
+    localStorage: {setItem: (...args) => writes.push(args)},
+    scheduleProgressPush() {},
+  });
+  vm.runInContext(template.slice(begin, end) + template.slice(progressStart, progressEnd), context);
+  context.saveChecklistState({});
+  context.pushProgress();
+  assert.deepEqual(writes, []);
+  assert.deepEqual(queued, []);
+
+  context._progressSyncEnabled = true;
+  context.saveChecklistState(context._checklistState);
+  context.pushProgress();
+  assert.equal(writes[0][1], '{"d1-b1":{"done":true}}');
+  assert.equal(queued[0].dedupeKey, 'schedule-progress:42');
+  assert.deepEqual(JSON.parse(JSON.stringify(queued[0].body)), {
+    schedule_id: 42, revision: 'loaded-revision', progress: {'d1-b1': {done: true}},
+  });
+});
