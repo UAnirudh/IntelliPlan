@@ -24090,6 +24090,8 @@ app.register_blueprint(companion_active_bp)
 app.register_blueprint(extension_pair_bp)
 from intelliplan.api.desktop_pairing import desktop_pair_bp
 app.register_blueprint(desktop_pair_bp)
+from intelliplan.api.overlay_beta import overlay_beta
+app.register_blueprint(overlay_beta)
 for _pair_endpoint in ("request_desktop", "claim_desktop", "approve_desktop"):
     limiter.limit("10 per minute;40 per hour")(app.view_functions["desktop_pair." + _pair_endpoint])
 # "Break it down" + "Just 5 minutes" (steps reuse the Active timer above), and

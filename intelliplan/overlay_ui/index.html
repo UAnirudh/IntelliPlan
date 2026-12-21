@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IntelliPlan | Private overlay</title>
+    <link rel="stylesheet" href="/overlay/assets/beta.css">
+    <script src="/overlay/assets/screen-circle-coach.js" defer></script>
+    <script src="/overlay/assets/study-assistant-matches.js" defer></script>
+    <script src="/overlay/assets/study-assistant-recall.js" defer></script>
+    <script src="/overlay/assets/beta.js" defer></script>
+</head>
+<body>
+    <header>
+        <div class="brand">IntelliPlan</div>
+        <button id="summon" aria-controls="panel"><i aria-hidden="true"></i>Float coach</button>
+        <div class="badge">Private beta</div>
+    </header>
+    <main>
+        <article>
+            <div class="eyebrow">Algebra / Practice 01</div>
+            <h1>Linear equations</h1>
+            <p>Choose a problem to start a 15-minute focus session.</p>
+            <div class="problems">
+                <button aria-pressed="true" data-equation="3x + 4 = 19">
+                    <span>01</span> 3x + 4 = 19
+                </button>
+                <button aria-pressed="false" data-equation="5x + 3 = 2x + 15">
+                    <span>02</span> 5x + 3 = 2x + 15
+                </button>
+                <button aria-pressed="false" data-equation="3(x + 4) = 21">
+                    <span>03</span> 3(x + 4) = 21
+                </button>
+            </div>
+            <details>
+                <summary>Quiz me on my notes</summary>
+                <label for="notes">Notes</label>
+                <textarea id="notes" maxlength="8000" placeholder="Enter your notes here...">Mitochondria produce most of the energy used by cells. Photosynthesis converts light into chemical energy.</textarea>
+                <button class="primary" id="generate">Start quiz</button>
+            </details>
+            <small>Sample lesson · Your work stays in this tab.</small>
+        </article>
+        <aside id="home">
+            <section id="panel">
+                <div class="row">
+                    <div class="brand"><i aria-hidden="true"></i>Study coach</div>
+                    <button class="secondary" id="float">Float over apps</button>
+                </div>
+                <hr>
+                <details id="custom">
+                    <summary>Try your own equation</summary>
+                    <form id="custom-form">
+                        <input id="custom-input" aria-label="Linear equation" maxlength="64"
+                               placeholder="2x + 5 = 17" autocomplete="off" required>
+                        <button class="primary">Use</button>
+                    </form>
+                    <small id="error" role="alert"></small>
+                </details>
+                <div id="math">
+                    <h2 id="equation">Select an equation</h2>
+                    <p id="coach-prompt">Ready to begin?</p>
+                    <form id="solve-form">
+                        <input id="answer" aria-label="Your answer" autocomplete="off" type="text" required maxlength="32" placeholder="Your answer">
+                        <button type="submit" class="primary">Check</button>
+                    </form>
+                    <button class="secondary" id="guide">Guide me</button>
+                    <button class="primary" id="similar" hidden>Try another</button>
+                </div>
+                <div id="quiz" hidden>
+                    <div class="eyebrow" id="quiz-progress"></div>
+                    <p id="quiz-prompt"></p>
+                    <form id="quiz-form">
+                        <input id="quiz-input" autocomplete="off" aria-label="Missing word" placeholder="Missing word" required maxlength="64" type="text">
+                        <button type="submit" class="primary">Check</button>
+                    </form>
+                    <button class="secondary" id="quiz-next" hidden>Next</button>
+                </div>
+                <div id="feedback" role="status"></div>
+                <hr>
+                <div class="row">
+                    <div id="clock">15:00</div>
+                    <div>
+                        <button class="secondary" id="pause">Start</button>
+                        <button class="secondary" id="finish">Finish</button>
+                    </div>
+                </div>
+            </section>
+            <button id="dock" hidden>Return coach here</button>
+            <small id="float-note"></small>
+        </aside>
+    </main>
+</body>
+</html>
