@@ -198,7 +198,9 @@ function createWindow({ firstRunSetup = false } = {}) {
 
   // Show only once painted. Electron's default is a white flash while the
   // page loads, which on a dark theme looks like a bug.
+  const openingWindow = mainWindow;
   mainWindow.once('ready-to-show', () => {
+    if (openingWindow !== mainWindow || openingWindow.isDestroyed()) return;
     mainWindow.show();
     if (firstRunSetup && !quitting) planiSetup.showFirstRun();
   });
@@ -591,7 +593,7 @@ async function completeGoogleSignIn(code) {
 
   try {
     const ok = await mainWindow.webContents.executeJavaScript(
-      `fetch('/api/desktop/auth/exchange', {
+      `location.origin === ${JSON.stringify(targetOrigin())} && fetch('/api/desktop/auth/exchange', {
          method: 'POST',
          headers: { 'Content-Type': 'application/json' },
          credentials: 'same-origin',
@@ -617,6 +619,7 @@ async function completeGoogleSignIn(code) {
 // Use the default session's cookie jar directly. A background login can
 // keep the tray updated without starting the web renderer.
 async function pollNext() {
+  if (!overlayAllowed) return;
   if (!quitting && scheduledAwake && powerMonitor.getSystemIdleState?.(120) === 'active') {
     void studyAssistant.checkScheduled();
   }
@@ -956,9 +959,17 @@ if (!app.requestSingleInstanceLock()) {
         ownerWatch?.refresh();
       }
     });
-    if (tray) reminderWorker.start();
+    if (tray && !overlayBeta) reminderWorker.start();
     if (overlayBeta) {
       let firstCheck = true;
+      const loginWindow = require('./overlay-login')({
+        origin: DEFAULT_TARGET,
+        retire(win) {
+          if (!overlayAllowed || quitting || !tray || win !== mainWindow || readSetting('studyBar') === false) return;
+          mainWindow = null;
+          win.destroy();
+        },
+      });
       ownerWatch = require('./overlay-owner')({
         fetchAccess: signal => session.defaultSession.fetch(DEFAULT_TARGET + '/overlay/access', {
           credentials: 'include', cache: 'no-store', redirect: 'error', signal,
@@ -968,11 +979,16 @@ if (!app.requestSingleInstanceLock()) {
           if (!allowed) {
             studyAssistant.setBar(false);
             studyAssistant.suspend();
-            if (!mainWindow && !quitting) createWindow();
+            reminderWorker.destroy();
+            if (firstCheck && !mainWindow && !quitting) {
+              createWindow();
+              loginWindow.track(mainWindow);
+            }
           } else {
             studyAssistant.setBar(readSetting('studyBar') !== false);
             if (!tray && !mainWindow) createWindow();
-            if (!firstCheck && tray && readSetting('studyBar') !== false) mainWindow?.hide();
+            if (tray) reminderWorker.start();
+            if (!firstCheck) loginWindow.granted();
           }
           firstCheck = false;
         },

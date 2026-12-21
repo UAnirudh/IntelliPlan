@@ -163,7 +163,16 @@ def test_private_windows_download(client, monkeypatch, tmp_path):
     with client.session_transaction() as sess:
         sess['_user_id'] = OWNER_EMAIL
     assert client.get('/overlay/windows').status_code == 503
-    archive.write_bytes(b'PK-test-fixture')
+    from zipfile import ZipFile
+    archive.write_bytes(b'not a zip')
+    assert client.get('/overlay').headers['X-Desktop-Package'] == 'unavailable'
+    assert client.get('/overlay/windows').status_code == 503
+    with ZipFile(archive, 'w') as output:
+        for name in ['IntelliPlan.exe', 'resources/app/package.json',
+                     'resources/app/src/main.js', 'resources/app/src/overlay-login.js',
+                     'resources/app/src/study-assistant-bar.html']:
+            output.writestr(name, 'fixture')
+    assert client.get('/overlay').headers['X-Desktop-Package'] == 'ready'
     response = client.get('/overlay/windows')
     assert response.data == archive.read_bytes()
     assert 'attachment' in response.headers['Content-Disposition']

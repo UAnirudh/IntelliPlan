@@ -1,4 +1,6 @@
 import os
+from functools import lru_cache
+from zipfile import BadZipFile, ZipFile
 from flask import Blueprint, request, send_file, redirect
 from flask_login import current_user
 
@@ -8,6 +10,28 @@ overlay_beta = Blueprint('overlay_beta', __name__)
 OWNER_EMAIL = 'uanirudh0811@gmail.com'
 WINDOWS_ARCHIVE = '/opt/overlay-win.zip'
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+@lru_cache(maxsize=2)
+def _packaged(path, size, modified):
+    # The web image is immutable. Only inspect the central directory once per build.
+    try:
+        with ZipFile(path) as archive:
+            return all(archive.getinfo(name).file_size > 0 for name in (
+                'IntelliPlan.exe', 'resources/app/package.json',
+                'resources/app/src/main.js', 'resources/app/src/overlay-login.js',
+                'resources/app/src/study-assistant-bar.html',
+            ))
+    except (BadZipFile, KeyError, OSError):
+        return False
+
+
+def _windows_ready():
+    try:
+        stat = os.stat(WINDOWS_ARCHIVE)
+    except OSError:
+        return False
+    return _packaged(WINDOWS_ARCHIVE, stat.st_size, stat.st_mtime_ns)
+
 
 @overlay_beta.before_request
 def check_auth():
@@ -29,6 +53,8 @@ def protect_beta(response):
         "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
         "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
     )
+    if request.endpoint == 'overlay_beta.overlay':
+        response.headers['X-Desktop-Package'] = 'ready' if _windows_ready() else 'unavailable'
     response.vary.add('Cookie')
     return response
 
@@ -59,6 +85,6 @@ def assets(name):
 @overlay_beta.get('/overlay/windows')
 def windows():
     path = WINDOWS_ARCHIVE
-    if not os.path.isfile(path):
+    if not _windows_ready():
         return '', 503
     return send_file(path, as_attachment=True, download_name='IntelliPlan-Windows-Beta.zip')
