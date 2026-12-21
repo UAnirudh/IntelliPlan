@@ -90,8 +90,8 @@ p {
 }
 
 .problems button[aria-pressed="true"] {
-  border-color: #bded95;
-  background: #eff8e6;
+  border-color: #b9cbff;
+  background: #edf2ff;
 }
 
 .problems button span {
@@ -174,7 +174,7 @@ button {
 }
 
 button.primary {
-  background: #bded95;
+  background: #b9cbff;
   color: white;
 }
 
@@ -217,11 +217,11 @@ button:hover {
 
 
 * {box-sizing:border-box}
-body {background:radial-gradient(ellipse at 78% 30%,#e6ecde,transparent 48%),#f8f8f4;min-height:100vh}
+body {background:radial-gradient(ellipse at 78% 30%,#e2e8fb,transparent 48%),#f8f9fc;min-height:100vh}
 header {border-bottom:1px solid #141c1414}
 main {align-items:start;padding-top:clamp(32px,9vh,104px)}
 article,aside,input {min-width:0}
-.eyebrow {color:#56664b;font-weight:600}
+.eyebrow {color:#45588e;font-weight:600}
 h1 {margin:0;line-height:1.12;font-size:clamp(34px,4vw,54px);font-weight:400;letter-spacing:-.045em}
 p {font-size:16px}
 button,input,textarea {font-size:14px;line-height:1.4;font-family:inherit;min-height:42px}
@@ -229,27 +229,27 @@ button {font-weight:600}
 button.primary {color:#1d2816}
 .problems button {font:24px Georgia,serif;color:inherit;gap:25px;border-radius:16px}
 .problems button span {color:#60675b;font:500 13px system-ui}
-.problems button[aria-pressed="true"] {border-color:#76975c}
-.problems button[aria-pressed="true"]::after {content:"";margin-left:auto;width:9px;height:9px;border-radius:50%;background:#538436}
-.problems button:hover {border-color:#76975c}
+.problems button[aria-pressed="true"] {border-color:#536fc2}
+.problems button[aria-pressed="true"]::after {content:"";margin-left:auto;width:9px;height:9px;border-radius:50%;background:#3c56b2}
+.problems button:hover {border-color:#536fc2}
 details {padding:16px 20px;margin-bottom:16px}
 summary {cursor:pointer;font-weight:600}
 label,small {display:block;color:#555f53;font-size:14px;margin:12px 0 6px}
-#panel {background:linear-gradient(140deg,#262b27,#161817);overflow-wrap:anywhere;box-shadow:0 22px 48px -12px #24342255, inset 0 1px #fff3}
+#panel {background:linear-gradient(140deg,#202942,#13182b);overflow-wrap:anywhere;box-shadow:0 22px 48px -12px #24342255, inset 0 1px #fff3}
 #panel p {color:#d7dbd5;margin-top:4px;font-size:15px}
 #panel h2 {font:32px Georgia,serif;margin:0}
 hr {border-color:#ffffff1c;margin:20px 0}
 .row {margin:0;gap:6px;flex-wrap:wrap}
 #panel .brand {font-size:16px}
 button.secondary {border:0;border-radius:24px;padding:9px 14px;min-height:36px}
-#guide {background:none;color:#c2ed9c;padding:0}
-#feedback,#panel .eyebrow {color:#c2ed9c;margin:8px 0 0}
+#guide {background:none;color:#c0cfff;padding:0}
+#feedback,#panel .eyebrow {color:#c0cfff;margin:8px 0 0}
 #feedback:empty {display:none}
 #clock {font:500 22px system-ui;font-variant-numeric:tabular-nums}
 #summon,.brand {display:flex;align-items:center;gap:10px}
 #summon {background:#191c19;color:white;border-radius:32px;position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:2;box-shadow:0 4px 14px #0002}
-i {display:inline-block;width:4px;height:22px;border-radius:5px;background:#bded95;box-shadow:-7px 0 0 -1px #bded95,7px 0 0 -1px #bded95;margin:0 8px}
-body.pip {background:#161817}
+i {display:inline-block;width:4px;height:22px;border-radius:5px;background:#b9cbff;box-shadow:-7px 0 0 -1px #b9cbff,7px 0 0 -1px #b9cbff;margin:0 8px}
+body.pip {background:#13182b}
 body.pip #panel {border-radius:0;min-height:100vh}
 @media(max-width:600px){
  header {padding:16px}
@@ -265,3 +265,12 @@ body.pip #panel {border-radius:0;min-height:100vh}
 #error {color:#ffccaf}
 #panel input::placeholder {color:#b1b5b2}
 #quiz-prompt {max-height:35vh;overflow:auto}
+
+.download {display:grid;grid-template-columns:1fr 380px;align-items:center;gap:64px;max-width:1040px;margin:auto;padding:52px 32px;border-bottom:1px solid #dbe0eb}
+.download h1 {font:600 clamp(30px,4vw,46px)/1.1 system-ui;letter-spacing:-.045em}
+.download a {display:inline-block;padding:12px 20px;background:#2849b6;color:white;border-radius:12px;text-decoration:none;font-weight:600}
+.steps {line-height:1.55;color:#324260}
+.steps ol {margin-bottom:0;padding-left:22px}
+.steps li {margin-top:12px}
+main {padding-top:36px}
+@media(max-width:900px){.download {grid-template-columns:1fr;gap:24px;padding:32px 16px}}

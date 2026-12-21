@@ -35,6 +35,7 @@ def test_overlay_beta_access_control(client):
     assert response.status_code == 302
     assert response.headers['Location'] == '/login?next=/overlay'
 
+    assert client.get('/overlay/windows').status_code == 404
     # 2. Anonymous access to /overlay/access and /overlay/assets/beta.js (404)
     resp_access = client.get('/overlay/access')
     assert resp_access.status_code == 404
@@ -45,7 +46,7 @@ def test_overlay_beta_access_control(client):
     for uid in ('admin_id', 'pending'):
         with client.session_transaction() as sess:
             sess['_user_id'] = uid
-        for path in ['/overlay', '/overlay/access', '/overlay/assets/beta.js']:
+        for path in ['/overlay/windows', '/overlay', '/overlay/access', '/overlay/assets/beta.js']:
             denied = client.get(path)
             assert denied.status_code == 404
             assert 'no-store' in denied.headers['Cache-Control']
@@ -154,3 +155,21 @@ def test_overlay_browser(app, tmp_path):
             server.shutdown()
             server.server_close()
             thread.join()
+
+
+def test_private_windows_download(client, monkeypatch, tmp_path):
+    archive = tmp_path / 'desktop.zip'
+    monkeypatch.setattr('intelliplan.api.overlay_beta.WINDOWS_ARCHIVE', str(archive))
+    with client.session_transaction() as sess:
+        sess['_user_id'] = OWNER_EMAIL
+    assert client.get('/overlay/windows').status_code == 503
+    archive.write_bytes(b'PK-test-fixture')
+    response = client.get('/overlay/windows')
+    assert response.data == archive.read_bytes()
+    assert 'attachment' in response.headers['Content-Disposition']
+    assert response.headers['Cache-Control'] == 'private, no-store'
+    partial = client.get('/overlay/windows', headers={'Range': 'bytes=0-1'})
+    assert partial.status_code == 206 and partial.data == b'PK'
+    with client.session_transaction() as sess:
+        sess['_user_id'] = 'admin_id'
+    assert client.get('/overlay/windows', headers={'Range': 'bytes=0-1'}).status_code == 404

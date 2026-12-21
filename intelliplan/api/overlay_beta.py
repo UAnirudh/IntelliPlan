@@ -6,6 +6,7 @@ from flask_login import current_user
 overlay_beta = Blueprint('overlay_beta', __name__)
 
 OWNER_EMAIL = 'uanirudh0811@gmail.com'
+WINDOWS_ARCHIVE = '/opt/overlay-win.zip'
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 @overlay_beta.before_request
@@ -53,3 +54,11 @@ def assets(name):
     if not path:
         return '', 404
     return send_file(path, conditional=False)
+
+
+@overlay_beta.get('/overlay/windows')
+def windows():
+    path = WINDOWS_ARCHIVE
+    if not os.path.isfile(path):
+        return '', 503
+    return send_file(path, as_attachment=True, download_name='IntelliPlan-Windows-Beta.zip')

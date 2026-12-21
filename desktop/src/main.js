@@ -37,10 +37,14 @@ const { getLoginStartupStatus, isBackgroundLoginLaunch, setLoginStartup } = requ
 
 // ── Configuration ───────────────────────────────────────────────────
 
+const overlayBeta = require('../package.json').overlayBeta === true;
+let ownerWatch;
+let overlayAllowed = !overlayBeta;
 const DEFAULT_TARGET = 'https://intelliplan.tech';
 
 /** Where the app points. Overridable for local development. */
 function targetOrigin() {
+  if (overlayBeta) return DEFAULT_TARGET;
   const raw = (process.env.IP_TARGET || readSetting('target') || DEFAULT_TARGET).trim();
   try {
     return new URL(raw).origin;
@@ -61,6 +65,8 @@ let pollTimer = null;
 let quitting = false;
 let scheduledAwake = true;
 const studyAssistant = makeStudyAssistant({
+  allowed: () => overlayAllowed,
+  overlayBeta,
   origin: targetOrigin,
   userAgent,
   openActive: returnToActive,
@@ -197,7 +203,7 @@ function createWindow({ firstRunSetup = false } = {}) {
     if (firstRunSetup && !quitting) planiSetup.showFirstRun();
   });
 
-  mainWindow.loadURL(targetOrigin(), { userAgent: userAgent() });
+  mainWindow.loadURL(targetOrigin() + (overlayBeta && !overlayAllowed ? '/login' : ''), { userAgent: userAgent() });
 
   mainWindow.on('close', (event) => {
     // Closing the window keeps the app alive in the tray — otherwise
@@ -947,10 +953,31 @@ if (!app.requestSingleInstanceLock()) {
       const domain = cookie.domain?.replace(/^\./, '').toLowerCase();
       if (domain && (hostname === domain || (!cookie.hostOnly && hostname.endsWith('.' + domain)))) {
         studyAssistant.cancelScheduled();
+        ownerWatch?.refresh();
       }
     });
     if (tray) reminderWorker.start();
-    if (!backgroundLoginLaunch || !tray) createWindow({ firstRunSetup: !backgroundLoginLaunch });
+    if (overlayBeta) {
+      let firstCheck = true;
+      ownerWatch = require('./overlay-owner')({
+        fetchAccess: signal => session.defaultSession.fetch(DEFAULT_TARGET + '/overlay/access', {
+          credentials: 'include', cache: 'no-store', redirect: 'error', signal,
+        }),
+        onChange(allowed) {
+          overlayAllowed = allowed;
+          if (!allowed) {
+            studyAssistant.setBar(false);
+            studyAssistant.suspend();
+            if (!mainWindow && !quitting) createWindow();
+          } else {
+            studyAssistant.setBar(readSetting('studyBar') !== false);
+            if (!tray && !mainWindow) createWindow();
+            if (!firstCheck && tray && readSetting('studyBar') !== false) mainWindow?.hide();
+          }
+          firstCheck = false;
+        },
+      });
+    } else if (!backgroundLoginLaunch || !tray) createWindow({ firstRunSetup: !backgroundLoginLaunch });
     buildMenu();
     studyAssistant.setBar(readSetting('studyBar') !== false);
     screen.on('display-removed', studyAssistant.reposition);
@@ -963,7 +990,7 @@ if (!app.requestSingleInstanceLock()) {
     // "Update to 1.0.1" appears in the tray and menu the moment a download
     // finishes — rather than at the next restart, which for a tray-resident
     // app could be weeks away.
-    updater.start({
+    if (!overlayBeta) updater.start({
       notify: (state) => {
         buildMenu();
         refreshTrayMenu(lastNext);
@@ -1008,6 +1035,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
     clearInterval(pollTimer);
+    ownerWatch?.stop();
     updater.stop();
   });
 

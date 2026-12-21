@@ -944,16 +944,33 @@ function checkForTip(context, now) {
   $('retry-hint').hidden = !canSelectProblem();
   offer.hidden = false;
   updateStrip();
+  if (compact && $('pop-tip').checked && !$('compact').disabled) {
+    const request = ++layoutRequest;
+    $('compact').disabled = true;
+    bridge.compact(false).then(result => {
+      if (request !== layoutRequest || result?.compact !== false) return;
+      showLayout(false);
+      if (!offer.hidden) offer.scrollIntoView({ block: 'nearest' });
+    }).catch(() => {}).finally(() => {
+      if (request === layoutRequest) $('compact').disabled = false;
+    });
+  }
   tipExpiry = setTimeout(() => {
     if (!offer.contains(document.activeElement)) clearTip();
   }, 45_000);
 }
 
-tips.addEventListener('change', () => clearTip());
+tips.addEventListener('change', () => {
+  clearTip();
+  $('pop-setting').hidden = !tips.checked;
+  if (!tips.checked) $('pop-tip').checked = false;
+});
 $('retry-dismiss').addEventListener('click', event => {
   if (!event.isTrusted || offer.hidden) return;
   const target = manualGuide ? $('guide-open') : tips;
   if (!manualGuide) tips.checked = false;
+  $('pop-setting').hidden = true;
+  $('pop-tip').checked = false;
   clearTip();
   target.focus();
 });
@@ -1175,6 +1192,8 @@ function release() {
   $('compact').disabled = false;
   if (compact) showLayout(false);
   tips.checked = false;
+  $('pop-setting').hidden = true;
+  $('pop-tip').checked = false;
   clearTip();
   captureGeneration++;
   cloudGeneration++;

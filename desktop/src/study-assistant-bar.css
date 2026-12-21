@@ -5,9 +5,9 @@ body {
   flex-direction: row;
   align-items: center;
   padding: 0 4px;
-  background-color: #191a1e;
-  border: 1px solid #393b42;
-  border-top: 1px solid #55585f;
+  background-color: #151c32;
+  border: 1px solid #364365;
+  border-top: 1px solid #546289;
   border-radius: 17px;
   box-shadow: inset 0 1px #ffffff08, 0 2px 4px #0004;
   color: #ffffff;
@@ -60,21 +60,21 @@ button svg {
   color: white;
 }
 #expand { justify-content: flex-start; padding-inline: 5px 8px; font-size: 13px; }
-#expand .mark { stroke: #79f5d4; stroke-width: 2.6; width: 19px; height: 19px; }
+#expand .mark { stroke: #a4baff; stroke-width: 2.6; width: 19px; height: 19px; }
 #expand .chevron { margin-left: auto; width: 12px; color: #b7bac4; }
 #quick-voice svg, #quick-screen svg { width: 18px; height: 18px; stroke-width: 1.8; }
 .divider { width: 1px; height: 14px; margin-inline: 3px; background: #ffffff30; }
 #hide { color: #acafb7; }
 #review-study-offer {
   color: #91f5d9;
-  background: #79f5d415;
+  background: #a4baff15;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 #review-study-offer:not([hidden]) ~ .divider { margin-inline: 1px; }
 #review-study-offer:not([hidden]) ~ :is(#hide, #open-app) { flex-basis: 25px; }
-#review-study-offer:hover { background: #79f5d42a; }
-#review-study-offer[data-now] { background: #79f5d4; color: #102921; }
+#review-study-offer:hover { background: #a4baff2a; }
+#review-study-offer[data-now] { background: #a4baff; color: #102921; }
 #review-study-offer[data-now]:hover { background: #a4ffe7; }
 #review-study-offer[data-now]:focus-visible { outline-color: currentColor; }
 #dismiss-study-offer { flex-basis: 24px; }
@@ -87,7 +87,7 @@ button:active {
 }
 
 button:focus-visible {
-  outline: 2px solid #79f5d4;
+  outline: 2px solid #a4baff;
   outline-offset: -2px;
 }
 
@@ -109,7 +109,7 @@ button:focus-visible {
   button:focus-visible { outline-color: Highlight; }
   #expand .mark { stroke: currentColor; }
 }
-#bar-toggle { position: relative; color: #79f5d4; background: #79f5d41a; }
+#bar-toggle { position: relative; color: #a4baff; background: #a4baff1a; }
 #bar-toggle #timer-progress {
   position: absolute;
   inset: 0;
@@ -118,7 +118,7 @@ button:focus-visible {
   stroke-width: 1.75;
   pointer-events: none;
 }
-#bar-toggle[data-complete]:not([data-error]) { background: #79f5d4; color: #102921; }
+#bar-toggle[data-complete]:not([data-error]) { background: #a4baff; color: #102921; }
 #bar-toggle[data-state="paused"] { color: #f3c782; background: #f3c7821a; }
 #bar-toggle[data-error] { color: #ff9994; }
 #bar-toggle svg { stroke-width: 2.6; }

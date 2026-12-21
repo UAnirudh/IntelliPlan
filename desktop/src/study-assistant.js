@@ -66,6 +66,7 @@ function calendarZone(label) {
 }
 
 function makeStudyAssistant({
+  allowed = () => true, overlayBeta = false,
   origin, userAgent, openActive, openTutor, openNotes, openLogin, openCalendar,
   openPlanner = () => {}, openApp = () => {}, hideBar = () => {},
   readTextSize = () => undefined, writeTextSize = () => false,
@@ -212,6 +213,7 @@ function makeStudyAssistant({
   }
 
   function show(mode, displayId = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id, tool, offerTarget = null) {
+    if (!allowed()) return;
     if (mode === 'panel' && proactive.showingInBar()) proactive.dismiss();
     const state = panel || create(bounds(mode, displayId));
     cancelSharedClock();
@@ -489,6 +491,7 @@ function makeStudyAssistant({
   }
 
   async function checkScheduled() {
+    if (!allowed()) return;
     if (managed || studyRequestPending) {
       proactive.cancel();
       // The visible panel still needs the UTC-day check during a local session.
@@ -1556,7 +1559,8 @@ function makeStudyAssistant({
     state.skillState ??= { signal: state.lifecycle.signal };
     return panelReviews(state.skillState, action);
   });
-  localHandler('open-monitoring', state => {
+  function openMonitoring(state) {
+    if (!allowed()) return;
     if (!state.window.isFocused()) return { error: 'Open Study Assistant to set up monitoring.' };
     observation ??= makeScreenObservation({
       origin,
@@ -1567,7 +1571,8 @@ function makeStudyAssistant({
       reviewPreference: makeReviewStore({ read: readReviews, write: writeReviews, getScope }),
     });
     return observation.open();
-  });
+  }
+  localHandler('open-monitoring', openMonitoring);
   localHandler('active', async (state, review) => {
     const selection = state.agendaReviews.get(review);
     if (review !== undefined && !selection) return { error: 'Open Agenda again to review this session.' };
@@ -1582,7 +1587,10 @@ function makeStudyAssistant({
   localHandler('tutor', () => { dismiss(); openTutor(); });
   localHandler('planner', () => { dismiss(); openPlanner(); });
   localHandler('login', () => { dismiss(); openLogin(); });
-  localHandler('expand', (state, tool) => show('panel', state.displayId, tool), 'bar');
+  localHandler('expand', (state, tool) => {
+    if (overlayBeta && tool === 'screen') return openMonitoring(state);
+    return show('panel', state.displayId, tool);
+  }, 'bar');
   localHandler('toggle-clock', async (state, token) => {
     const control = state.clockControl;
     if (!barVisible() || !state.window.isFocused() || !managed || !control ||

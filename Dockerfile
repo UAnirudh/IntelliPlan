@@ -12,6 +12,15 @@
 # `python -m gunicorn` is belt-and-suspenders — it never touches a console
 # script shebang at all.
 
+FROM python:3.13-slim AS overlay
+WORKDIR /build
+ADD --checksum=sha256:c9974747ee3feeb338be107d431eb7e53d4a3f37a6fd9af85f7ae554cd9385b8 https://github.com/electron/electron/releases/download/v43.8.4/electron-v43.8.4-win32-x64.zip runtime.zip
+COPY scripts/build_overlay_beta.py .
+COPY desktop/src desktop/src
+COPY desktop/package.json desktop/
+COPY static/icons/icon-512.png static/icons/
+RUN python build_overlay_beta.py runtime.zip desktop /overlay-win.zip
+
 FROM python:3.13-slim
 
 # The *_NUM_THREADS caps: numpy's OpenBLAS spawns a thread per host CPU at
@@ -33,6 +42,7 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 
 # Application source.
 COPY . .
+COPY --from=overlay /overlay-win.zip /opt/overlay-win.zip
 
 # Runtime-writable dirs (excluded from the build context) that the app may
 # write to for uploads and filesystem sessions.

@@ -498,6 +498,9 @@ async function click(window, selector, { allowDisabled = false } = {}) {
   contents.sendInputEvent({ type: 'mouseMove', ...point });
   contents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point });
   contents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point });
+  if (process.argv.includes('--screen-monitoring-only') && !contents.isDestroyed()) {
+    await pause(50);
+  }
 }
 
 function script(window, source) {
@@ -2897,9 +2900,9 @@ async function main() {
       await indicator.webContents.insertText('Subtract four');
       await until(() => script(indicator, '$("guide-scratch").value === "Subtract four"'), 'scratch entered');
       await click(indicator, '#retry-back');
-      assert.equal(await script(indicator, '$("guide-scratch").value'), '');
+      await until(() => script(indicator, '$("guide-scratch").value === ""'), 'guide step restored');
       await click(indicator, '#retry-coach');
-      assert.equal(await script(indicator, '$("guide-scratch").value'), 'Subtract four');
+      await until(() => script(indicator, '$("guide-scratch").value === "Subtract four"'), 'guide step restored');
       assert.match(await readText(indicator, '#guide-count'), /1 of 2 written/);
       const example = await readText(indicator, '#retry-advice');
       assert.match(example, /2x/);
@@ -2936,7 +2939,7 @@ async function main() {
         assert.match(await readText(indicator, '#equation-result'), /Subtract/);
       }
       await click(indicator, '#retry-back');
-      assert.equal(await script(indicator, '$("guide-scratch").value'), 'Subtract four');
+      await until(() => script(indicator, '$("guide-scratch").value === "Subtract four"'), 'guide step restored');
       await click(indicator, '#retry-coach');
       assert.equal(await readText(indicator, '#equation-prompt'), equation);
       await script(indicator, '$("equation-input").select()');
@@ -2962,7 +2965,9 @@ async function main() {
       const x = (c - b) / a;
 
       await click(indicator, '#equation-input');
+      await until(() => script(indicator, 'document.activeElement === $("equation-input")'), 'review input focus');
       await indicator.webContents.insertText(String(x));
+      await until(() => script(indicator, '$("equation-input").value === ' + JSON.stringify(String(x))), 'review answer entered');
       await click(indicator, '#equation-check');
 
       await click(indicator, '#save-review');
@@ -2996,7 +3001,9 @@ async function main() {
         const x = (rhs - (sign * offset)) / coeff;
 
         await click(indicator, '#equation-input');
+        await until(() => script(indicator, 'document.activeElement === $("equation-input")'), 'review input focus');
         await indicator.webContents.insertText(String(x));
+        await until(() => script(indicator, '$("equation-input").value === ' + JSON.stringify(String(x))), 'review answer entered');
         await click(indicator, '#equation-check');
 
         assert.equal(await readText(indicator, '#save-level'), 'Save level ' + (level + 1));
@@ -3042,7 +3049,7 @@ async function main() {
       await click(indicator, '#forget-level');
       await until(() => levelRecords[studyOfferScope] === undefined, 'forgot');
       await click(indicator, '#retry-dismiss');
-      assert.equal(await script(indicator, '$("guide-scratch").value'), '');
+      await until(() => script(indicator, '$("guide-scratch").value === ""'), 'guide step restored');
       assert.equal(await readText(indicator, '#equation-prompt'), '');
       assert.equal(await script(indicator, '!stream && !tips.checked && !cloudAllowed && offer.hidden'), true);
       assert.equal(monitoringFrames.length, 0);
@@ -3079,6 +3086,8 @@ async function main() {
     const tipsOn = () => script(indicator, 'document.querySelector("#retry-enabled").checked');
     assert.equal(await tipsOn(), false);
     await click(indicator, '#retry-enabled');
+    const autoPop = process.argv.includes('--auto-pop');
+    if (autoPop) await click(indicator, '#pop-tip');
     const originalSize = indicator.getSize();
     const compactMonitor = async () => {
       await click(indicator, '#compact');
@@ -3117,9 +3126,13 @@ async function main() {
     assert.equal(await readText(indicator, '#retry-hint'), 'Review equation area');
     assert.equal(indicator.isFocused(), false, 'local tip did not steal focus');
     assert.equal(monitoringFrames.length, 0);
-    assert.equal(await readText(indicator, '#compact'), 'View tip');
-    await captureForReview(indicator, 'study-monitor-strip.png');
-    await click(indicator, '#compact');
+    if (autoPop) {
+      assert.equal(await readText(indicator, '#compact'), 'Compact');
+    } else {
+      assert.equal(await readText(indicator, '#compact'), 'View tip');
+      await captureForReview(indicator, 'study-monitor-strip.png');
+      await click(indicator, '#compact');
+    }
     await until(() => script(indicator, '!document.body.classList.contains("strip")'), 'expanded indicator');
     assert.deepEqual(indicator.getSize(), originalSize);
     await captureForReview(indicator, 'study-local-tip.png');
