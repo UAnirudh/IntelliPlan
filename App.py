@@ -2089,6 +2089,13 @@ class FamilyNudge(db.Model):
     withdrawn_at = db.Column(db.DateTime, nullable=True)
 
 
+class FeatureWaitlistPreference(db.Model):
+    __tablename__ = "feature_waitlist_preferences"
+
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    joined = db.Column(db.Boolean, nullable=False)
+
+
 class FeatureFlag(db.Model):
     """Admin-controlled kill switches with optional percentage rollout.
 
@@ -5124,12 +5131,52 @@ def public_stats():
             "study_sessions": None,
         })), 200
 
+# Accounts that already existed when the waitlist was announced start on it.
+FEATURE_WAITLIST_CUTOFF = datetime(2026, 12, 21, 2, 50, 41)
+
+
+def _feature_waitlist_joined(user):
+    if not user.is_authenticated:
+        return False
+    preference = db.session.get(FeatureWaitlistPreference, user.id)
+    if preference is not None:
+        return preference.joined
+    created = user.created_at
+    if created and created.tzinfo:
+        created = created.astimezone(timezone.utc).replace(tzinfo=None)
+    return created is None or created <= FEATURE_WAITLIST_CUTOFF
+
+
+@app.post("/feature-waitlist")
+@limiter.limit("15 per minute")
+def feature_waitlist():
+    if not current_user.is_authenticated:
+        return redirect(url_for("login_account", waitlist="1"), 303)
+    action = request.form.get("action")
+    if action not in {"join", "leave"}:
+        flask.abort(400)
+    joined = action == "join"
+    uid = current_user.id
+    db.session.merge(FeatureWaitlistPreference(user_id=uid, joined=joined))
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        preference = db.session.get(FeatureWaitlistPreference, uid)
+        if preference is None:
+            raise
+        preference.joined = joined
+        db.session.commit()
+    return redirect(url_for("landing", _anchor="feature-waitlist"), 303)
+
+
 @app.route("/")
 def landing():
     # Newest guides straight from the registry, so the landing page keeps
     # showing fresh posts without a second list to keep in sync.
     return render_template("landing.html",
                            active_page="landing",
+                           feature_waitlist_joined=_feature_waitlist_joined(current_user),
                            article_path=blog_articles.article_path,
                            # Guides only: comparisons have their own /compare path
                            # and would otherwise take the newest slots here.
@@ -8733,7 +8780,10 @@ def desktop_auth_exchange():
 @app.route("/login/account", methods=["GET", "POST"])
 @limiter.limit("10 per minute;60 per hour", methods=["POST"])
 def login_account():
+    waitlist = request.values.get("waitlist") == "1"
     if current_user.is_authenticated:
+        if waitlist:
+            return redirect(url_for("landing", _anchor="feature-waitlist"))
         return redirect(_adult_home_url() if _is_adult_auth_request() else "/command-center")
     error = ("Sign in with your existing password before linking this Google account."
              if request.method == 'GET' and request.args.get('reason') == 'google_link_required' else None)
@@ -8769,7 +8819,7 @@ def login_account():
                     if _is_adult_auth_request():
                         return render_template("parent_auth.html", mode="login", error=error,
                                                recaptcha_required=True)
-                    return render_template("login_account.html", active_page="login",
+                    return render_template("login_account.html", waitlist=waitlist, active_page="login",
                                            error=error, recaptcha_required=True)
 
         # A locked account stops checking passwords at all. Checking first and
@@ -8784,7 +8834,7 @@ def login_account():
                          "password if you are not sure of it.")
                 if _is_adult_auth_request():
                     return render_template("parent_auth.html", mode="login", error=error)
-                return render_template("login_account.html", active_page="login", error=error)
+                return render_template("login_account.html", waitlist=waitlist, active_page="login", error=error)
 
         if not error:
             if user and user.password_hash and bcrypt.check_password_hash(user.password_hash, password):
@@ -8795,11 +8845,11 @@ def login_account():
                              "you'll be able to sign in.")
                     if _is_adult_auth_request():
                         return render_template("parent_auth.html", mode="login", error=error)
-                    return render_template("login_account.html", active_page="login", error=error)
+                    return render_template("login_account.html", waitlist=waitlist, active_page="login", error=error)
                 authentication = clear_failed_logins(user)
                 if not authentication:
                     template = "parent_auth.html" if _is_family_auth_request() else "login_account.html"
-                    return render_template(template, mode="login", active_page="login",
+                    return render_template(template, waitlist=waitlist, mode="login", active_page="login",
                         error="Your account changed while signing in. Please try again.")
                 # Session fixation: an attacker who can plant a session id
                 # before sign-in would otherwise still hold a valid one after.
@@ -8820,6 +8870,8 @@ def login_account():
                 finish_path = request.form.get('finish_task', '')
                 if re.fullmatch(r'/tasks/finish/[a-zA-Z0-9_.-]{1,512}', finish_path):
                     return redirect(finish_path)
+                if waitlist:
+                    return redirect(url_for("landing", _anchor="feature-waitlist"))
                 try:
                     acct = linked_accounts_repository().active(user.id)
                 except Exception:
@@ -8839,7 +8891,7 @@ def login_account():
     if _is_adult_auth_request():
         return render_template("parent_auth.html", mode="login", error=error,
                                recaptcha_required=bool(error))
-    return render_template("login_account.html", active_page="login",
+    return render_template("login_account.html", waitlist=waitlist, active_page="login",
                            error=error, recaptcha_required=bool(error),
                            finish_task=request.values.get('finish_task', ''))
 
@@ -10957,6 +11009,7 @@ def _account_delete_impl():
         ("user_identities", "DELETE FROM user_identities WHERE user_id = :uid"),
         ("api_keys", "DELETE FROM api_keys WHERE user_id = :uid"),
         ("desktop_pairs", "DELETE FROM desktop_pairs WHERE user_id = :uid"),
+        ("feature_waitlist_preferences", "DELETE FROM feature_waitlist_preferences WHERE user_id = :uid"),
         ("extension_tokens", "DELETE FROM extension_tokens WHERE user_id = :uid"),
         # Check-ins first: they reference the course rows.
         ("course_checkins", "DELETE FROM course_checkins WHERE user_id = :uid"),

@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
     ("source_path", "selector"),
     [
         ("Main_Project/templates/gradebook.html", r"\.gp-panel::before"),
-        ("static/css/ip-editorial.css", r"\.editorial-close"),
+        ("Main_Project/templates/landing.html", r"\.cta-outer \.cta-section"),
+        ("static/css/ip-home.css", r"\.site-landing \.cta-outer \.cta-section"),
         ("Main_Project/templates/deep_study.html", r"\.ds-call-shell"),
         ("Main_Project/templates/deep_study.html", r"\.ds-call-avatar"),
     ],

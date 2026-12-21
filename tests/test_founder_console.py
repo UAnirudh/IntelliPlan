@@ -106,12 +106,45 @@ def test_homepage_preview_only_serves_verified_owner_and_keeps_assets_private(cl
     denied()
 
 
-def test_public_homepage_shows_sample_workspace_without_private_preview(client):
+def test_public_homepage_shows_plani_and_priorities_without_private_preview(client):
     response = client.get("/")
     assert response.status_code == 200
-    assert b'data-workspace-demo' in response.data
+    assert b'Make time to study.' in response.data
+    assert b'class="preview-title"' in response.data
     assert b'href="/demo/planner"' in response.data
     assert b'Private preview' not in response.data
+
+
+def test_feature_waitlist_includes_existing_accounts_and_respects_toggles(client):
+    from datetime import timedelta
+
+    with App.app.app_context():
+        cutoff = App.FEATURE_WAITLIST_CUTOFF
+        users = []
+        for suffix, age in (("existing", -1), ("new", 1)):
+            user = App.User(email=f"waitlist-{suffix}@example.test", password_hash="test",
+                            birth_year=2000, created_at=cutoff + timedelta(seconds=age))
+            App.db.session.add(user)
+            users.append(user)
+        App.db.session.commit()
+        existing_id, new_id = (user.id for user in users)
+
+    def sign_in(user_id):
+        with client.session_transaction() as session:
+            session.update(_user_id=str(user_id), _fresh=True, session_epoch=0)
+
+    assert "waitlist=1" in client.post("/feature-waitlist", data={"action": "join"}).location
+    sign_in(existing_id)
+    assert "You’re on the waitlist" in client.get("/").get_data(as_text=True)
+    assert client.post("/feature-waitlist", data={"action": "leave"}).status_code == 303
+    assert "You’re on the waitlist" not in client.get("/").get_data(as_text=True)
+
+    sign_in(new_id)
+    assert "You’re on the waitlist" not in client.get("/").get_data(as_text=True)
+    for _ in range(2):
+        assert client.post("/feature-waitlist", data={"action": "join"}).status_code == 303
+    assert "You’re on the waitlist" in client.get("/").get_data(as_text=True)
+    assert client.post("/feature-waitlist", data={"action": "invalid"}).status_code == 400
 
 
 def test_feature_adoption_suppresses_small_counts_and_groups_unique_accounts():
