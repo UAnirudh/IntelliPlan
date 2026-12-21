@@ -106,10 +106,11 @@ def test_homepage_preview_only_serves_verified_owner_and_keeps_assets_private(cl
     denied()
 
 
-def test_public_homepage_shows_sample_workspace_without_private_preview(client):
+def test_public_homepage_shows_plani_and_priorities_without_private_preview(client):
     response = client.get("/")
     assert response.status_code == 200
-    assert b'data-workspace-demo' in response.data
+    assert b'Make time to study.' in response.data
+    assert b'class="preview-title"' in response.data
     assert b'href="/demo/planner"' in response.data
     assert b'Private preview' not in response.data
 
