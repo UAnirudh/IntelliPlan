@@ -669,6 +669,7 @@ def test_visual_math_tools_are_opt_in_links_and_respect_assessment_mode(client, 
         'https://www.desmos.com/calculator',
     )
     html = client.get('/tutor').get_data(as_text=True)
+    assert 'href="/math#desmos-graphs"' in html
     for url in math_urls:
         assert f'href="{url}" target="_blank" rel="noopener noreferrer"' in html
         assert f'src="{url}' not in html
@@ -680,6 +681,23 @@ def test_visual_math_tools_are_opt_in_links_and_respect_assessment_mode(client, 
     html = client.get('/tutor').get_data(as_text=True)
     assert 'Assessment protection is on' in html
     assert all(url not in html for url in math_urls)
+    assert 'href="/math#desmos-graphs"' not in html
+    assert 'id="desmos-graphs"' not in client.get('/math').get_data(as_text=True)
+
+
+def test_desmos_preview_loads_on_demand_and_is_scoped_to_math(client, monkeypatch):
+    monkeypatch.setenv("CSP_ENFORCE", "1")
+    response = client.get('/math')
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert 'id="desmos-graphs"' in html
+    assert 'src="https://www.desmos.com/' not in html
+    policy = response.headers['Content-Security-Policy']
+    frame_sources = next(directive.split() for directive in policy.split(';')
+                         if directive.strip().startswith('frame-src '))
+    desmos_source = 'https://www.desmos.com/calculator/'
+    assert desmos_source in frame_sources
+    assert desmos_source not in client.get('/tutor').headers['Content-Security-Policy']
 
 
 def test_tab_snapshot_requires_consent_and_policy_before_vision(client, monkeypatch):

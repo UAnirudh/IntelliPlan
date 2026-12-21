@@ -611,11 +611,12 @@ def add_cors_headers(response):
         )
     else:
         # Embeddable surface — Lotus + our own origin + local dev.
+        graph_frames = " https://www.desmos.com/calculator/" if path == "/math" else ""
         response.headers.pop("X-Frame-Options", None)
         csp_value = _common_csp + (
             "frame-src https://meet.jit.si https://challenges.cloudflare.com "
                 "https://www.google.com https://docs.google.com https://drive.google.com "
-                "https://recaptcha.google.com; "
+                f"https://recaptcha.google.com{graph_frames}; "
             "frame-ancestors 'self' https://lotus-72e3e.web.app "
             "https://intelliplan.tech http://localhost:5000"
         )
@@ -23712,7 +23713,10 @@ def math_page():
     if not feature_enabled("math"):
         return render_template("error.html", error_code=503, error_id="MATH-DISABLED",
                                message="Math Explainer is temporarily disabled."), 503
-    return render_template("math.html", active_page="math")
+    from intelliplan.learning import policy
+
+    return render_template("math.html", active_page="math",
+                           assessment_protection=policy.effective(current_user)["assessment_protection"])
 
 
 @app.route("/api/math/explain", methods=["POST"])
