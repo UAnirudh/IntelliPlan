@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const appSource = require('./smoke-source.cjs');
 const { app, BrowserWindow, globalShortcut, session } = require('electron');
 
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'plani-setup-smoke-'));
@@ -72,7 +73,7 @@ async function until(check, message) {
 server.listen(0, '127.0.0.1', async () => {
   const origin = 'http://127.0.0.1:' + server.address().port;
   process.env.IP_TARGET = origin;
-  require('../src/main');
+  require(path.join(appSource, 'main'));
   try {
     await app.whenReady();
     const setup = await until(() => BrowserWindow.getAllWindows().find(window =>

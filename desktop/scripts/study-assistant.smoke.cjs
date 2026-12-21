@@ -8,9 +8,10 @@ const { mkdirSync, mkdtempSync, readFileSync, writeFileSync } = require('node:fs
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const appSource = require('./smoke-source.cjs');
 const { app, BrowserWindow, Tray, ipcMain, nativeImage, nativeTheme, screen, session } = require('electron');
-const { makeStudyAssistant } = require('../src/study-assistant');
-const { makeReminderWorker } = require('../src/reminder-worker');
+const { makeStudyAssistant } = require(path.join(appSource, 'study-assistant'));
+const { makeReminderWorker } = require(path.join(appSource, 'reminder-worker'));
 
 app.setPath('userData', mkdtempSync(path.join(os.tmpdir(), 'intelliplan-assistant-smoke-')));
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
@@ -34,6 +35,7 @@ const limitedSession = process.argv.includes('--scheduled-materials-limited-only
 const deniedSession = limitedSession || process.argv.includes('--scheduled-materials-denied-only');
 const retrySession = deniedSession || process.argv.includes('--scheduled-materials-retry-only');
 const splitSession = process.argv.includes('--scheduled-materials-split-only');
+const chapterReview = process.argv.includes('--chapter-review');
 const numbered = process.argv.includes('--scheduled-materials-chapter-only');
 const courseQuiz = numbered || process.argv.includes('--scheduled-materials-course-quiz-only');
 const courseSession = courseQuiz || process.argv.includes('--scheduled-materials-course-only');
@@ -173,7 +175,7 @@ const server = http.createServer(async (req, res) => {
   if (req.url === '/api/active/scheduled-start' && req.method === 'POST') {
     if (verificationFailure) scheduledPosts++;
     if (studyOfferCandidate || process.argv.includes('--shared-clock-only') || process.argv.includes('--shared-panel-only')) return send(200, { started: false });
-    active = { id: 823, state: 'running', title: numbered ? 'Review chapter 4' : courseQuiz ? 'Review triangle area' : courseSession ? 'Prepare for the midterm' : 'Synthetic automatic session' + (splitSession ? ' (part 2 of 3)' : ''),
+    active = { id: 823, state: 'running', title: numbered || chapterReview ? 'Review chapter 4' : courseQuiz ? 'Review triangle area' : courseSession ? 'Prepare for the midterm' : 'Synthetic automatic session' + (splitSession ? ' (part 2 of 3)' : ''),
       active_seconds: process.argv.includes('--goal-reminder-only') ? 1490 : process.argv.includes('--goal-review-only') ? 1500 : process.argv.includes('--bar-clock-only') ? 750 : 0,
       planned_minutes: 25, due_date: splitSession ? '2026-12-18' : null,
       course: 'Synthetic Algebra' };
@@ -259,7 +261,10 @@ const server = http.createServer(async (req, res) => {
       { id: 'a'.repeat(32), title: 'Gravity', kind: 'concept' },
       { id: 'b'.repeat(32), title: 'Orbits', kind: 'topic' },
       ...(process.argv.includes('--goal-review-only') && !omitGoalMatch ? [
-        { id: 'd'.repeat(32), title: 'Algebra equations', kind: 'concept' },
+        ...(chapterReview ? [
+          { id: 'e'.repeat(32), title: '[Synthetic Algebra] Chapter 5 uses _____.', kind: 'practice', retry_due: true, days_until_review: 0 },
+          { id: 'd'.repeat(32), title: '[Synthetic Algebra] Ch. 04 uses _____.', kind: 'practice', retry_due: true, days_until_review: 0 },
+        ] : [{ id: 'd'.repeat(32), title: 'Algebra equations', kind: 'concept' }]),
       ] : []),
       ...(process.argv.includes('--focused-review-only') ? [
         { id: 'c'.repeat(32), title: 'Geometry · area of a triangle', kind: 'concept' },
@@ -2097,8 +2102,8 @@ async function main() {
 
     const title = await readText(panel, '#recall-title');
     const count = await readText(panel, '#recall-count');
-    assert.equal(title, 'Algebra equations');
-    assert.equal(count, '0 of 1 recalled');
+    assert.equal(title, chapterReview ? '[Synthetic Algebra] Ch. 04 uses _____.' : 'Algebra equations');
+    assert.equal(count, chapterReview ? '0 of 1 recalled · Retry due' : '0 of 1 recalled');
 
     await click(panel, '#recall-reveal');
     await until(() => shownControl(panel, 'recall-actions'), 'recall-actions');
@@ -3800,7 +3805,7 @@ async function main() {
 
   const shown = [];
   const worker = makeReminderWorker({ BrowserWindow, origin: () => origin,
-    userAgent: () => 'IntelliPlanSyntheticDesktopTest', preloadPath: path.resolve(__dirname, '../src/reminder-preload.js') });
+    userAgent: () => 'IntelliPlanSyntheticDesktopTest', preloadPath: path.resolve(appSource, 'reminder-preload.js') });
   ipcMain.handle('app:reminder-worker-ready', event => worker.markReady(event.sender));
   ipcMain.handle('notify', (_event, payload) => { shown.push(payload); return true; });
   worker.start();
@@ -3874,7 +3879,7 @@ async function main() {
   const fixture = new BrowserWindow({
     width: 480, height: 280, x: 64, y: 64, show: true,
     webPreferences: { sandbox: true, contextIsolation: true,
-      preload: path.resolve(__dirname, '../src/study-assistant-preload.js') },
+      preload: path.resolve(appSource, 'study-assistant-preload.js') },
   });
   await fixture.loadURL(origin + '/synthetic-source');
   assert.equal((await script(fixture, 'window.studyAssistant.plan()')).error,

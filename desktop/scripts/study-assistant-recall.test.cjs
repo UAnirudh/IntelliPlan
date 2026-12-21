@@ -505,3 +505,45 @@ test('note review remains unlimited and no-hint rounds stop on the first miss', 
   assert.equal(final.remaining, 0);
   assert.equal(final.unresolved, 1);
 });
+
+test('relatedNotes does not read bodies using throwing getter', () => {
+  const items = [
+    {
+      id: 1,
+      title: 'Chapter 4 notes',
+      get text() { throw new Error('Should not access answers'); }
+    }
+  ];
+  const plan = { kind: 'running', title: 'Study Chapter 4', course: 'Biology' };
+
+  assert.strictEqual(relatedNotes(items, plan).length, 0);
+});
+
+test('goalReview returns retryDue:true for Chapter 4 before non-retry due matching card', () => {
+  const items = [
+    {
+      id: 1,
+      kind: 'practice',
+      title: '[Biology] Ch. 04 uses _____.',
+      daysUntilReview: 0,
+      retryDue: true
+    },
+    {
+      id: 2,
+      kind: 'practice',
+      title: '[Biology] Ch. 04 uses _____.',
+      daysUntilReview: 0,
+      retryDue: false
+    }
+  ];
+  const plan = { kind: 'running', title: 'Study Chapter 4', course: 'Biology' };
+
+  items.reverse();
+  items.unshift({ ...items[0], title: '[Biology] General _____.' });
+  items.push({ ...items[2], title: '[Chemistry] Chapter 4 uses _____.' },
+    { ...items[2], title: '[Biology] Chapter 5 uses _____.' },
+    { ...items[1], title: '[Biology] Chapter 4 future _____.', daysUntilReview: 2 });
+  const results = goalReview(items, plan);
+  assert.deepEqual(results, [items[2], items[1], items[0]]);
+  assert.strictEqual(results[0].retryDue, true);
+});

@@ -6,31 +6,46 @@ function mayRefreshDueCount(checkedAt, now) {
   return Math.floor(now / 86_400_000) !== Math.floor(checkedAt / 86_400_000);
 }
 
+const reviewUnits = typeof module === 'object'
+  ? require('./study-assistant-matches.js')
+  : { canvasUnits, compareCanvasUnits };
+
 // Rank locally after the student opens review. Never inspect note bodies.
 function relatedNotes(items, plan) {
   if (!['next', 'running', 'paused'].includes(plan?.kind) || plan.error || plan.signIn) return [];
   const normalize = s => (s || '').normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
   const ignore = new Set(('and are for from has the this that with you your how why what when who where ' +
     'was will into about notes note study review assignment exam quiz homework practice unit module ' +
-    'lesson chapter test class course task project problem problems exercises worksheet work final ' +
+    'lesson chapter section lab test class course task project problem problems exercises worksheet work final ' +
     'prep prepare introduction reading write complete finish').split(' '));
   const tokenize = s => new Set((normalize(s).match(/[\p{L}\p{M}\p{N}]+/gu) || [])
     .filter(word => word.length >= 3 && /\p{L}/u.test(word) && !ignore.has(word)));
   const planTitleTokens = tokenize(plan.title);
   const planCourseTokens = tokenize(plan.course);
-  const course = normalize(plan.course);
+  const planCourse = normalize(plan.course);
+  const planTitleNormalized = normalize(plan.title);
+
+  const planUnits = reviewUnits.canvasUnits(plan.title);
+  const baseBoost = planTitleTokens.size * 2 + planCourseTokens.size + 1;
   const score = item => {
-    // A labelled card belongs to one class, even when two classes share a subject.
-    const label = item.kind === 'practice' && item.title.includes('_____') &&
+    const labelMatch = item.kind === 'practice' && item.title.includes('_____') &&
       item.title.match(/^\[([^\]]+)\] /u);
-    if (label && course && normalize(label[1]) !== course) return 0;
-    let weight = label && course ? planTitleTokens.size * 2 + planCourseTokens.size + 1 : 0;
-    const title = label ? item.title.slice(label[0].length) : item.title;
-    for (const token of tokenize(title)) {
+
+    const label = labelMatch ? labelMatch[1] : null;
+    const itemTitle = label ? item.title.slice(labelMatch[0].length) : item.title;
+    if (label && planCourse && normalize(label) !== planCourse) return 0;
+    const unitCheck = reviewUnits.compareCanvasUnits(planUnits, reviewUnits.canvasUnits(itemTitle));
+    if (unitCheck.conflict) return 0;
+
+    let weight = label && planCourse ? baseBoost : 0;
+    for (const token of tokenize(itemTitle)) {
       if (planTitleTokens.has(token)) weight += 2;
       else if (planCourseTokens.has(token)) weight++;
     }
-    return weight && normalize(item.title) === normalize(plan.title) ? Infinity : weight;
+    // A chapter number by itself cannot identify a class.
+    if (!weight) return 0;
+    if (normalize(item.title) === planTitleNormalized) return Infinity;
+    return weight + unitCheck.count * baseBoost * 2;
   };
   return items.map(item => ({ item, weight: score(item) }))
     .filter(row => row.weight > 0)

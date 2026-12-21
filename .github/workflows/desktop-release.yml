@@ -48,12 +48,24 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Test desktop logic
+        run: npm test
+
+      - uses: actions/setup-python@v5
+        if: matrix.platform == 'win'
+        with:
+          python-version: '3.12'
+
+      - name: Install request guard dependency for synthetic sessions
+        if: matrix.platform == 'win'
+        run: python -m pip install "flask>=2.3,<4"
 
       # rpm needs rpmbuild present, which the Ubuntu runner does not ship.
       - name: Install Linux packaging tools
@@ -152,7 +164,8 @@ jobs:
       #
       # So the build no longer trusts the installer's exit code. It runs the
       # thing and looks for the executable.
-      - name: Smoke-test the Windows installer
+      - name: Smoke-test the Windows installer and packaged overlay
+        timeout-minutes: 12
         if: matrix.platform == 'win'
         shell: pwsh
         run: |
@@ -164,7 +177,7 @@ jobs:
           Remove-Item $target -Recurse -Force -ErrorAction SilentlyContinue
           # /D must be last and unquoted — that is NSIS's rule, not ours.
           $proc = Start-Process $installer.FullName -ArgumentList '/S', "/D=$target" -PassThru -Wait
-          Write-Host "installer exit code: $($proc.ExitCode)"
+          if ($proc.ExitCode -ne 0) { throw "Installer exited with $($proc.ExitCode)" }
 
           $exe = Join-Path $target 'IntelliPlan.exe'
           $dlls = @(Get-ChildItem $target -Filter *.dll -File -ErrorAction SilentlyContinue).Count
@@ -177,6 +190,10 @@ jobs:
           if ($dlls -lt 1) {
             throw "Installer wrote no DLLs. The package is incomplete - do not publish it."
           }
+          node scripts/verify-package.cjs (Join-Path $target 'resources/app.asar')
+          if ($LASTEXITCODE -ne 0) { throw 'Installed desktop package verification failed.' }
+          node scripts/release-smoke.cjs (Join-Path $target 'resources/app.asar')
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged overlay smoke tests failed.' }
           Write-Host 'Installer smoke test passed.'
 
       - name: Collect installers
@@ -206,7 +223,7 @@ jobs:
     # throw away two working installers. Publish what built; the download
     # page only lists assets that exist, so a missing platform is simply
     # absent rather than a dead link.
-    if: always() && startsWith(github.ref, 'refs/tags/desktop-v')
+    if: always() && !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
