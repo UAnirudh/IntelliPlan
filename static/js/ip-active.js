@@ -430,8 +430,22 @@
     if (cta) cta.hidden = !offerScheduleLink;
   }
 
+  function adhocMinutes() {
+    var duration = $('ipaAdhocDuration').value;
+    return Number(duration === 'custom' ? $('ipaAdhocCustomMinutes').value : duration);
+  }
+
   function adhocUpdateLabel() {
-    $('ipaAdhocStart').textContent = 'Start ' + $('ipaAdhocDuration').value + '-minute session';
+    var usingCustom = $('ipaAdhocDuration').value === 'custom';
+    var custom = $('ipaAdhocCustom');
+    if (custom) {
+      custom.hidden = !usingCustom;
+      $('ipaAdhocCustomMinutes').disabled = !usingCustom;
+    }
+    var minutes = adhocMinutes();
+    $('ipaAdhocStart').textContent = Number.isInteger(minutes) && minutes >= 1 && minutes <= 300
+      ? 'Start ' + minutes + '-minute session'
+      : 'Start session';
   }
 
   function adhocError(message) {
@@ -455,9 +469,13 @@
   function adhocStart() {
     var start = $('ipaAdhocStart');
     if (start.disabled) return;
+    var minutes = adhocMinutes();
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 300) {
+      adhocError('Choose a whole number of minutes from 1 to 300.');
+      return;
+    }
     if ($('ipaAssignmentSelect')) $('ipaAssignmentSelect').disabled = true;
     var title = $('ipaAdhocTitle').value.trim() || 'Focus session';
-    var minutes = Number($('ipaAdhocDuration').value);
     start.disabled = true;
     start.textContent = 'Starting…';
     adhocError('');

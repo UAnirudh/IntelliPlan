@@ -1790,6 +1790,13 @@ loadSchedulerAssignments().then(loaded => {
 
 /* ────────── TAB BAR ────────── */
 function switchTab(name) {
+  if (_currentTab === 'calendar' && name !== 'calendar') {
+    const url = new URL(location.href);
+    if (url.searchParams.get('view') === 'calendar') {
+      ['view', 'date', 'period'].forEach(key => url.searchParams.delete(key));
+      history.replaceState(history.state, '', url);
+    }
+  }
   _currentTab = name;
   document.querySelectorAll('.sched-tab').forEach(b => {
     const on = b.dataset.tab === name;

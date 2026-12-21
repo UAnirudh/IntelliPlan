@@ -587,6 +587,19 @@ def run_width(browser, width):
         page.locator('#placeStudyCancel').click()
         checks.append('An interrupted placement reports an unconfirmed save')
         capture('submission-undo-restored')
+        page.goto('https://scheduler.test/scheduler?view=calendar&period=week&date=2026-11-03',
+                  wait_until='domcontentloaded')
+        expect(page.locator('[data-agenda-view="week"]')).to_have_attribute('aria-pressed', 'true')
+        expect(page.locator('#agendaDate')).to_have_value('2026-11-03')
+        page.get_by_role('button', name='Day', exact=True).click()
+        expect(page.locator('[data-agenda-view="day"]')).to_have_attribute('aria-pressed', 'true')
+        assert parse_qs(urlsplit(page.url).query) == {
+            'view': ['calendar'], 'period': ['day'], 'date': ['2026-11-03'],
+        }
+        page.locator('#tab-creator').click()
+        assert 'view' not in parse_qs(urlsplit(page.url).query)
+        checks.append('The calendar URL restores the selected date and period')
+
         return {'width': width, 'passed': True, 'checks': checks,
                 'export_posts': len(exports),
                 'browser_errors': errors, 'horizontal_overflow': False}
