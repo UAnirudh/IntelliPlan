@@ -103,6 +103,22 @@
       <p class="plani-home-subtitle">Plani fits schoolwork around your week.</p>
       <a href="{{ '/command-center' if current_user.is_authenticated else '/login' }}" class="ip-action ip-action--primary plani-home-button">Plan with Plani <span class="ip-arrow" aria-hidden="true"></span></a>
       <p class="plani-home-count" id="planiHomeCount" hidden><strong></strong> <span>IntelliPlan accounts</span></p>
+      <aside id="feature-waitlist" class="home-waitlist" aria-labelledby="home-waitlist-title">
+        <h2 id="home-waitlist-title">Feature coming soon</h2>
+        <p>A new way to study. Details soon.</p>
+        {% if current_user.is_authenticated %}
+        <form action="{{ url_for('feature_waitlist') }}" method="post">
+          {% if feature_waitlist_joined %}
+          <span role="status">You’re on the waitlist</span>
+          <button type="submit" name="action" value="leave">Leave</button>
+          {% else %}
+          <button class="ip-action" type="submit" name="action" value="join">Join the waitlist</button>
+          {% endif %}
+        </form>
+        {% else %}
+        <a class="ip-action" href="{{ url_for('login_account', waitlist='1') }}">Join the waitlist</a>
+        {% endif %}
+      </aside>
     </div>
   </div>
 </section>
@@ -110,7 +126,7 @@
 <section class="plani-week-preview" aria-labelledby="plani-week-title">
   <div class="plani-week-copy">
     <h2 id="plani-week-title" class="plani-heading">{{ plani_avatar(52, 'plani-workspace-portrait') }}<span>Try the free AI study planner</span></h2>
-    <p>Build a weekly study schedule with sample assignments. See what fits around classes and commitments, and what still needs time. Try it without an account.</p>
+    <p>See what fits around your classes and commitments. No account needed.</p>
     <div class="plani-week-actions">
       <a class="ip-action" href="/demo/planner">Try a sample plan <span class="ip-arrow" aria-hidden="true"></span></a>
       <a class="landing-install-link" href="/install">Install IntelliPlan</a>
@@ -188,9 +204,6 @@
   <div class="section-heading">
     <span class="section-kicker" data-reveal>What it does</span>
     <h2 class="section-title" data-reveal>From assignments to a plan</h2>
-    <p class="section-subtitle">
-      The goal is simple: reduce the time you spend figuring out what to do and increase the time you spend actually doing it.
-    </p>
   </div>
 
   {# Reveal per card rather than as one block, so the three steps arrive in
@@ -200,17 +213,17 @@
     <div class="step-card" data-ipm-reveal="up" data-lift>
       <div class="step-num">1</div>
       <h3>Import assignments</h3>
-      <p>Connect one supported school portal, then review the imported assignments and due dates. You can also add tasks manually.</p>
+      <p>Connect your school portal or add tasks yourself.</p>
     </div>
     <div class="step-card" data-ipm-reveal="up" data-lift>
       <div class="step-num">2</div>
       <h3>Prioritize automatically</h3>
-      <p>Rank tasks by due date, difficulty, points, and the time you have available.</p>
+      <p>See what needs your attention first.</p>
     </div>
     <div class="step-card" data-ipm-reveal="up" data-lift>
       <div class="step-num">3</div>
       <h3>Follow the plan</h3>
-      <p>Set your available study time and review the suggested sessions. Time estimates are a starting point: adjust the plan to fit your week.</p>
+      <p>Set your study hours and review the suggested sessions.</p>
     </div>
   </div>
 
@@ -220,7 +233,7 @@
       <div>
         <h3 class="demo-title">See IntelliPlan in Action</h3>
         <p class="demo-subtitle">
-          Watch how IntelliPlan automatically prioritizes assignments, builds schedules, and helps students stay ahead, no manual organizing required.
+          Try the planner with a week of sample assignments.
         </p>
       </div>
     </div>
@@ -424,34 +437,7 @@
   </style>
 </section>
 
-<section class="section-block">
-  <div class="section-heading">
-    <span class="section-kicker" data-reveal>Why this beats manual planning</span>
-    <h2 class="section-title" data-reveal>Manual planning wastes time before the work even starts.</h2>
-  </div>
 
-  <div class="comparison-wrap">
-    <div class="comparison-card comparison-bad">
-      <div class="comparison-label">Manual planning</div>
-      <ul class="comparison-list">
-        <li>Decide priorities yourself</li>
-        <li>Forget assignments buried in different portals</li>
-        <li>Rebuild your schedule when everything changes</li>
-        <li>Guess how long each task will take</li>
-      </ul>
-    </div>
-
-    <div class="comparison-card comparison-good">
-      <div class="comparison-label">IntelliPlan</div>
-      <ul class="comparison-list">
-        <li>Automatically ranks tasks for you</li>
-        <li>Keeps assignments in one place</li>
-        <li>Adjusts your plan as deadlines shift</li>
-        <li>Helps you spend time on actual studying</li>
-      </ul>
-    </div>
-  </div>
-</section>
 
 <section class="section-block">
   <div class="section-heading">
@@ -495,7 +481,7 @@
 <section class="reviews-section" aria-label="Student testimonials">
   <div class="reviews-header">
     <span class="section-kicker" data-reveal>Student testimonials</span>
-    <h2 class="section-title" data-reveal style="margin-top:0.5rem;">What students say after a month of using it.</h2>
+    <h2 class="section-title" data-reveal style="margin-top:0.5rem;">What students say</h2>
   </div>
 
   <!-- Vertical grid replaces the old auto-scrolling horizontal carousel.
@@ -653,7 +639,7 @@
        previous version duplicated the array to fake a seamless marquee,
        which is now unnecessary. */
     var fragment = document.createDocumentFragment();
-    testimonials.forEach(function(r) { fragment.appendChild(buildCard(r)); });
+    testimonials.slice(0, 3).forEach(function(r) { fragment.appendChild(buildCard(r)); });
     track.appendChild(fragment);
 
   }
@@ -730,7 +716,7 @@
 
 <section class="cta-section">
   <h2 class="cta-title">Ready to stop winging it?</h2>
-  <p class="cta-subtitle">Join students who use IntelliPlan to stay ahead, cut study stress, and plan your week in minutes. Free to start, no extra hurdles.</p>
+  <p class="cta-subtitle">Build your first study plan for free.</p>
   <div class="cta-actions">
     <a href="{{ '/command-center' if current_user.is_authenticated else '/login' }}" class="btn-primary cta-btn u-sheen">Plan with Plani</a>
   </div>
