@@ -1128,7 +1128,8 @@ function updateThemeColor() {
   try {
     const meta = document.getElementById('metaThemeColor');
     if (!meta) return;
-    const bg = getComputedStyle(html).getPropertyValue('--bg').trim();
+    const surface = document.body?.classList.contains('site-landing') ? document.body : html;
+    const bg = getComputedStyle(surface).getPropertyValue('--bg').trim();
     if (bg) meta.setAttribute('content', bg);
   } catch (e) {}
 }

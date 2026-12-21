@@ -102,7 +102,7 @@
       <h1 class="plani-home-title" id="plani-home-title">Make time to study.</h1>
       <p class="plani-home-subtitle">Plani fits schoolwork around your week.</p>
       <a href="{{ '/command-center' if current_user.is_authenticated else '/login' }}" class="ip-action ip-action--primary plani-home-button">Plan with Plani <span class="ip-arrow" aria-hidden="true"></span></a>
-      <p class="plani-home-count" id="planiHomeCount" hidden><strong></strong> <span></span></p>
+      <p class="plani-home-count" id="planiHomeCount" hidden><strong></strong> <span>IntelliPlan accounts</span></p>
     </div>
   </div>
 </section>
@@ -1395,35 +1395,6 @@
 </style>
 
 <script>
-  // ── Animated count-up ────────────────────────────────────────
-  function animateCount(el, target, suffix) {
-    if (!el) return;
-    // The final value is written up front and again when the run ends. Every
-    // intermediate frame is a rounded-down fraction of the target, so an
-    // animation that stops early -- a hidden tab freezing rAF, reduced-motion
-    // preferences, a slow frame past the deadline -- used to leave the strip
-    // parked on whatever fraction it had reached and never correct itself.
-    // That is how a real count of 194 could sit on screen reading 185.
-    const settle = function () { el.textContent = target.toLocaleString() + suffix; };
-    if (document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      settle();
-      return;
-    }
-    const duration = 1400;
-    const start = performance.now();
-    function step(now) {
-      const progress = Math.min((now - start) / duration, 1);
-      if (progress >= 1) { settle(); return; }
-      // Ease-out cubic
-      const eased = 1 - Math.pow(1 - progress, 3);
-      el.textContent = Math.floor(eased * target).toLocaleString() + suffix;
-      requestAnimationFrame(step);
-    }
-    requestAnimationFrame(step);
-    // Backstop for the frame that never arrives.
-    setTimeout(settle, duration + 250);
-  }
-
   // ── Fetch live stats from Flask backend ──────────────────────
   // Every figure here is a row count from the database. A stat that has no
   // number yet is removed from the strip rather than shown as a zero or
@@ -1440,7 +1411,7 @@
       return false;
     }
     if (item) item.hidden = false;
-    animateCount(el, value, suffix);
+    el.textContent = new Intl.NumberFormat().format(value) + suffix;
     return true;
   }
 
@@ -1448,11 +1419,12 @@
     var shown = 0;
     var accounts = document.getElementById('planiHomeCount');
     var count = data.students;
-    accounts.hidden = !Number.isSafeInteger(count) || count < 0;
-    if (!accounts.hidden) {
-      accounts.querySelector('strong').textContent = count.toLocaleString();
-      accounts.querySelector('span').textContent = count === 1 ? 'account' : 'accounts';
+    const hasAccountCount = Number.isSafeInteger(count) && count > 0;
+    if (hasAccountCount) {
+      accounts.querySelector('strong').textContent = new Intl.NumberFormat().format(count);
+      accounts.querySelector('span').textContent = count === 1 ? 'IntelliPlan account' : 'IntelliPlan accounts';
     }
+    accounts.hidden = !hasAccountCount;
     shown += showStat(document.getElementById('statIntegrations'), data.integrations_supported, '+');
     shown += showStat(document.getElementById('statHours'),       data.hours_saved,         'h');
     shown += showStat(document.getElementById('statSessions'),    data.study_sessions,      '+');
@@ -1476,7 +1448,7 @@
         return r.json();
       })
       .then(renderStats)
-      .catch(function() { renderStats({}); })
+      .catch(function() { /* Preserve the last successful read. */ })
       .finally(function() {
         statsLoadedAt = Date.now();
         statsPending = false;

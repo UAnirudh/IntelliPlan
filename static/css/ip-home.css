@@ -57,6 +57,24 @@
 
 .site-landing :is(.plani-home-title, .cta-title) { color: var(--text-primary); }
 .site-landing .plani-home-stage { min-height: min(76svh, 760px); }
+.site-landing .plani-home-count {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  column-gap: .45rem;
+  row-gap: .15rem;
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: .875rem;
+  font-weight: 550;
+}
+.site-landing .plani-home-count strong {
+  margin: 0;
+  color: var(--accent);
+  font-size: 1.45rem;
+  font-weight: 700;
+}
 .site-landing .plani-home-art::before { inset-inline: -12%; }
 .site-landing .plani-home-art::after { animation: none; }
 .site-landing .plani-home-portrait { filter: drop-shadow(0 16px 22px var(--home-shadow)); }
