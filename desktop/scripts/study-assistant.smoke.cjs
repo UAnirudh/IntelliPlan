@@ -1038,12 +1038,23 @@ async function main() {
     return;
   }
   if (process.argv.includes('--skill-panel-only')) {
+    const mixed = process.argv.includes('--mixed-round');
     reviewRecords[studyOfferScope] = [{ level: 6, stage: 0, due: 1 }];
+    if (mixed) {
+      reviewRecords[studyOfferScope].push({level: 2, stage: 3, due: 2}, {level: 1, stage: 0, due: 3});
+      assistant.setBar(true);
+    }
     assistant.toggle();
     const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
     await until(() => shownControl(panel, 'skill-launch'), 'ready');
     await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     await captureForReview(panel, 'skill-launch.png');
+    if (mixed) {
+      assistant.dismiss();
+      await until(() => shownControl(panel, 'expand'), 'collapsed bar');
+      assistant.toggle();
+      await until(() => shownControl(panel, 'skill-launch'), 'due reviews after reopening');
+    }
     await click(panel, '#skill-launch');
     await until(() => script(panel, 'document.getElementById("skill-dialog").open'), 'practice');
     await panel.webContents.insertText('999');
@@ -1122,6 +1133,20 @@ async function main() {
     assert.equal(reviewRecords[studyOfferScope][0].stage, 0);
     await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     await captureForReview(panel, 'skill-solved.png');
+    if (mixed) {
+      assert.match(await readText(panel, '#skill-next'), /review addition/);
+      await click(panel, '#skill-next');
+      await until(async () => (await readText(panel, '#skill-progress')) === 'Skill 2 of 3', 'round advanced');
+      assert.equal(await readText(panel, '#skill-heading'), 'Review addition');
+      assert.equal(reviewRecords[studyOfferScope].find(row => row.level === 6).stage, 1);
+      assert.equal(await script(panel, 'document.getElementById("skill-input").value'), '');
+      await click(panel, '#skill-close');
+      assert.equal(reviewRecords[studyOfferScope].find(row => row.level === 1).stage, 0);
+      assistant.suspend();
+      tray.destroy();
+      console.log('PASS mixed review and panel reopen');
+      return;
+    }
     await click(panel, '#skill-save');
     await until(() => reviewRecords[studyOfferScope][0].stage === 1, 'saved');
     await until(() => script(panel, 'document.getElementById("skill-launch").hidden'), 'hidden');

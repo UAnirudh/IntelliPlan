@@ -15,6 +15,7 @@
   <script src="study-assistant-voice.js" defer></script>
   <script src="screen-retry.js" defer></script>
   <script src="review-entry.js" defer></script>
+  <script src="study-skill-round.js" defer></script>
   <script src="study-skill-review.js" defer></script>
   <script src="study-assistant-renderer.js" defer></script>
 </head>
@@ -406,6 +407,7 @@
       <h2 id="skill-heading">Skill review</h2>
       <button type="button" id="skill-close" class="quiet">Close</button>
     </div>
+    <small id="skill-progress" aria-live="polite"></small>
     <p id="skill-equation"></p>
     <form id="skill-form">
       <input id="skill-input" aria-label="Value of x" aria-describedby="skill-equation skill-feedback"
@@ -415,6 +417,7 @@
       <button type="button" id="skill-save" hidden>Schedule review</button>
       <button type="button" id="skill-again" hidden>Save &amp; retry</button>
     </form>
+    <button type="button" id="skill-next" hidden>Save and continue</button>
     <p id="skill-feedback" role="status"></p>
   </dialog>
   <dialog id="recall" aria-labelledby="recall-heading">

@@ -219,7 +219,7 @@ function makeStudyAssistant({
     cancelSharedClock();
     state.lifecycle?.abort();
     const lifecycle = new AbortController();
-    Object.assign(state, { mode, displayId, lifecycle, offerTarget, layout: 'compact', beforeCrop: null, audioUntil: 0, answerPending: false,
+    Object.assign(state, { mode, displayId, lifecycle, skillState: null, offerTarget, layout: 'compact', beforeCrop: null, audioUntil: 0, answerPending: false,
       voicePending: false, conversationId: null, stepToken: null, startOffer: null, agendaRequest: null, agendaToday: null,
       agendaReviews: new Map(), calendarIntervals: new Map(), reviewedOffer: null, sources: [],
       selectedSource: null, screenUntil: 0, assignmentLoading: false,

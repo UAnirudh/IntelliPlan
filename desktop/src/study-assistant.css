@@ -82,7 +82,7 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
   background: var(--tint);
   color: var(--active);
 }
-.app-mark { background: #191a1e; color: #79f5d4; border-radius: 50%; width: 28px; height: 28px; }
+.app-mark { background: #151c32; color: #a4baff; border-radius: 50%; width: 28px; height: 28px; }
 .app-mark svg { width: 18px; height: 18px; stroke-width: 2.6; }
 .titlebar p { font-size: 1.16rem; letter-spacing: -.035em; }
 #open-monitoring { padding: 6px; color: var(--muted); }
@@ -911,3 +911,35 @@ body:not(.cropping) #tutor-panel:has(#comparison:not([hidden])) #snapshot { max-
   text-align: left;
   border-radius: 12px;
 }
+
+#skill-progress:not(:empty) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+#skill-progress span { height: 4px; border-radius: 4px; background: var(--line); flex: 1; }
+#skill-progress span:first-child { margin-left: 9px; }
+#skill-progress .complete { background: var(--accent); }
+#skill-progress .current { background: var(--accent); opacity: .5; }
+#skill-dialog:has(#skill-next:not([hidden])) #skill-save {
+  background: var(--inset);
+  color: var(--ink);
+  border: 1px solid var(--border);
+}
+#skill-dialog:has(#skill-again[hidden]) #skill-next {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+#skill-next {
+  justify-content: center;
+  width: 100%;
+  padding: 9px 12px;
+  margin-top: 10px;
+  border-radius: 9px;
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: 600;
+}
+#skill-next:hover { background: var(--accent); color: var(--on-accent); }
