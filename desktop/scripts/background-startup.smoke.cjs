@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const appSource = require('./smoke-source.cjs');
 const { app, BrowserWindow, globalShortcut, session } = require('electron');
 
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'intelliplan-background-smoke-'));
@@ -49,7 +50,7 @@ async function until(fn, message) {
 server.listen(0, '127.0.0.1', async () => {
   const origin = `http://127.0.0.1:${server.address().port}`;
   process.env.IP_TARGET = origin;
-  require('../src/main.js');
+  require(path.join(appSource, 'main.js'));
   try {
     await app.whenReady();
     await session.defaultSession.cookies.set({ url: origin, name: 'synthetic_session', value: 'present' });

@@ -1,9 +1,10 @@
 const { app, session, safeStorage } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const appSource = require('./smoke-source.cjs');
 const os = require('os');
 const assert = require('node:assert/strict');
-const { createBrowserPair } = require('../src/browser-pair');
+const { createBrowserPair } = require(path.join(appSource, 'browser-pair'));
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pair-test-'));
 app.setPath('userData', tmpDir);

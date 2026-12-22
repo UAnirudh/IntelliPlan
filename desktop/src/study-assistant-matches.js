@@ -252,4 +252,4 @@ function groupCanvasAssignments(assignments, sessionView, today) {
   return { matches, others, courseChoices, match, part: match ? part : '', byDate: Boolean(match && candidates.length > 1), choices };
 }
 
-if (typeof module === 'object') module.exports = { groupCanvasAssignments, canvasCourseChoices };
+if (typeof module === 'object') module.exports = { groupCanvasAssignments, canvasCourseChoices, canvasUnits, compareCanvasUnits };

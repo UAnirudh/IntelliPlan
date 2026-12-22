@@ -479,7 +479,7 @@ body {
    be declared there and gated on consent first. #}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace_polish.css') }}?v={{ asset_v }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/site-material.css') }}?v={{ asset_v }}">
-  {% if active_page == "landing" %}<link rel="stylesheet" href="{{ url_for('static', filename='css/ip-editorial.css') }}?v={{ asset_v }}">{% endif %}
+  {% if active_page == "landing" %}<link rel="stylesheet" href="{{ url_for('static', filename='css/ip-home.css') }}?v={{ asset_v }}">{% endif %}
 </head>
 
 {# Active uses the same desktop sidebar as the rest of the workspace. Keeping
@@ -1128,7 +1128,8 @@ function updateThemeColor() {
   try {
     const meta = document.getElementById('metaThemeColor');
     if (!meta) return;
-    const bg = getComputedStyle(html).getPropertyValue('--bg').trim();
+    const surface = document.body?.classList.contains('site-landing') ? document.body : html;
+    const bg = getComputedStyle(surface).getPropertyValue('--bg').trim();
     if (bg) meta.setAttribute('content', bg);
   } catch (e) {}
 }

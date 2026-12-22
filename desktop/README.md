@@ -154,7 +154,10 @@ choose the action. A private writing prompt is available if no cards match.
 Neither action starts a timer or sends a tutor message.
 
 At the goal, open the bar and choose **Quick review** to recall up to three matching
-Learning notes. Due retries come first, followed by other due cards and
+Learning notes. Chapter, unit, module, lesson, section and lab numbers in
+note titles help narrow the review. A different chapter is excluded even
+when a card is due. A number alone cannot establish the course. Due retries
+come first, followed by other due cards and
 unscheduled cards. Future cards wait for their review date. When no cards
 are available, write a short explanation from memory. This answer stays
 in the window and clears when you close the review.
@@ -600,6 +603,27 @@ Each platform's installers must be built on that platform (or in CI with
 the matching runner) — electron-builder cannot produce a signed macOS build
 from Windows.
 
+## Checking an overlay build
+
+Use Node 24 and Python with Flask on the PATH. The Electron tests use
+temporary profiles, synthetic study data and the repository's request guard.
+From the desktop directory on Windows, run these checks.
+
+```powershell
+npm ci
+npm test
+npm run test:release
+npm run verify:package -- dist/win-unpacked/resources/app.asar
+npm run test:release -- dist/win-unpacked/resources/app.asar
+```
+
+The last two commands require a build. The verifier compares source bytes,
+the tray icon, the entry point, version and updater dependencies. The smoke
+runner loads the selected archive in the test Electron runtime. It checks
+setup, background reminders, browser pairing, guided practice, scheduled
+materials, review and rescheduling. The Windows release job also installs
+the NSIS package on its disposable runner before checking the archive.
+
 ## Publishing a release
 
 Tag it. `.github/workflows/desktop-release.yml` builds all three platforms
@@ -607,9 +631,11 @@ on their own runners and attaches the installers to a GitHub Release.
 
 ```bash
 npm version patch --no-git-tag-version   # bump desktop/package.json
-git commit -am "chore(desktop): 1.0.2"
-git tag -a desktop-v1.0.2 -m "IntelliPlan desktop 1.0.2"
-git push origin main desktop-v1.0.2
+version=$(node -p "require('./package.json').version")
+git add package.json package-lock.json
+git commit -m "chore(desktop): $version"
+git tag -a "desktop-v$version" -m "IntelliPlan desktop $version"
+git push origin main "desktop-v$version"
 ```
 
 The tag prefix matters: `desktop_releases.py` only considers tags starting

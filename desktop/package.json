@@ -9,6 +9,8 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test scripts/*.test.cjs",
+    "test:release": "node scripts/release-smoke.cjs",
+    "verify:package": "node scripts/verify-package.cjs",
     "test:assistant": "electron scripts/study-assistant.smoke.cjs",
     "dev": "cross-env IP_TARGET=http://127.0.0.1:3000 electron .",
     "pack": "electron-builder --dir",

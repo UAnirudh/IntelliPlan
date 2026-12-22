@@ -1,0 +1,148 @@
+/* The original Plani landing layout with the current homepage palette. */
+:root .site-landing {
+  --home-hue: 227;
+  --home-shadow: hsl(var(--home-hue) 40% 22% / .13);
+  --home-preview: hsl(var(--home-hue) 26% 97%);
+}
+
+:root[data-theme="dark"] .site-landing {
+  --home-shadow: hsl(var(--home-hue) 55% 5% / .56);
+  --home-preview: hsl(var(--home-hue) 26% 11%);
+}
+
+:root[data-theme="light"]:not([data-palette]):not([data-a11y-contrast="1"]) .site-landing {
+  --bg: #fbfbfc;
+  --bg-card: #fff;
+  --bg-secondary: hsl(var(--home-hue) 22% 97%);
+  --bg-elevated: hsl(var(--home-hue) 24% 95%);
+  --text-primary: #202329;
+  --text-secondary: #535f7a;
+  --text-muted: #616773;
+  --accent: #4260d8;
+  --accent-hover: hsl(var(--home-hue) 62% 45%);
+}
+
+:root[data-theme="dark"]:not([data-palette]):not([data-a11y-contrast="1"]) .site-landing {
+  --bg: #0d0f13;
+  --bg-card: hsl(var(--home-hue) 26% 11%);
+  --bg-secondary: hsl(var(--home-hue) 31% 10%);
+  --bg-elevated: hsl(var(--home-hue) 31% 17%);
+  --text-primary: #f0f1f3;
+  --text-secondary: #a6afca;
+  --text-muted: #9ca2ad;
+  --accent: #9aaeff;
+  --accent-hover: hsl(var(--home-hue) 100% 85%);
+}
+
+.site-landing {
+  --ink: var(--text-primary);
+  --on-ink: var(--bg);
+  --focus-ring: var(--accent);
+  --accent-soft: color-mix(in srgb, var(--accent) 13%, transparent);
+  --accent-mid: color-mix(in srgb, var(--accent) 27%, transparent);
+  --border: color-mix(in srgb, var(--text-primary) 13%, transparent);
+  --border-strong: color-mix(in srgb, var(--text-primary) 25%, transparent);
+  --ip-hairline: var(--border);
+  --ip-raised: var(--bg-card);
+  --ip-chrome: var(--bg-card);
+  --ip-action-base: var(--accent);
+  --ip-action-fill: var(--accent);
+  --ip-action-hover: var(--accent-hover);
+  --ip-action-ink: var(--on-ink);
+  background: var(--bg);
+  color: var(--text-primary);
+}
+
+:root .site-landing #main-content::before { display: none; }
+
+.site-landing :is(.plani-home-title, .cta-title) { color: var(--text-primary); }
+.site-landing .plani-home-stage { min-height: min(76svh, 760px); }
+.site-landing .plani-home-count {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  column-gap: .45rem;
+  row-gap: .15rem;
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: .875rem;
+  font-weight: 550;
+}
+.site-landing .plani-home-count strong {
+  margin: 0;
+  color: var(--accent);
+  font-size: 1.45rem;
+  font-weight: 700;
+}
+.site-landing .plani-home-art::before { inset-inline: -12%; }
+.site-landing .plani-home-art::after { animation: none; }
+.site-landing .plani-home-portrait { filter: drop-shadow(0 16px 22px var(--home-shadow)); }
+.site-landing .plani-week-preview { margin-block-start: clamp(24px, 4vw, 60px); }
+
+.site-landing .preview-card {
+  background: var(--home-preview);
+  border-color: var(--border);
+  box-shadow: 0 18px 44px var(--home-shadow);
+}
+
+.site-landing .preview-list .task { background: var(--accent-soft); }
+.site-landing .preview-list .task-high { background: var(--accent-mid); }
+.site-landing .preview-list .task-dot { background: var(--accent); }
+.site-landing .preview-list .task-main { min-width: 0; overflow-wrap: anywhere; }
+.site-landing .preview-list .task-time { white-space: nowrap; }
+.site-landing :is(.task-meta, .task-time, .review-role) { font-weight: 500; }
+.site-landing .review-avatar { background: var(--ink); color: var(--on-ink); }
+.site-landing .review-card { box-shadow: 0 8px 24px var(--home-shadow); }
+
+.site-landing :is(.plani-week-actions, .demo-actions, .cta-actions) { flex-wrap: wrap; }
+.site-landing :is(.ip-action, .landing-install-link, .cta-btn) { white-space: nowrap; }
+.site-landing .demo-actions .ip-action { width: auto; align-self: center; }
+.site-landing .cta-outer .cta-section {
+  background: var(--bg-card);
+  border-color: var(--border);
+  box-shadow: 0 16px 44px var(--home-shadow);
+}
+.site-landing .cta-subtitle { color: var(--text-secondary); }
+.site-landing .cta-section .btn-primary { background: var(--ink); color: var(--on-ink); }
+
+@media (max-width: 420px) {
+  .site-landing .plani-home-stage { min-height: min(72svh, 590px); }
+  .site-landing .plani-week-copy .plani-heading img { width: 40px; height: auto; }
+}
+
+.site-landing .preview-example { display: block; margin-top: .2rem; color: var(--text-muted); font-size: .75rem; font-weight: 500; }
+
+.site-landing .home-waitlist {
+  scroll-margin-top: 6rem;
+  display: grid;
+  justify-items: center;
+  gap: .35rem;
+  width: min(100%, 22rem);
+  margin-top: .5rem;
+  padding: .8rem 1rem;
+  background: var(--home-preview);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+}
+.site-landing .home-waitlist h2 { margin: 0; font-size: .95rem; font-weight: 700; }
+.site-landing .home-waitlist p { margin: 0; color: var(--text-secondary); font-size: .875rem; }
+.site-landing .home-waitlist .ip-action { margin-top: .25rem; min-height: 44px; font-size: .875rem; }
+.site-landing .home-waitlist form {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .25rem .75rem;
+  font-size: .875rem;
+}
+.site-landing .home-waitlist button:not(.ip-action) {
+  min-height: 44px;
+  padding-inline: .5rem;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
