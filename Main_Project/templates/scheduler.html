@@ -1829,12 +1829,14 @@ schedulerTabs.forEach((btn, index) => {
   });
 });
 // Restore last tab if there's saved data
-const captureViewRequested = new URLSearchParams(location.search).get('capture') === '1';
+const schedulerViewParams = new URLSearchParams(location.search);
+const captureViewRequested = schedulerViewParams.get('capture') === '1';
+const calendarViewRequested = schedulerViewParams.get('view') === 'calendar';
 try {
   const lastTab = localStorage.getItem('ip_scheduler_tab');
-  if (!reviewWeek && !captureViewRequested && lastTab === 'interactive') {
+  if (!reviewWeek && !captureViewRequested && !calendarViewRequested && lastTab === 'interactive') {
     // We only restore to interactive if a saved schedule will load (handled below).
-    setTimeout(() => { if (_lastScheduleData) switchTab('interactive'); }, 50);
+    setTimeout(() => { if (_currentTab === 'creator' && _lastScheduleData) switchTab('interactive'); }, 50);
   }
 } catch(e) {}
 
@@ -3734,7 +3736,7 @@ function dismissSavedPlan() {
   // Refreshes the forecast and lets Autopilot catch the plan up.
   if (window.FT) FT.planLoaded();
   try {
-    if (!captureViewRequested && _currentTab === 'creator' && localStorage.getItem('ip_scheduler_tab') === 'interactive') switchTab('interactive');
+    if (!captureViewRequested && !calendarViewRequested && _currentTab === 'creator' && localStorage.getItem('ip_scheduler_tab') === 'interactive') switchTab('interactive');
   } catch(e) {}
 }).catch(() => {});
 {% endblock %}
