@@ -57,11 +57,10 @@ def _extension_identity():
     parts = request.headers.get("Authorization", "").split()
     denied = (None, None, None)
     if (not origin.startswith("chrome-extension://")
-            or not _allowed_extension(origin.removeprefix("chrome-extension://"))
             or len(parts) != 2 or parts[0].lower() != "bearer"):
         return denied
     user = get_extension_user(parts[1])
-    if user is None or not _study_access(user):
+    if user is None or not _allowed_extension(origin.removeprefix("chrome-extension://"), user) or not _study_access(user):
         return denied
     token = ExtensionToken.query.filter_by(user_id=user.id, token=parts[1]).first()
     if not token:
@@ -235,7 +234,7 @@ def approve_desktop(request_id):
 
     row = _pending(current_user, request_id)
     if (not row or not row.pending_hash
-            or not _allowed_extension(row.pending_origin.removeprefix("chrome-extension://"))):
+            or not _allowed_extension(row.pending_origin.removeprefix("chrome-extension://"), current_user)):
         return _denied()
 
     if request.method == "GET":
@@ -315,7 +314,7 @@ def desktop_pair_status():
     if not request.path.endswith("/disconnect"):
         token = db.session.get(ExtensionToken, row.token_id) if row.token_id else None
         if (not token or token.user_id != row.user_id or desktop_auth.hash_code(token.token) != row.token_hash
-                or not _allowed_extension(row.browser_origin.removeprefix("chrome-extension://"))):
+                or not _allowed_extension(row.browser_origin.removeprefix("chrome-extension://"), current_user)):
             return jsonify(pairId=None)
     return _status_or_disconnect(row, row.browser_label)
 

@@ -182,3 +182,30 @@ def test_private_windows_download(client, monkeypatch, tmp_path):
     with client.session_transaction() as sess:
         sess['_user_id'] = 'admin_id'
     assert client.get('/overlay/windows', headers={'Range': 'bytes=0-1'}).status_code == 404
+
+
+def test_get_overlay_companion_auth(client, tmp_path, monkeypatch):
+    # 1. Anonymous
+    resp = client.get("/overlay/companion")
+    assert resp.status_code == 404
+
+    import zipfile
+    zip_path = tmp_path / "companion.zip"
+    monkeypatch.setattr("intelliplan.api.overlay_beta.COMPANION_ARCHIVE", str(zip_path))
+    with client.session_transaction() as session:
+        session['_user_id'] = OWNER_EMAIL
+    assert client.get("/overlay/companion").status_code == 503
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("manifest.json", "{}")
+    resp = client.get("/overlay/companion")
+    assert resp.data == zip_path.read_bytes()
+    assert resp.headers["Cache-Control"] == "private, no-store"
+    assert "attachment" in resp.headers["Content-Disposition"]
+    for user in ("admin_id", "pending", OWNER_EMAIL):
+        with client.session_transaction() as session:
+            session['_user_id'] = user
+        resp = client.get("/overlay/companion", headers={"Range": "bytes=0-1"})
+        if user == OWNER_EMAIL:
+            assert resp.status_code == 206 and resp.data == b"PK"
+        else:
+            assert resp.status_code == 404

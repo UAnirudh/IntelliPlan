@@ -274,3 +274,8 @@ body.pip #panel {border-radius:0;min-height:100vh}
 .steps li {margin-top:12px}
 main {padding-top:36px}
 @media(max-width:900px){.download {grid-template-columns:1fr;gap:24px;padding:32px 16px}}
+
+.companion {max-width:976px;margin:16px auto;color:#263657}
+.companion a {color:#2849b6;font-weight:600}
+.companion li {margin-block:8px}
+@media(max-width:1008px){.companion{margin-inline:16px}}

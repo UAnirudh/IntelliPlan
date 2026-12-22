@@ -730,3 +730,41 @@ def test_pairing_form_browser(client, accounts, monkeypatch):
         page.wait_for_selector("text=Connected", timeout=5000)
         assert origins == ["https://localhost"]
         browser.close()
+
+
+def test_companion_beta_identity(client, accounts, pairing, monkeypatch):
+    import base64
+    import hashlib
+    import sys
+    from pathlib import Path
+    from intelliplan.api import overlay_beta as beta
+
+    key = Path(__file__).resolve().parents[1] / "extension-companion/beta-public-key.txt"
+    digest = hashlib.sha256(base64.b64decode(key.read_bytes())).hexdigest()[:32]
+    assert beta.COMPANION_ID == ''.join(chr(97 + int(n, 16)) for n in digest)
+
+    (uid, token), (other_uid, other_token) = accounts
+    verifier, params = pairing
+    params['extension_id'] = beta.COMPANION_ID
+    monkeypatch.setattr(sys.modules[__name__], 'EXTENSION_ID', beta.COMPANION_ID)
+    monkeypatch.setattr(sys.modules[__name__], 'ORIGIN', 'chrome-extension://' + beta.COMPANION_ID)
+    monkeypatch.delenv('EXTENSION_PAIRING_ALLOWED_ORIGINS')
+    with App.app.app_context():
+        user = App.db.session.get(App.User, uid)
+        monkeypatch.setattr(beta, 'OWNER_EMAIL', user.email)
+
+    endpoint = '/api/extension/desktop/pending'
+    for account, credential in [(other_uid, other_token), (uid, token)]:
+        set_browser_session(client, account)
+        assert client.get(PAIR, query_string=params).status_code == 400
+        assert client.post(endpoint, headers=bearer(credential)).status_code == 403
+    with App.app.app_context():
+        App.db.session.get(App.User, uid).email_verified = True
+        App.db.session.commit()
+    grant = {**approve_pairing(client, params), "verifier": verifier}
+    extension = App.app.test_client()
+    response = extension.post(EXCHANGE, json=grant)
+    assert response.status_code == 200
+    assert extension.post(endpoint, headers=bearer(response.json['token'])).status_code == 200
+    assert extension.post(endpoint, headers=bearer(other_token)).status_code == 403
+    assert extension.post(EXCHANGE, json=grant).status_code == 400

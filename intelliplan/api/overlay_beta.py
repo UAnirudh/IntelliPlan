@@ -8,6 +8,8 @@ from flask_login import current_user
 overlay_beta = Blueprint('overlay_beta', __name__)
 
 OWNER_EMAIL = 'uanirudh0811@gmail.com'
+COMPANION_ID = 'lgiccfjebchlnmojpajnkjnefmegbocb'
+COMPANION_ARCHIVE = '/opt/companion.zip'
 WINDOWS_ARCHIVE = '/opt/overlay-win.zip'
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
@@ -33,14 +35,19 @@ def _windows_ready():
     return _packaged(WINDOWS_ARCHIVE, stat.st_size, stat.st_mtime_ns)
 
 
+def is_beta_owner(user):
+    return (getattr(user, 'is_authenticated', False)
+            and getattr(user, 'email_verified', False) is True
+            and (user.email or '').strip().lower() == OWNER_EMAIL)
+
+
 @overlay_beta.before_request
 def check_auth():
     if not current_user.is_authenticated:
         if request.endpoint == 'overlay_beta.overlay':
             return redirect('/login?next=/overlay')
         return '', 404
-    if (getattr(current_user, 'email_verified', False) is not True
-            or (current_user.email or '').strip().lower() != OWNER_EMAIL):
+    if not is_beta_owner(current_user):
         return '', 404
 
 
@@ -54,6 +61,7 @@ def protect_beta(response):
         "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
     )
     if request.endpoint == 'overlay_beta.overlay':
+        response.headers['X-Companion-Package'] = 'ready' if os.path.isfile(COMPANION_ARCHIVE) else 'unavailable'
         response.headers['X-Desktop-Package'] = 'ready' if _windows_ready() else 'unavailable'
     response.vary.add('Cookie')
     return response
@@ -88,3 +96,10 @@ def windows():
     if not _windows_ready():
         return '', 503
     return send_file(path, as_attachment=True, download_name='IntelliPlan-Windows-Beta.zip')
+
+
+@overlay_beta.get('/overlay/companion')
+def companion():
+    if not os.path.isfile(COMPANION_ARCHIVE):
+        return '', 503
+    return send_file(COMPANION_ARCHIVE, as_attachment=True, download_name='IntelliPlan-Companion-Beta.zip')

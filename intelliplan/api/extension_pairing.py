@@ -12,6 +12,7 @@ from flask_login import current_user
 
 import child_privacy
 import desktop_auth
+from .overlay_beta import COMPANION_ID, is_beta_owner
 from intelliplan.api.roles import adult_home
 from intelliplan.learning import policy
 from intelliplan.persistence.accounts import PasswordConflict
@@ -24,7 +25,9 @@ APPROVAL_TTL = 10 * 60
 APPROVAL_SESSION_KEY = "pending_extension_approval"
 
 
-def _allowed_extension(extension_id):
+def _allowed_extension(extension_id, user):
+    if extension_id == COMPANION_ID:
+        return is_beta_owner(user)
     if not isinstance(extension_id, str) or not re.fullmatch(r"[a-p]{32}", extension_id):
         return False
     configured = os.getenv("EXTENSION_PAIRING_ALLOWED_ORIGINS", "")
@@ -80,7 +83,7 @@ def approve():
         extension_id = request.args.get("extension_id")
         challenge = request.args.get("code_challenge")
         state = request.args.get("state")
-        if not _allowed_extension(extension_id) or not _valid_nonce(challenge) or not _valid_nonce(state):
+        if not _allowed_extension(extension_id, current_user) or not _valid_nonce(challenge) or not _valid_nonce(state):
             return render_template("extension_pair.html", error="This extension is unavailable for browser sign-in."), 400
         if not _browser_signed_in():
             return render_template("extension_pair.html", sign_in=True)
@@ -105,7 +108,7 @@ def approve():
             or not _valid_nonce(csrf) or not hmac.compare_digest(csrf, approval["csrf"])
             or approval["user_id"] != current_user.get_id()
             or time() - approval["created_at"] >= APPROVAL_TTL
-            or not _allowed_extension(approval["extension_id"])):
+            or not _allowed_extension(approval["extension_id"], current_user)):
         return render_template("extension_pair.html", error="Open browser sign-in again from the extension."), 403
     if not _study_access(current_user):
         return render_template("extension_pair.html", error="Active Study is unavailable for this account."), 403
@@ -130,11 +133,11 @@ def exchange():
     if not isinstance(payload, dict):
         return jsonify(error="invalid_code"), 400
     extension_id, code, verifier = (payload.get(key) for key in ("extension_id", "code", "verifier"))
-    if (not _allowed_extension(extension_id) or not _valid_nonce(code)
+    if ((extension_id != COMPANION_ID and not _allowed_extension(extension_id, None)) or not _valid_nonce(code)
             or not isinstance(verifier, str) or not desktop_auth.is_valid_verifier(verifier)):
         return jsonify(error="invalid_code"), 400
     redemption = desktop_tickets().redeem(code_hash=_ticket_hash(extension_id, code), verifier=verifier)
-    if redemption is None or not _study_access(redemption.user):
+    if redemption is None or not _allowed_extension(extension_id, redemption.user) or not _study_access(redemption.user):
         return jsonify(error="invalid_code"), 400
     user = redemption.user
     try:

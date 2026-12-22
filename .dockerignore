@@ -28,7 +28,14 @@ uploads
 AppStore-Launch
 *.zip
 mobile
-extension
+extension/*
+!extension/icons
+extension-companion/node_modules
+extension-companion/dist
+extension-companion/artifacts
+extension-companion/.test-build
+desktop/dist
+desktop/node_modules
 intelliplan.tech-audit
 hubspot_contacts.csv
 *[Hh]ub[Ss]pot*.csv

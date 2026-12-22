@@ -12,6 +12,26 @@
 # `python -m gunicorn` is belt-and-suspenders — it never touches a console
 # script shebang at all.
 
+FROM node:22-bookworm-slim AS companion
+WORKDIR /build/extension-companion
+
+COPY extension-companion/package.json extension-companion/package-lock.json ./
+RUN npm ci --ignore-scripts
+
+COPY extension-companion/src ./src
+COPY extension-companion/build.mjs extension-companion/package.mjs \
+    extension-companion/popup.html \
+    extension-companion/manifest.json \
+    extension-companion/beta-public-key.txt \
+    extension-companion/tsconfig.json ./
+
+COPY extension/icons /build/extension/icons
+
+RUN INTELLIPLAN_EXTENSION_PUBLIC_KEY=$(cat beta-public-key.txt) \
+    npm run package
+
+RUN cp artifacts/*.zip /companion.zip
+
 FROM python:3.13-slim AS overlay
 WORKDIR /build
 ADD --checksum=sha256:c9974747ee3feeb338be107d431eb7e53d4a3f37a6fd9af85f7ae554cd9385b8 https://github.com/electron/electron/releases/download/v43.8.4/electron-v43.8.4-win32-x64.zip runtime.zip
@@ -42,6 +62,7 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 
 # Application source.
 COPY . .
+COPY --from=companion /companion.zip /opt/companion.zip
 COPY --from=overlay /overlay-win.zip /opt/overlay-win.zip
 
 # Runtime-writable dirs (excluded from the build context) that the app may
