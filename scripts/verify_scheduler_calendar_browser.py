@@ -591,7 +591,8 @@ def run_width(browser, width):
                   wait_until='domcontentloaded')
         expect(page.locator('[data-agenda-view="week"]')).to_have_attribute('aria-pressed', 'true')
         expect(page.locator('#agendaDate')).to_have_value('2026-11-03')
-        page.get_by_role('button', name='Day', exact=True).click()
+        expect(page.locator('#tab-calendar')).to_have_attribute('aria-selected', 'true')
+        page.locator('[data-agenda-view="day"]').click()
         expect(page.locator('[data-agenda-view="day"]')).to_have_attribute('aria-pressed', 'true')
         assert parse_qs(urlsplit(page.url).query) == {
             'view': ['calendar'], 'period': ['day'], 'date': ['2026-11-03'],
