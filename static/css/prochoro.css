@@ -41,3 +41,11 @@
   .practice-intro .practice-actions :is(a,button) {font-size:.86rem;gap:5px}
   .practice-intro .practice-actions a:first-child {padding-inline:12px}
 }
+/* Show the first pose from Prochoro's six-frame greeting strip. */
+.prochoro-page .practice-mascot {width:clamp(74px,9vw,112px);aspect-ratio:1;overflow:hidden;margin:0 0 12px -5px}
+.prochoro-page .practice-mascot img {display:block;width:600%;height:100%;max-width:none}
+:root[data-theme="dark"] .practice-mascot img {filter:invert(1)}
+@media(max-width:800px){
+  .prochoro-page .practice-mascot {float:right;width:clamp(54px,16vw,76px);margin:0 0 4px 4px}
+  .prochoro-page .practice-intro h1 {font-size:clamp(2rem,10.5vw,3rem)}
+}

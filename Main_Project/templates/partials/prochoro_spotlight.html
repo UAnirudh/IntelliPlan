@@ -1,6 +1,11 @@
 {% set on_home = active_page == 'landing' %}
 <div class="practice-intro">
   <div>
+    {% if not on_home %}
+    <div class="practice-mascot">
+      <img src="https://prochoro.net/img/prochoro/hello.png" referrerpolicy="no-referrer" alt="Prochoro’s platypus">
+    </div>
+    {% endif %}
     <p class="practice-label">IntelliPlan recommends</p>
     {% if on_home %}<h2>Prochoro</h2>{% else %}<h1>Prochoro</h1>{% endif %}
     {% if on_home %}
