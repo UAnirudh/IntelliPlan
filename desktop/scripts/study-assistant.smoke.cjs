@@ -1425,6 +1425,12 @@ async function main() {
     return;
   }
   if (process.argv.includes('--bar-review-only')) {
+    const history = process.argv.includes('--history');
+    if (history) reviewRecords[studyOfferScope] = [
+      { level: 11, stage: 0, due: 5, recent: '00101', lastDay: 4 },
+      { level: 6, stage: 1, due: 6, recent: '11', lastDay: 5 },
+      { level: 5, stage: 2, due: Math.floor(Date.now() / 86400000) + 5, recent: '10111', lastDay: 5 },
+    ];
     assistant.setBar(true);
     const bar = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'bar');
     await until(() => shownControl(bar, 'quick-review'), 'review shortcut');
@@ -1446,6 +1452,32 @@ async function main() {
       assert.equal(await readText(bar, '#recall-context'), 'Retry first');
       await click(bar, '#recall-all');
       await until(async () => (await readText(bar, '#recall-count')).startsWith('0 of 5'), 'expanded deck');
+    }
+    if (history) {
+      await click(bar, '#recall-attempt');
+      await bar.webContents.insertText('Synthetic draft');
+      await click(bar, '#open-history');
+      const rowCount = () => script(bar, 'document.querySelectorAll("#skill-list li").length');
+      await until(async () => await rowCount() === 3, 'history loaded');
+      assert.match(await readText(bar, '#skill-list'), /negative coefficients/);
+      assert.match(await readText(bar, '#skill-list li:last-child'), /In [456] days/);
+      assert.equal(await script(bar, 'document.querySelectorAll("#skill-list .history-start").length'), 2);
+      await script(bar, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await captureForReview(bar, 'practice-history.png');
+      await click(bar, '#skill-list li:first-child .history-forget');
+      await click(bar, '#keep-skill');
+      assert.equal(reviewRecords[studyOfferScope].length, 3);
+      await click(bar, '#skill-list li:first-child .history-forget');
+      await script(bar, '$("forget-skill").click()');
+      assert.equal(reviewRecords[studyOfferScope].length, 3);
+      await click(bar, '#forget-skill');
+      await until(async () => await rowCount() === 2, 'one skill removed');
+      assert.equal(reviewRecords[studyOfferScope][0].level, 6);
+      await click(bar, '#skill-list .history-start');
+      await until(() => script(bar, '$("skill-dialog").open && !$("practice-history").open'), 'review from history');
+      assert.equal(await readText(bar, '#skill-heading'), 'Review division');
+      await click(bar, '#skill-close');
+      assert.equal(await script(bar, 'document.getElementById("recall-attempt").value'), 'Synthetic draft');
     }
     assert.doesNotMatch(await readText(bar, '#recall-body'), /Synthetic|Motion/);
     assert.deepEqual(scheduledReviews, []);

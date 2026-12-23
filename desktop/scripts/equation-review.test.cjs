@@ -108,3 +108,29 @@ test('drop invalid or future history while retaining the review date', () => {
     assert.deepEqual(updateReviews([{ ...base, recent, lastDay }], undefined, 10), [base]);
   }
 });
+
+test('forget requires an unchanged review in the same account and removes only that skill', async () => {
+  const first = 'a'.repeat(64), second = 'b'.repeat(64);
+  const one = { level: 1, stage: 0, due: 1, recent: '00', lastDay: 1 };
+  const two = { level: 2, stage: 1, due: 2 };
+  let account = first;
+  let data = { [first]: [one, two], [second]: [one] };
+  const state = { signal: new AbortController().signal };
+  const store = makeReviewStore({
+    getScope: async () => account,
+    read: () => data,
+    write: next => { data = next; return true; }
+  });
+  assert.ok((await store(state, { forget: one })).error);
+  const [record] = (await store(state)).records;
+  account = second;
+  assert.ok((await store(state, { forget: record })).error);
+  account = first;
+  data[first][0] = { ...one, recent: '01' };
+  assert.ok((await store(state, { forget: record })).error);
+  assert.equal(data[first].length, 2);
+  const [updated] = (await store(state)).records;
+  assert.deepEqual((await store(state, { forget: updated })).records, [two]);
+  assert.deepEqual((await store(state, { forget: two })).records, []);
+  assert.deepEqual(data, { [second]: [one] });
+});

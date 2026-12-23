@@ -69,13 +69,24 @@ function makeReviewStore({ getScope, read, write, now = Date.now }) {
       const date = new Date(now());
       const today = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000;
       const data = read() || {};
-      const records = updateReviews(data[scope], action, today);
+      let records;
+      if (action?.forget && Object.keys(action).length === 1) {
+        const expected = action.forget;
+        const current = updateReviews(data[scope], undefined, today);
+        const record = current.find(item => item.level === expected.level);
+        if (!record || !['stage', 'due', 'recent', 'lastDay'].every(key => record[key] === expected[key])) {
+          return { error: 'This skill changed. Reopen practice history and try again.' };
+        }
+        records = current.filter(item => item !== record);
+      } else {
+        records = updateReviews(data[scope], action, today);
+      }
       if (!records) return error;
       if (action === undefined) state.reviewScope = scope;
       else {
         if (scope !== state.reviewScope) return error;
         const next = { ...data };
-        if (action === '') delete next[scope];
+        if (!records.length) delete next[scope];
         else next[scope] = records;
         if (!write(next)) return error;
       }

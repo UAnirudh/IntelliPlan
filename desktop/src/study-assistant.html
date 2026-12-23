@@ -468,7 +468,23 @@
       <p id="recall-schedule-status" role="status"></p>
       <button id="recall-save" class="primary" type="button">Schedule next review</button>
     </section>
-    <button type="button" class="quiet text-button" id="manage-notes">Manage learning notes ↗</button>
+    <div class="practice-links">
+      <button type="button" class="quiet text-button" id="open-history" aria-haspopup="dialog">Algebra history</button>
+      <button type="button" class="quiet text-button" id="manage-notes">Manage learning notes ↗</button>
+    </div>
+  </dialog>
+  <dialog id="practice-history" aria-labelledby="history-title">
+    <header class="history-row">
+      <h2 id="history-title">Algebra history</h2>
+      <button type="button" class="quiet" id="close-history">Back</button>
+    </header>
+    <p id="history-copy">On this device, each dot shows the first saved solve of a practice day. Filled dots mean you solved it independently. The newest day is on the right.</p>
+    <ul id="skill-list"></ul>
+    <p id="history-message" role="status"></p>
+    <div id="history-confirmation" hidden>
+      <button type="button" id="keep-skill" class="quiet">Keep</button>
+      <button type="button" id="forget-skill" class="primary">Forget skill</button>
+    </div>
   </dialog>
 </body>
 </html>

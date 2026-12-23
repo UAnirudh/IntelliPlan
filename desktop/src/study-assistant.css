@@ -527,7 +527,7 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
   #show-agenda[aria-expanded="true"] { border-color: Highlight; }
 }
 
-#calendar-warning, #materials, #recall {
+#calendar-warning, #materials, #recall, #practice-history {
   width: min(90vw, 28rem);
   max-height: 90vh;
   margin: auto;
@@ -540,7 +540,7 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
   overflow-wrap: anywhere;
   scrollbar-width: thin;
 }
-#calendar-warning::backdrop, #materials::backdrop, #recall::backdrop { background: #080a104d; backdrop-filter: blur(8px); }
+#calendar-warning::backdrop, #materials::backdrop, #recall::backdrop, #practice-history::backdrop { background: #080a104d; backdrop-filter: blur(8px); }
 #calendar-heading { font-size: 1.2rem; margin: 0; }
 #calendar-desc { margin: 8px 0 16px; color: var(--muted); line-height: 1.45; }
 #calendar-warning button { width: 100%; justify-content: center; margin-top: 6px; }
@@ -559,7 +559,7 @@ kbd { font: inherit; padding: 0 4px 1px; border: 1px solid var(--line); border-r
 #recall-actions button { width: 100%; min-height: 38px; text-align: center; }
 #manage-notes { margin: 10px auto 0; display: block; font-size: .9rem; }
 @media (prefers-reduced-transparency: reduce) {
-  #calendar-warning::backdrop, #materials::backdrop, #recall::backdrop { background: var(--shell); backdrop-filter: none; }
+  #calendar-warning::backdrop, #materials::backdrop, #recall::backdrop, #practice-history::backdrop { background: var(--shell); backdrop-filter: none; }
 }
 
 #recall-focus { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--muted); font-size: .92rem; }
@@ -980,7 +980,7 @@ body:not(.cropping) #tutor-panel:has(#comparison:not([hidden])) #snapshot { max-
   font-variant-numeric: tabular-nums;
 }
 
-#skill-memory:not([hidden]) {
+#skill-memory:not([hidden]), .history-progress:not([hidden]) {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1010,3 +1010,47 @@ body:not(.cropping) #tutor-panel:has(#comparison:not([hidden])) #snapshot { max-
   background: var(--accent);
   border-color: var(--accent);
 }
+
+.practice-links, #history-confirmation:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+}
+#skill-list { padding: 0; margin: 0; }
+#history-title { margin: 0; font-size: 1.2rem; }
+#history-copy, #history-message { color: var(--muted); line-height: 1.5; margin: 10px 0; }
+#history-message:empty { display: none; }
+.history-row strong::first-letter { text-transform: uppercase; }
+.history-row small { margin-left: auto; }
+.history-row button { margin-left: 8px; }
+#skill-list .history-progress { margin-top: 0; border: none; padding: 0; }
+.history-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.history-row strong {
+  color: var(--ink);
+}
+
+.history-row small {
+  color: var(--muted);
+}
+
+#skill-list li {
+  list-style: none;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.history-row .history-start {
+  margin-left: auto;
+  background: var(--tint);
+  color: var(--accent);
+  padding: 5px 10px;
+  border-radius: 8px;
+}
+.history-row .history-forget { color: var(--muted); }
