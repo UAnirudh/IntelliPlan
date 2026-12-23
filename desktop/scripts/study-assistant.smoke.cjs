@@ -4071,6 +4071,29 @@ async function main() {
   await pause(500);
   console.log('MEMORY tray and compact bar: ' + workingSet());
   await captureForReview(bar, 'study-bar.png');
+  if (process.argv.includes('--bar-motion-only')) {
+    const reduced = await script(bar, 'matchMedia("(prefers-reduced-motion: reduce)").matches');
+    const animation = 'getComputedStyle(document.body).animationName';
+    assert.equal(await script(bar, animation), reduced ? 'none' : 'unfold');
+    bar.focus();
+    for (const [id, hint] of [['quick-review', 'Review'], ['quick-screen', 'Screen'], ['quick-voice', 'Voice']]) {
+      const point = await script(bar, `(() => {
+        const r = document.getElementById('${id}').getBoundingClientRect();
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      })()`);
+      bar.webContents.sendInputEvent({ type: 'mouseMove', ...point });
+      await until(() => script(bar, `getComputedStyle(document.querySelector('.clock-copy'), '::after').content === '"${hint}"'`), hint);
+      await pause(260);
+      await captureForReview(bar, id + '.png');
+    }
+    await click(bar, '#expand');
+    await until(() => bar.isVisible() && bar.getBounds().height > 140, 'expanded bar window');
+    assert.equal(await script(bar, animation), reduced ? 'none' : 'reveal-coach');
+    await pause(400);
+    await captureForReview(bar, 'expanded-coach.png');
+    console.log('PASS bar hints and expansion, reduced motion = ' + reduced);
+    return;
+  }
   nativeTheme.themeSource = 'light';
   await pause(200);
   await captureForReview(bar, 'study-bar-light.png');

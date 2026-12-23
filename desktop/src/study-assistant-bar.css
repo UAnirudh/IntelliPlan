@@ -182,3 +182,49 @@ button:focus-visible {
   font-size: 14px;
 }
 #quick-review:hover, #quick-voice:hover, #quick-screen:hover { background: #394569; color: white; }
+
+/* Give icon-only tools an immediate label without displacing an active clock. */
+body:has(#quick-review:is(:hover, :focus-visible)) { --hint: "Review"; }
+body:has(#quick-voice:is(:hover, :focus-visible)) { --hint: "Voice"; }
+body:has(#quick-screen:is(:hover, :focus-visible)) { --hint: "Screen"; }
+body:has(#open-app:is(:hover, :focus-visible)) { --hint: "Planner"; }
+body:has(#hide:is(:hover, :focus-visible)) { --hint: "Hide"; }
+body:has(:is(#quick-review, #quick-voice, #quick-screen, #open-app, #hide):is(:hover, :focus-visible))
+  #expand[data-clock="idle"] .clock-copy span { display: none; }
+#expand[data-clock="idle"] .clock-copy::after {
+  content: var(--hint, none);
+  color: #c5d3ff;
+  font-size: 12px;
+}
+body:has(button:hover) { border-color: #687baa; }
+button { cursor: pointer; }
+
+@media (prefers-reduced-motion: no-preference) {
+  body {
+    animation: unfold 260ms cubic-bezier(.2,.85,.25,1);
+    transition: border-color 160ms;
+  }
+  @keyframes unfold {
+    from { clip-path: inset(3px 33% round 17px); opacity: .3; }
+    to { clip-path: inset(-5px -4px round 17px); opacity: 1; }
+  }
+  button { transition: background-color 140ms, transform 130ms; }
+  button svg { transition: transform 240ms cubic-bezier(.2,.95,.3,1.45); }
+  #expand .clock-copy::after { animation: label-in 140ms ease-out; }
+  @keyframes label-in {
+    from { opacity: 0; transform: translateY(3px); }
+  }
+  #expand:hover .notebook { transform: rotate(-10deg) translateY(-1px); }
+  #expand:hover .chevron { transform: translateY(2px); }
+  :is(#quick-review, #quick-voice, #quick-screen):hover svg {
+    transform: translateY(-1px) scale(1.09);
+  }
+  #review-study-offer[data-now] {
+    animation: urgentPulse 850ms ease-out 1;
+  }
+
+  @keyframes urgentPulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(164, 191, 255, 0.4); }
+    50% { box-shadow: 0 0 0 4px rgba(164, 191, 255, 0); }
+  }
+}

@@ -1054,3 +1054,48 @@ body:not(.cropping) #tutor-panel:has(#comparison:not([hidden])) #snapshot { max-
   border-radius: 8px;
 }
 .history-row .history-forget { color: var(--muted); }
+
+/* Open from the bar's top-center anchor without moving any hit targets. */
+@media (prefers-reduced-motion: no-preference) {
+  body { animation: reveal-coach 245ms cubic-bezier(.18,.85,.25,1); }
+  @keyframes reveal-coach {
+    from { clip-path: inset(0 19% calc(100% - 34px) round 17px); opacity: .65; }
+    to { clip-path: inset(-10px round 21px); opacity: 1; }
+  }
+}
+
+/* Keep the same feedback on the study shortcuts and the composer. */
+:is(.conversation-starters, .composer-actions) button:focus-visible,
+#start-study:focus-visible, #session-practice:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (prefers-color-scheme: dark) and (forced-colors: none) {
+  body {
+    --accent: #a4baff;
+    --muted: #acb8cf;
+    --tint: #a4baff20;
+  }
+  .conversation-starters button {
+    background: #ffffff08;
+    box-shadow: inset 0 0 0 1px #ffffff18;
+  }
+  #composer { background: #ffffff05; }
+  #composer:focus-within { background: var(--surface); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .conversation-starters button,
+  #composer,
+  .composer-actions button,
+  #session-practice,
+  #start-study {
+    transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+  }
+  :is(.conversation-starters, .composer-actions) button svg, #session-practice svg {
+    transition: transform 180ms cubic-bezier(.2,.8,.3,1.2);
+  }
+  :is(.conversation-starters, .composer-actions) button:enabled:hover svg {
+    transform: translateY(-1px);
+  }
+  #session-practice:hover svg:last-child { transform: translateX(2px); }
+}
