@@ -34,7 +34,8 @@ export function readAssignments(payload: unknown): Assignment[] {
   }
   return GROUPS.flatMap((group) => {
     const rows = data[group] as unknown[];
-    return rows.slice(0, 6).flatMap((row, i) => {
+    // Keep session matching independent of the six visible Up next rows.
+    return rows.slice(0, 100).flatMap((row, i) => {
       const { id, title, course, due_date: dueDate, source, assignment_url: url } = object(row);
       if (typeof title !== 'string' || !title.trim()) return [];
       return [{
@@ -43,11 +44,11 @@ export function readAssignments(payload: unknown): Assignment[] {
         course: typeof course === 'string' ? course.slice(0, 256) : '',
         dueDate: typeof dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dueDate) ? dueDate : '',
         group,
-        taskId: typeof id === 'string' || typeof id === 'number' ? String(id).slice(0, 128) : undefined,
+        taskId: (typeof id === 'string' && id.length <= 128) || Number.isSafeInteger(id) ? String(id) : undefined,
         url: source === 'canvas' ? canvasAssignmentUrl(url) : undefined,
       }];
     });
-  }).slice(0, 6);
+  });
 }
 
 export function createAccountService(storage: AccountStorage, request: typeof fetch) {
@@ -138,4 +139,21 @@ export function createAccountService(storage: AccountStorage, request: typeof fe
   }
 
   return { getToken, read, connect, exchangePairing, disconnect };
+}
+
+export function sessionAssignment(
+  session: { taskId?: string; course?: string } | null,
+  assignments: Assignment[]
+): Assignment | undefined {
+  if (!session) return undefined;
+
+  const sessionTaskId = session.taskId;
+  const sessionCourse = session.course?.trim().toLowerCase();
+
+  if (!sessionTaskId?.trim()) return;
+  const matches = assignments.filter(item => item.taskId === sessionTaskId &&
+    (!sessionCourse || item.course.trim().toLowerCase() === sessionCourse));
+  if (matches.length !== 1) return;
+  const match = matches[0];
+  if (match.url && canvasAssignmentUrl(match.url) === match.url) return match;
 }

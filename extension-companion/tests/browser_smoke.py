@@ -29,7 +29,9 @@ def run_companion(test_closing):
         path = request.url.split("intelliplan.tech", 1)[1]
         if DEBUG:
             print(request.method, path, flush=True)
-        if path == "/extension/login":
+        if path == "/active":
+            route.fulfill(content_type="text/html", body="<textarea>Original</textarea>")
+        elif path == "/extension/login":
             assert request.post_data_json["email"] == "learner@example.test"
             route.fulfill(json={"status": "ok", "token": TEST_TOKEN})
         elif path == "/extension/tasks":
@@ -124,6 +126,18 @@ def run_companion(test_closing):
     ARTIFACTS.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="intelliplan-extension-test-") as profile, sync_playwright() as playwright:
         context, page = launch(playwright, profile)
+        study_link = page.get_by_role("link", name="Active Study")
+        with context.expect_page() as opened:
+            study_link.click()
+        work = opened.value
+        work.locator("textarea").fill("Unsaved study notes")
+        page.bring_to_front()
+        study_link.click()
+        work.wait_for_function("document.visibilityState === 'visible'")
+        assert [tab for tab in context.pages if tab.url == "https://intelliplan.tech/active"] == [work]
+        expect(work.locator("textarea")).to_have_value("Unsaved study notes")
+        work.close()
+        page.bring_to_front()
         expect(page.get_by_role("button", name="Start focus timer")).to_be_visible()
         expect(page.get_by_role("button", name="AI Tutor", exact=True)).to_be_visible()
         page.locator("main").screenshot(path=ARTIFACTS / "popup-light.png")
@@ -208,16 +222,19 @@ def run_companion(test_closing):
         expect(panel.get_by_role("heading", name="Study Companion")).to_be_visible()
         expect(panel.get_by_role("button", name="Side panel")).to_have_count(0)
         # Simulate a different client starting, pausing and finishing a session.
-        session = dict(id=42, title="Desktop review", planned_minutes=25, state="running",
+        session = dict(id=42, title="Desktop review", task_id="4", course="World Literature", planned_minutes=25, state="running",
                        active_seconds=754, paused_seconds=0, pause_count=0)
         panel.get_by_role("button", name="Synced session", exact=True).click()
         region = panel.get_by_role("region", name="Synced Active Study")
         expect(region.get_by_text("Desktop review")).to_be_visible()
         expect(region.get_by_text("12:34 recorded")).to_be_visible()
-        session.update(state='paused', pause_count=1)
+        resource = region.get_by_role("link", name="Return to Canvas assignment")
+        expect(resource).to_have_attribute("href", "https://school.example/courses/1/assignments/4")
+        session.update(state='paused', pause_count=1, task_id='7')
         panel.clock.fast_forward(5000)
         panel.evaluate("window.dispatchEvent(new Event('focus'))")
         expect(region.get_by_role("button", name="Resume")).to_be_visible()
+        expect(resource).to_have_count(0)
         session = None
         panel.clock.fast_forward(30000)
         expect(region.get_by_text("Desktop review")).to_be_hidden()

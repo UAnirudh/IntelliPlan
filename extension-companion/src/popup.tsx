@@ -1,3 +1,4 @@
+import { createStudyReturn } from './return-study.ts';
 import { DesktopPairPanel } from './desktop-pair-panel.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -14,6 +15,8 @@ import {
 import type { AccountCommand, AccountState, Assignment, ScheduleCommand, ScheduledStudy, StudyCommand, StudyState, TimerCommand, TimerState } from './protocol.ts';
 import { TOKEN_KEY } from './account.ts';
 import './popup.css';
+
+const returnToStudy = createStudyReturn(chrome.tabs);
 
 function TimerPanel({ timer, busy, error, run, title, setTitle, titleRef, minutes, setMinutes }: {
   timer: TimerState | null;
@@ -168,7 +171,8 @@ function Popup() {
   const [title, setTitle] = useState('');
   const [minutes, setMinutes] = useState<number>();
   const [windowId, setWindowId] = useState<number>();
-  const [panelError, setPanelError] = useState(false);
+  const [panelError, setPanelError] = useState('');
+
   const [tutorOpen, setTutorOpen] = useState(false);
   const [studyMode, setStudyMode] = useState<'local' | 'synced'>('local');
   const isSidePanel = location.pathname === '/sidepanel.html';
@@ -320,7 +324,7 @@ function Popup() {
           </div>
         </div>
         {!isSidePanel && windowId !== undefined && <button type="button" className="button button-secondary web-link"
-          onClick={() => void chrome.sidePanel.open({ windowId }).catch(() => setPanelError(true))}>
+          onClick={() => void chrome.sidePanel.open({ windowId }).catch(() => setPanelError('Open the companion from your browser’s side panel menu.'))}>
           Side panel
         </button>}
       </header>
@@ -329,14 +333,20 @@ function Popup() {
           onClick={() => setTutorOpen(false)}>Study</button>
         <button type="button" className="button button-text" aria-pressed={tutorOpen}
           onClick={() => setTutorOpen(true)}>AI Tutor</button>
-        <a className="button button-text web-shortcut" href={ACTIVE_STUDY_URL} target="_blank" rel="noopener noreferrer">
+        <a className="button button-text web-shortcut" href={ACTIVE_STUDY_URL}
+          onClick={event => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            setPanelError('');
+            void returnToStudy().catch(() => setPanelError('Could not open Active Study. Try again.'));
+          }} target="_blank" rel="noopener noreferrer">
           Active Study ↗
         </a>
       </nav>
       <div className="content-view" hidden={!tutorOpen}>
         <TutorPanel linked={linked} onClose={() => setTutorOpen(false)} />
       </div>
-      {panelError && <p className="notice" role="alert">Open the companion from your browser’s side panel menu.</p>}
+      {panelError && <p className="notice" role="alert">{panelError}</p>}
       <div className="content-view" hidden={tutorOpen}>
       {linked && <div className="study-modes" role="group" aria-label="Study mode">
         <button type="button" className="button button-text" aria-pressed={studyMode === 'local'}
@@ -351,6 +361,7 @@ function Popup() {
       </div>
       {linked && <div hidden={studyMode !== 'synced'}><SyncedStudyPanel
         state={study}
+        assignments={account?.status === 'connected' && !accountBusy ? account.assignments : []}
         busy={studyBusy || accountBusy}
         command={studyCommand}
         title={title}

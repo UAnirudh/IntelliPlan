@@ -38,6 +38,8 @@ export function parseSession(value: unknown): StudySession | null {
 
   return {
     id: value.id,
+    taskId: typeof value.task_id === 'string' && value.task_id.length <= 128 ? value.task_id : undefined,
+    course: typeof value.course === 'string' ? value.course : undefined,
     title: value.title.slice(0, MAX_TITLE_LENGTH),
     state: value.state,
     plannedMinutes: Math.min(300, Math.max(1, seconds(value.planned_minutes))),

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canvasAssignmentUrl, createAccountService, readAssignments, TOKEN_KEY } from '../src/account.ts';
+import { sessionAssignment, canvasAssignmentUrl, createAccountService, readAssignments, TOKEN_KEY } from '../src/account.ts';
 
 export function fakeStorage() {
   const saved = {};
@@ -53,4 +53,26 @@ test('password sign-in uses one dedicated token, then revokes locally and remote
   assert.deepEqual(storage.saved, { [TOKEN_KEY]: 'fake-token' });
   assert.deepEqual(await service.disconnect(), { status: 'disconnected' });
   assert.deepEqual(seen.map(([path]) => path), ['/extension/login', '/extension/tasks', '/extension/logout']);
+});
+
+test('only one unambiguous Canvas assignment can accompany a synced session', () => {
+  const course = 'Biology';
+  const card = { taskId: 'Ab4', course, url: 'https://school.example/courses/1/assignments/4' };
+  const session = { taskId: 'Ab4', course: ' biology ' };
+  assert.equal(sessionAssignment(session, [card]), card);
+  assert.equal(sessionAssignment(session, [card, { ...card, course: 'Art' }]), card);
+  assert.equal(sessionAssignment(session, [card, card]), undefined);
+  assert.equal(sessionAssignment(session, [{ ...card, url: 'https://school.example/login' }]), undefined);
+  for (const other of [null, {}, { taskId: 'ab4' }, { ...session, course: 'Art' }]) {
+    assert.equal(sessionAssignment(other, [card]), undefined);
+  }
+});
+
+test('a desktop assignment outside the visible six can still be resumed', () => {
+  const rows = Array.from({ length: 8 }, (_, id) => ({
+    id, title: 'Read chapter ' + id, course: 'History', source: 'canvas',
+    assignment_url: 'https://school.example/courses/3/assignments/' + id,
+  }));
+  const assignments = readAssignments({ today: rows, overdue: [], upcoming: [] });
+  assert.equal(sessionAssignment({ taskId: '7' }, assignments)?.url, rows[7].assignment_url);
 });

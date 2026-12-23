@@ -73,6 +73,8 @@ declare namespace chrome {
     function remove(options: { origins: string[] }): Promise<boolean>;
   }
   namespace tabs {
+    function query(options: { url: string; lastFocusedWindow: true; windowType: 'normal' }): Promise<import('./return-study.ts').Tab[]>;
+    function update(id: number, options: { active: true }): Promise<unknown>;
     function query(options: { active: boolean; lastFocusedWindow: boolean }): Promise<import('./focus-warnings.ts').FocusTab[]>;
     function remove(tabId: number): Promise<void>;
     const onUpdated: InvalidationEvent;

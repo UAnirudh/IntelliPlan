@@ -1,15 +1,17 @@
+import { sessionAssignment } from './account.ts';
 import { formatClock } from './clock.ts';
 import { SchedulePanel } from './schedule-panel.tsx';
 import { ACTIVE_STUDY_URL } from './protocol.ts';
 import type { Assignment, ScheduleCommand, ScheduledStudy, StudyCommand, StudyState } from './protocol.ts';
 
-export function SyncedStudyPanel({ state, busy, command, title, assignment, minutes,
+export function SyncedStudyPanel({ state, busy, command, title, assignment, assignments, minutes,
   schedule, scheduleBusy, scheduleError, scheduleCommand }: {
   state: StudyState | null;
   busy: boolean;
   command: (command: StudyCommand) => Promise<void>;
   title: string;
   assignment?: Assignment;
+  assignments: Assignment[];
   minutes: number;
   schedule: ScheduledStudy | null;
   scheduleBusy: boolean;
@@ -17,6 +19,7 @@ export function SyncedStudyPanel({ state, busy, command, title, assignment, minu
   scheduleCommand: (message: ScheduleCommand) => Promise<void>;
 }) {
   const session = state?.status === 'ready' ? state.session : null;
+  const resource = sessionAssignment(session, assignments);
   const message = state?.status === 'restricted' ? 'Active Study is unavailable for this account.'
     : state?.status === 'unsupported' ? 'This IntelliPlan server has not enabled companion sync.'
     : state?.status === 'unauthenticated' ? 'Sign out and sign in again to reconnect Active Study.'
@@ -46,6 +49,8 @@ export function SyncedStudyPanel({ state, busy, command, title, assignment, minu
         </>}
         {session && <>
           <p className="session-title">{session.title}</p>
+          {resource && <a className="button button-secondary" href={resource.url} target="_blank"
+            rel="noopener noreferrer">Return to Canvas assignment ↗</a>}
           <div className="synced-progress">
             <span className="timer-state" role="status">{session.state === 'running' ? 'Running' : 'Paused'}</span>
             <span className="muted">{formatClock(session.activeSeconds * 1000)} recorded · {session.plannedMinutes} min planned</span>

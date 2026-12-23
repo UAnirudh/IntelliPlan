@@ -44,6 +44,8 @@ export interface TimerState {
 }
 
 export interface StudySession {
+  taskId?: string;
+  course?: string;
   id: number;
   title: string;
   state: 'running' | 'paused';

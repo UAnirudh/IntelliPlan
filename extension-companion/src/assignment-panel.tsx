@@ -77,7 +77,7 @@ export function AssignmentPanel({ state, busy, command, onSelect, timerBusy }: P
       </div>}
       {state?.status === 'connected' && (state.assignments.length ? (
         <ul className="assignment-list">
-          {state.assignments.map((assignment) => <li key={assignment.id} className="assignment-row">
+          {state.assignments.slice(0, 6).map((assignment) => <li key={assignment.id} className="assignment-row">
             <p className="assignment-title">{assignment.title}</p>
             <p className="assignment-meta">
               {assignment.course && <>{assignment.course} · </>}

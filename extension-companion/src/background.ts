@@ -1,3 +1,4 @@
+import { createStudyReturn } from './return-study.ts';
 import { type FocusTab, closeCandidate, verifiedCloseId, pauseUntil, validTargets, warningHost } from './focus-warnings.ts';
 import { createAccountService } from './account.ts';
 import { createStudyService, STUDY_ALARM } from './study.ts';
@@ -7,7 +8,7 @@ import { askTutor, TUTOR_MAX_QUESTION } from './tutor.ts';
 import { changeSession, deadline, reconcile, startSession } from './clock.ts';
 import type { FocusSession } from './clock.ts';
 import {
-  ORIGIN, ACTIVE_STUDY_URL, DEFAULT_SETTINGS, SETTINGS_KEY, TIMER_KEY,
+  ORIGIN, DEFAULT_SETTINGS, SETTINGS_KEY, TIMER_KEY,
 } from './protocol.ts';
 import type { WarningPlan, DesktopCommand, DesktopState, AccountCommand, AccountState, ScheduleCommand, ScheduledStudy, StudyCommand, TimerCommand, TimerSettings, TimerState, TutorCommand } from './protocol.ts';
 
@@ -617,9 +618,10 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === STUDY_ALARM) void queueAccount(study.tick).catch(() => undefined);
   if (alarm.name === SCHEDULE_ALARM) void queueAccount(scheduler.tick).catch(() => undefined);
 });
+const returnToStudy = createStudyReturn(chrome.tabs);
 chrome.notifications.onClicked.addListener((id) => {
   if (id !== NOTICE_ID && id !== NOTICE && id !== SCHEDULE_NOTICE) return;
-  void chrome.tabs.create({ url: ACTIVE_STUDY_URL }).catch(() => undefined);
+  void returnToStudy().catch(() => undefined);
   void chrome.notifications.clear(id).catch(() => undefined);
 });
 
