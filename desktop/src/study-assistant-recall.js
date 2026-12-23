@@ -107,6 +107,45 @@ function goalReview(items, plan) {
     .slice(0, 3);
 }
 
+function quickReview(items, matches) {
+  const ordered = [...items].sort(byDue);
+
+  const retries = [];
+  const due = [];
+  const unscheduled = [];
+
+  for (const item of ordered) {
+    const days = item.daysUntilReview;
+    if (days == null) {
+      unscheduled.push(item);
+    } else if (item.retryDue && days <= 0) {
+      retries.push(item);
+    } else if (days <= 0) {
+      due.push(item);
+    }
+  }
+
+  const groups = [retries, due, unscheduled];
+  const selection = [];
+
+  for (const group of groups) {
+    const matched = matches.filter(item => group.includes(item));
+    const nonMatches = group.filter(item => !matches.includes(item));
+
+    selection.push(...matched, ...nonMatches);
+  }
+
+  const finalSelection = selection.slice(0, 3);
+
+  let label = 'Quick review';
+  if (retries.length > 0) label = 'Retry first';
+  else if (due.length > 0) label = 'Due now';
+  else if (matches.includes(finalSelection[0])) label = 'From this topic';
+  else if (!selection.length) label = 'Nothing due';
+
+  return { ordered, selection: finalSelection, label };
+}
+
 function chooseReview(items, matches, dueOnly) {
   const ordered = [...items].sort(byDue);
   const focused = !dueOnly && matches.length > 0;
@@ -375,4 +414,4 @@ function makeClozeCards(text) {
   return cards;
 }
 
-if (typeof module !== 'undefined') module.exports = { wordCheckSummary, recallSummary, sessionPractice, samePracticePlan, recallHints, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount };
+if (typeof module !== 'undefined') module.exports = { quickReview, wordCheckSummary, recallSummary, sessionPractice, samePracticePlan, recallHints, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount };

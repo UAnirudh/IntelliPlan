@@ -2029,7 +2029,7 @@ const unsubscribeSessionChanges = assistant.onSessionChanged(reason => {
   void refreshPlan();
 });
 window.addEventListener('pagehide', unsubscribeSessionChanges, { once: true });
-refreshPlan();
+const initialPlan = refreshPlan();
 
 function setupRecall() {
   const dialog = $('recall');
@@ -2171,17 +2171,20 @@ function setupRecall() {
   }
 
   const unsubscribeReview = assistant.onQuickTool(tool => {
-    if (tool === 'review' && !document.querySelector('dialog[open]')) void startReview();
+    if (tool === 'review' && !document.querySelector('dialog[open]')) void startReview({ quick: true });
   });
   window.addEventListener('pagehide', unsubscribeReview, { once: true });
 
-  async function startReview({ dueOnly = false, plan = null, goal = false } = {}) {
+  async function startReview({ quick = false, dueOnly = false, plan = null, goal = false } = {}) {
     if (dialog.open || (dueOnly && $('review-due').hidden)) return;
     dueRequest++;
     const currentGen = ++generation;
     message('Opening notes…', '');
     dialog.showModal();
     const result = await assistant.reviewNotes().catch(() => null);
+    if (quick && !sessionView) {
+      await Promise.race([initialPlan, new Promise(resolve => setTimeout(resolve, 750))]);
+    }
     if (currentGen !== generation || !dialog.open) return;
     reviewedCards = Array.isArray(result?.items) ? result.items : [];
     if (plan) {
@@ -2213,7 +2216,18 @@ function setupRecall() {
     } else {
       canSchedule = result.canSchedule === true;
       const matches = dueOnly ? [] : relatedNotes(result.items, sessionView);
-      const { ordered, selection, dueCount } = chooseReview(result.items, matches, dueOnly);
+      const { ordered, selection, dueCount, label } = quick
+        ? quickReview(result.items, matches)
+        : chooseReview(result.items, matches, dueOnly);
+      if (quick && !selection.length) {
+        const days = ordered[0].daysUntilReview;
+        message('All caught up', days === 1 ? 'Your next review is tomorrow.' : 'Your next review is in ' + days + ' days.');
+        focus.hidden = false;
+        $('recall-context').textContent = 'Optional practice';
+        includeAll.textContent = 'Review early';
+        closeBtn.focus();
+        return;
+      }
       if (dueOnly && !dueCount) {
         message('All caught up', 'No cards are due right now.');
         return;
@@ -2221,7 +2235,7 @@ function setupRecall() {
       round = makeReviewRound(ordered, selection);
       if (round.omitted) {
         const context = dueCount ? 'Due now' : sessionView?.kind === 'next' ? 'Next up' : 'Studying';
-        $('recall-context').textContent = matches.length ? context + ' · ' + (sessionView.title || sessionView.course) : context;
+        $('recall-context').textContent = quick ? label : matches.length ? context + ' · ' + (sessionView.title || sessionView.course) : context;
         includeAll.textContent = 'Include all (' + result.items.length + ')';
       }
       renderNote();
@@ -2229,7 +2243,13 @@ function setupRecall() {
   }
 
   includeAll.addEventListener('click', event => {
-    if (!event.isTrusted || !dialog.open || !round?.omitted) return;
+    if (!event.isTrusted || !dialog.open || focus.hidden) return;
+    if (!round && reviewedCards.length) {
+      round = makeReviewRound([...reviewedCards].sort(byDue), []);
+      renderNote();
+      return;
+    }
+    if (!round?.omitted) return;
     const finished = !round.remaining;
     round.includeAll();
     if (finished) renderNote();

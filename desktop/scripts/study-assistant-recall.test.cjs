@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { wordCheckSummary, recallSummary, sessionPractice, samePracticePlan, recallHints, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount } = require('../src/study-assistant-recall.js');
+const { quickReview, wordCheckSummary, recallSummary, sessionPractice, samePracticePlan, recallHints, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount } = require('../src/study-assistant-recall.js');
 
 test('due badges refresh across UTC midnight, after 15 minutes or after clock rollback', () => {
   const now = Date.UTC(2026, 10, 1);
@@ -588,3 +588,44 @@ for (const { name, input, expected } of [
     assert.equal(wordCheckSummary(input), expected);
   });
 }
+
+test('quick review puts retries first, keeps stable ties and leaves future cards for later', () => {
+  const items = [
+    { id: 1, daysUntilReview: 0, retryDue: false },
+    { id: 2, daysUntilReview: 0, retryDue: true },
+    { id: 3, daysUntilReview: 5, retryDue: false },
+    { id: 4, daysUntilReview: null, retryDue: false }
+  ];
+
+  assert.deepEqual(quickReview(items, []).selection.map(i => i.id), [2, 1, 4]);
+  assert.strictEqual(quickReview(items, []).label, 'Retry first');
+
+  const matches = [items[1]]; // Match the retry
+  assert.deepEqual(quickReview(items, matches).selection.map(i => i.id), [2, 1, 4]);
+
+  const futureOnly = [{ id: 5, daysUntilReview: 10 }];
+  assert.deepEqual(quickReview(futureOnly, []).selection, [], 'Exclude future cards');
+
+  const mixed = [
+    { id: 1, daysUntilReview: 0, retryDue: true },
+    { id: 2, daysUntilReview: 0, retryDue: false },
+    { id: 3, daysUntilReview: 0, retryDue: false }
+  ];
+  assert.deepEqual(quickReview(mixed, []).selection.map(i => i.id), [1, 2, 3]);
+
+  const stable = [
+    { id: 10, daysUntilReview: 0, retryDue: false },
+    { id: 11, daysUntilReview: 0, retryDue: false }
+  ];
+  assert.deepEqual(quickReview(stable, []).selection.map(i => i.id), [10, 11]);
+
+  const limit = [
+    { id: 1, daysUntilReview: 0, retryDue: true },
+    { id: 2, daysUntilReview: 0, retryDue: false },
+    { id: 3, daysUntilReview: 0, retryDue: false },
+    { id: 4, daysUntilReview: 0, retryDue: false }
+  ];
+  Object.freeze(limit);
+  assert.deepEqual(quickReview(limit, [limit[3], limit[2]]).selection, [limit[0], limit[3], limit[2]]);
+  assert.equal(quickReview(futureOnly, futureOnly).label, 'Nothing due');
+});

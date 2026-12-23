@@ -224,6 +224,17 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.url === '/api/learning-notes/review') {
     deckReads++;
+    if (process.argv.includes('--bar-review-only')) {
+      const items = [
+        { id: 'a'.repeat(32), title: 'Gravity', kind: 'concept', days_until_review: 2 },
+        { id: 'b'.repeat(32), title: 'Orbits', kind: 'concept', days_until_review: -3 },
+        { id: 'c'.repeat(32), title: 'Energy', kind: 'concept', days_until_review: 0, retry_due: true },
+        { id: 'd'.repeat(32), title: 'Mass', kind: 'concept', days_until_review: null },
+        { id: 'e'.repeat(32), title: 'Time', kind: 'concept', days_until_review: null },
+      ];
+      return send(200, { enabled: true, proof: 'synthetic-proof',
+        items: process.argv.includes('--future-deck') ? items.slice(0, 1) : items });
+    }
     if (savedQuizCards[0]?.course) {
       const card = savedQuizCards[0];
       return send(200, { enabled: true, proof: 'synthetic-proof', items: [
@@ -1404,7 +1415,21 @@ async function main() {
     assert.equal(await shownControl(bar, 'quick-review'), true);
     await click(bar, '#quick-review');
     await until(() => bar.webContents.getURL().endsWith('study-assistant.html') && !bar.webContents.isLoading(), 'review panel loaded');
-    await until(() => shownControl(bar, 'recall-reveal'), 'recall opened from bar');
+    if (process.argv.includes('--future-deck')) {
+      await until(async () => (await readText(bar, '#recall-title')) === 'All caught up', 'caught up');
+      assert.equal(await shownControl(bar, 'recall-reveal'), false);
+      assert.match(await readText(bar, '#recall-body'), /in 2 days/);
+      await click(bar, '#recall-all');
+      await until(() => shownControl(bar, 'recall-reveal'), 'early');
+      assert(await readText(bar, '#recall-title') === 'Gravity');
+    } else {
+      await until(() => shownControl(bar, 'recall-reveal'), 'reveal');
+      assert(await readText(bar, '#recall-title') === 'Energy');
+      assert.match(await readText(bar, '#recall-count'), /^0 of 3/);
+      assert.equal(await readText(bar, '#recall-context'), 'Retry first');
+      await click(bar, '#recall-all');
+      await until(async () => (await readText(bar, '#recall-count')).startsWith('0 of 5'), 'expanded deck');
+    }
     assert.doesNotMatch(await readText(bar, '#recall-body'), /Synthetic|Motion/);
     assert.deepEqual(scheduledReviews, []);
     assistant.suspend();
