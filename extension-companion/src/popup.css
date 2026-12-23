@@ -187,6 +187,8 @@
   .synced-content .panel-actions { flex-wrap: wrap; }
   .synced-content .button { justify-self: start; }
   .schedule-form, .schedule-summary { display: grid; gap: 7px; margin-block: 5px; }
+  .schedule-editor { background: var(--background); padding: 10px; border-radius: 10px; }
+  .schedule-summary:has(.schedule-editor) > .panel-actions { display: none; }
   .schedule-summary { border-top: 1px solid var(--border); padding-top: 8px; }
   .tutor-form { display: grid; gap: 9px; margin-top: 9px; }
   .tutor-link { margin-top: 5px; }

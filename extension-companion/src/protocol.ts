@@ -80,6 +80,7 @@ export interface ScheduledStudy {
 
 export type ScheduleCommand =
   | { type: 'schedule.read' }
+  | { type: 'schedule.edit'; id: string; startsAt: number; minutes: number }
   | { type: 'schedule.clear'; id: string }
   | { type: 'schedule.create'; title: string; minutes: number; startsAt: number;
       assignment?: ScheduledStudy['assignment']; resourceUrl?: string; openResource?: boolean };

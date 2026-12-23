@@ -197,6 +197,24 @@ def run_companion(test_closing):
         synced.get_by_label("Open the selected assignment").check()
         synced.get_by_role("button", name="Schedule synced start").click()
         expect(synced.get_by_text("Scheduled session", exact=True)).to_be_visible()
+        synced.get_by_role("button", name="Edit time").click()
+        editor = synced.locator(".schedule-editor")
+        start = editor.get_by_label("Start time")
+        expect(start).to_have_value(later)
+        editor.get_by_role("button", name="+30 min").click()
+        editor.get_by_role("button", name="Discard edits").click()
+        synced.get_by_role("button", name="Edit time").click()
+        expect(start).to_have_value(later)
+        editor.get_by_role("button", name="+15 min").click()
+        moved = datetime.fromisoformat(later) + timedelta(minutes=15)
+        expect(start).to_have_value(moved.strftime("%Y-%m-%dT%H:%M"))
+        editor.get_by_label("Duration in minutes").fill("12")
+        editor.screenshot(path=ARTIFACTS / "schedule-edit.png")
+        editor.get_by_role("button", name="Save changes").click()
+        expect(editor).to_be_hidden()
+        expect(synced.get_by_text("12 min", exact=False)).to_be_visible()
+        alarm = page.evaluate("chrome.alarms.get('scheduled-active-study')")
+        assert alarm["scheduledTime"] == int(moved.timestamp() * 1000)
         worker = context.service_workers[0]
         worker.evaluate("""() => { const original = chrome.tabs.create.bind(chrome.tabs); chrome.tabs.create = async options => { globalThis.__openedResource = options.url; return original(options); }; }""")
         with context.expect_page() as opened_resource:
@@ -207,6 +225,7 @@ def run_companion(test_closing):
             }""")
         assert worker.evaluate("globalThis.__openedResource") == "https://school.example/courses/1/assignments/4"
         expect(synced.get_by_text("Session started", exact=True)).to_be_visible()
+        assert session["planned_minutes"] == 12
         expect(synced.get_by_text("Running", exact=True)).to_be_visible()
 
         page.get_by_role("button", name="AI Tutor", exact=True).click()

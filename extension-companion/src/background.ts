@@ -212,6 +212,10 @@ function scheduleCommand(message: Record<string, unknown>): ScheduleCommand | nu
       return { type: message.type };
     case 'schedule.clear':
       return typeof message.id === 'string' ? { type: message.type, id: message.id } : null;
+    case 'schedule.edit':
+      if (typeof message.id !== 'string' || !message.id || typeof message.startsAt !== 'number' ||
+          !isStudyMinutes(message.minutes)) return null;
+      return { type: message.type, id: message.id, startsAt: message.startsAt, minutes: message.minutes };
     case 'schedule.create':
       if (typeof message.title !== 'string' || typeof message.startsAt !== 'number' ||
           !isStudyMinutes(message.minutes)) return null;

@@ -223,7 +223,9 @@ function Popup() {
       setSchedule(plan);
       if (plan?.status === 'fired') void studyCommand({ type: 'study.read' });
     } catch {
-      setScheduleError('Could not save the schedule. Check your internet connection and try again.');
+      setScheduleError(command.type === 'schedule.edit'
+        ? 'Could not update this session. Reopen Study to check its current time.'
+        : 'Could not save the schedule. Check your internet connection and try again.');
     } finally {
       setScheduleBusy(false);
     }

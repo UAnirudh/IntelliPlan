@@ -126,25 +126,51 @@ export function createStudyScheduler(deps: Dependencies) {
       return plan ? forPopup(plan) : null;
     }
 
-    const prior = await load();
-    if (prior?.status === 'pending' || prior?.status === 'attempting') {
-      throw new Error('Cancel the current schedule before making another.');
+    if (!Number.isInteger(message.minutes) || message.minutes < 1 || message.minutes > 300) {
+      throw new Error('Choose a duration between 1 and 300 minutes.');
     }
+    const prior = await load();
+    const token = await deps.getToken();
+    if (!token) throw new Error('Connect your IntelliPlan account before scheduling.');
+    const accountFingerprint = await fingerprint(token);
     const now = deps.now();
-    if (!Number.isFinite(message.startsAt) || message.startsAt <= now + 30_000 ||
+    if (!Number.isSafeInteger(message.startsAt) || message.startsAt <= now + 30_000 ||
         message.startsAt - now > MAX_ADVANCE_MS) {
       throw new Error('Choose a time between one minute and 30 days from now.');
     }
 
-    const token = await deps.getToken();
-    if (!token) throw new Error('Connect your IntelliPlan account before scheduling.');
+    if (message.type === 'schedule.edit') {
+      if (!prior || prior.id !== message.id || prior.status !== 'pending' ||
+          prior.accountFingerprint !== accountFingerprint) {
+        throw new Error('This scheduled session has changed.');
+      }
+      // Rotate the ID so an older popup cannot replace or cancel the edited start.
+      const stored = await save({
+        ...prior,
+        id: deps.uuid(),
+        startsAt: message.startsAt,
+        minutes: message.minutes,
+      });
+      try {
+        await deps.schedule(message.startsAt);
+      } catch (error) {
+        await save(prior);
+        await deps.schedule(prior.startsAt);
+        throw error;
+      }
+      return stored;
+    }
+
+    if (prior?.status === 'pending' || prior?.status === 'attempting') {
+      throw new Error('Cancel the current schedule before making another.');
+    }
     const current = await deps.command({ type: 'study.read' });
     if (current.status !== 'ready') throw new Error('Reconnect Active Study before scheduling a session.');
 
     const { assignment } = message;
     const stored = await save({
       id: deps.uuid(),
-      accountFingerprint: await fingerprint(token),
+      accountFingerprint,
       title: message.title.trim().slice(0, MAX_TITLE_LENGTH) || 'Focus session',
       minutes: message.minutes,
       startsAt: message.startsAt,
