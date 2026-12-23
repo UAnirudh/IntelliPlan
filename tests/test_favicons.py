@@ -53,3 +53,15 @@ def test_minimal_fallback_pages_include_icon_fallbacks():
         '/favicon.ico', '/static/icons/favicon-32.png',
         '/static/icons/brand-mark.svg', '/static/icons/brand-mark-180.png',
     }
+
+
+def test_navigation_uses_the_standalone_plani_mark():
+    client = App.app.test_client()
+    for path in ('/', '/login/account', '/register', '/prochoro'):
+        body = client.get(path).get_data(as_text=True)
+        assert 'class="logo-text"' not in body
+        assert 'aria-label="IntelliPlan home"' in body
+        assert '<img src="/static/icons/brand-mark.svg"' in body
+    svg = client.get('/static/icons/brand-mark.svg').get_data(as_text=True)
+    assert '<title>Plani</title>' in svg
+    assert 'prefers-color-scheme: dark' in svg

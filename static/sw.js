@@ -37,7 +37,7 @@
 // write parked by the tab and flushed by the worker behaves identically.
 importScripts('/static/js/ip-queue-core.js');
 
-const CACHE_NAME = 'intelliplan-v5';
+const CACHE_NAME = 'intelliplan-v6';
 const PAGE_CACHE = 'intelliplan-public-pages-v2';
 // Rendered signed-in HTML carries private account data. It must not be a
 // shared offline fallback after logout/account switching. Account-scoped API

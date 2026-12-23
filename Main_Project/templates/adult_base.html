@@ -18,7 +18,7 @@
   <a href="#adult-content" class="adult-skip">Skip to content</a>
   <div class="adult-layout">
     <aside class="adult-rail" aria-label="{{ 'Teacher' if adult_teacher else 'Family' }} navigation">
-      <a class="adult-brand" href="{{ adult_home }}" aria-label="IntelliPlan {{ 'Teacher' if adult_teacher else 'Family' }} home"><img src="/static/icons/brand-mark.svg" alt=""><span>IntelliPlan<small>{{ 'Teacher' if adult_teacher else 'Family' }}</small></span></a>
+      <a class="adult-brand" href="{{ adult_home }}" aria-label="IntelliPlan {{ 'Teacher' if adult_teacher else 'Family' }} home"><img src="/static/icons/brand-mark.svg" alt=""></a>
       <nav aria-label="Workspace">
         <a href="{{ adult_home }}" {% if active_page|default('parent') in ['teacher','parent'] %}aria-current="page"{% endif %}>Your students <span class="ip-arrow" data-direction="up-right" aria-hidden="true"></span></a>
         <a href="{{ adult_home }}#{{ 'invite' if adult_teacher else 'access' }}">Invite a student <span aria-hidden="true">+</span></a>
