@@ -33,6 +33,7 @@ from datetime import datetime, timezone, timedelta
 import time
 from time_utils import utcnow
 import blog_articles
+from intelliplan.services.prochoro import spotlight as prochoro_spotlight
 import bot_protection
 import cookie_policy
 import fallback_scheduler
@@ -612,12 +613,11 @@ def add_cors_headers(response):
     else:
         # Embeddable surface — Lotus + our own origin + local dev.
         graph_frames = " https://www.desmos.com/calculator/" if path == "/math" else ""
-        practice_frame = " https://prochoro.net" if path == "/prochoro" else ""
         response.headers.pop("X-Frame-Options", None)
         csp_value = _common_csp + (
             "frame-src https://meet.jit.si https://challenges.cloudflare.com "
                 "https://www.google.com https://docs.google.com https://drive.google.com "
-                f"https://recaptcha.google.com{graph_frames}{practice_frame}; "
+                f"https://recaptcha.google.com{graph_frames}; "
             "frame-ancestors 'self' https://lotus-72e3e.web.app "
             "https://intelliplan.tech http://localhost:5000"
         )
@@ -5177,6 +5177,7 @@ def landing():
     # showing fresh posts without a second list to keep in sync.
     return render_template("landing.html",
                            active_page="landing",
+                           prochoro=prochoro_spotlight('home'),
                            feature_waitlist_joined=_feature_waitlist_joined(current_user),
                            article_path=blog_articles.article_path,
                            # Guides only: comparisons have their own /compare path
@@ -5809,7 +5810,8 @@ def blog_index():
 
 @app.route("/prochoro")
 def prochoro_page():
-    return render_template("prochoro.html", active_page="prochoro")
+    return render_template("prochoro.html", active_page="prochoro",
+                           prochoro=prochoro_spotlight("recommendation"))
 
 
 @app.route("/blog/<slug>")
