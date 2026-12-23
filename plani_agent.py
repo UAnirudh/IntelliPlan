@@ -208,7 +208,7 @@ AGENT_TOOLS = [
             "dashboard, scheduler, calendar, classes, tutor, grades, gradebook, tests, "
             "priority, done, active-study, focus, study, flashcards, learn, library, "
             "extractor, math, writing, courses, memories, meetings, groups, "
-            "streak, connect, settings, command-center."
+            "streak, connect, settings, command-center, prochoro (AP practice), calendar-editor (move existing Google or Outlook events)."
         ),
         "parameters": {
             "section": {
@@ -220,12 +220,12 @@ AGENT_TOOLS = [
     },
     {
         "name": "connect_account",
-        "description": "Show the student a button that connects a school system or calendar. Use it when they ask about their assignments, grades or calendar and nothing is connected, or when they ask how to connect something.",
+        "description": "Show the student a button that connects a school system or calendar. Use it when they ask about their assignments, grades or calendar and nothing is connected, or when they ask how to connect something. Use canvas, studentvue, schoology, hac, google_calendar, outlook, google_drive, onedrive, notion, calendar_feed, or other.",
         "parameters": {
             "service": {
                 "type": "string",
                 "required": True,
-                "description": "One of: canvas | studentvue | schoology | hac | google_calendar | outlook | other",
+                "description": "One of: canvas | studentvue | schoology | hac | google_calendar | outlook | google_drive | onedrive | notion | calendar_feed | other",
             },
         },
     },
@@ -270,6 +270,8 @@ AGENT_TOOLS = [
 ]
 
 SECTION_URLS = {
+    "prochoro": "/prochoro",
+    "calendar-editor": "/scheduler/calendar#eventEditor",
     "dashboard": "/dashboard",
     "scheduler": "/scheduler",
     "calendar": "/scheduler/calendar",
@@ -309,6 +311,11 @@ CONNECT_LINKS = {
     "hac": ("Connect Home Access Center", "/login/hac"),
     "google_calendar": ("Connect Google Calendar", "/oauth/google"),
     "outlook": ("Connect Outlook", "/oauth/outlook"),
+    "outlook_calendar": ("Connect Outlook", "/oauth/outlook"),
+    "google_drive": ("Connect Google Drive", "/oauth/google-drive"),
+    "onedrive": ("Connect OneDrive", "/oauth/onedrive"),
+    "notion": ("Connect Notion", "/oauth/notion"),
+    "calendar_feed": ("Add a calendar link", "/login/calendar-feed"),
     "other": ("See every way to connect", "/connect"),
 }
 
@@ -359,6 +366,8 @@ INTELLIGENT BEHAVIOR:
   and times. If the student asks you to find a time, look up an opening first.
   The user must click Add to Google Calendar to publish. Confirm what is ready
   to review and only describe a completed write when the app has confirmed it.
+- To move an existing Google or Outlook event, use navigate_to with calendar-editor.
+  Have the student review and save the move there. Never add a duplicate event.
 - For review or flashcard workload, use list_flashcard_decks to check what
   is due, or open Flashcards when the student asks to start a review.
 - Use open_active_study for a named work block. For a page or feature without
@@ -410,12 +419,12 @@ def _get_user_id() -> int | None:
     return None
 
 
-def _parse_due_phrase(raw: str | None) -> str:
+def _parse_due_phrase(raw: str | None, today=None) -> str:
     """Map natural date phrases to YYYY-MM-DD. Returns '' if can't parse."""
     if not raw:
         return ""
     s = str(raw).strip().lower()
-    today = datetime.now().date()
+    today = today or datetime.now().date()
     if re.match(r"\d{4}-\d{2}-\d{2}", s):
         return s[:10]
     if s in ("today",):
@@ -518,11 +527,11 @@ def _source_data_allowed(user):
     return _capabilities_allowed(user, *policy.SOURCE_CAPABILITIES)
 
 
-def _permitted_lms_tasks(user_id):
+def _permitted_lms_tasks(user_id, **options):
     from App import collect_lms_assignments_for_user
     if not _source_data_allowed(_tool_user(user_id)):
         return []
-    return collect_lms_assignments_for_user(user_id) or []
+    return collect_lms_assignments_for_user(user_id, **options) or []
 
 
 def _tool_denial(name, args, user_id):
@@ -541,8 +550,12 @@ def _tool_denial(name, args, user_id):
         keys = _TOOL_CAPABILITIES.get(name, ())
         if name == 'connect_account':
             service = str(args.get('service') or '').lower().strip().replace(' ', '_')
-            keys = (service,) if service in policy.LMS_SOURCES else (
-                ('calendar',) if service in {'google_calendar', 'outlook'} else ())
+            if service in policy.SOURCE_CAPABILITIES:
+                keys = (service,)
+            elif service in {'google_calendar', 'outlook', 'outlook_calendar'}:
+                keys = ('calendar',)
+            elif service in {'google_drive', 'onedrive'}:
+                keys = ('uploads',)
         if not _capabilities_allowed(user, *keys):
             return {'error': 'policy_restricted', 'feature': ','.join(keys)}
         if name in _ACCOUNT_READ_TOOLS and not _ai_personalization_enabled(user):
@@ -796,7 +809,7 @@ def _execute_tool(name: str, args: dict, user_id: int) -> dict[str, Any]:
         save_dismissed, invalidate_lms_cache_for_user,
     )
 
-    today_str = datetime.now().strftime("%Y-%m-%d")
+    today_str = now_for(user_id).date().isoformat()
 
     if name == 'list_flashcard_decks':
         from flashcards import store
@@ -810,9 +823,11 @@ def _execute_tool(name: str, args: dict, user_id: int) -> dict[str, Any]:
 
     if name == "list_tasks":
         manual = ManualTask.query.filter_by(user_id=user_id).order_by(ManualTask.due_date.asc()).all()
+        sync = {}
         try:
-            lms = _permitted_lms_tasks(user_id)
+            lms = _permitted_lms_tasks(user_id, sync_status=sync)
         except Exception:
+            sync['source_incomplete'] = True
             lms = []
         items = []
         for t in manual:
@@ -848,7 +863,11 @@ def _execute_tool(name: str, args: dict, user_id: int) -> dict[str, Any]:
             items = [i for i in items if i["done"]]
         if course_q:
             items = [i for i in items if course_q in (i["course"] or "").lower()]
-        return {"tasks": items, "count": len(items)}
+        result = {"tasks": items, "count": len(items)}
+        if sync.get('source_incomplete'):
+            result.update(note="School sync is incomplete. More assignments may be due.",
+                          link={"label": "Check connections", "url": "/connect"})
+        return result
 
     if name == "search_tasks":
         q = (args.get("query") or "").lower().strip()
@@ -863,7 +882,7 @@ def _execute_tool(name: str, args: dict, user_id: int) -> dict[str, Any]:
             blob = (t["title"] + " " + t["course"]).lower()
             if q in blob:
                 hits.append(t)
-        return {"tasks": hits, "count": len(hits), "query": q}
+        return {**result, "tasks": hits, "count": len(hits), "query": q}
 
     if name == "list_courses":
         tasks = ManualTask.query.filter_by(user_id=user_id).all()
@@ -876,15 +895,15 @@ def _execute_tool(name: str, args: dict, user_id: int) -> dict[str, Any]:
         return {"courses": courses, "count": len(courses)}
 
     if name == "get_grades":
-        try:
-            grades = ImportedGrade.query.filter_by(user_id=user_id).all()
-            return {"grades": [{
-                "course": g.course,
-                "letter_grade": getattr(g, "letter_grade", None) or "",
-                "percentage": float(g.percentage) if g.percentage else None,
-            } for g in grades]}
-        except Exception:
-            return {"grades": [], "note": "Could not load grades"}
+        from App import _fetch_grades_for_personalization, _summarize_grade_signals
+        summary = _summarize_grade_signals(_fetch_grades_for_personalization(), max_courses=50)
+        rows = (summary or {}).get("course_grades", [])
+        result = {"grades": [{"course": row["course"], "letter_grade": row["letter"],
+                              "percentage": row["percent"]} for row in rows],
+                  "link": {"label": "View grades", "url": "/grades"}}
+        if not rows:
+            result["note"] = "No grade data returned. Check the grade source before assuming there are no grades."
+        return result
 
     if name == "get_schedule":
         s = SavedSchedule.query.filter_by(user_id=user_id, is_active=True).order_by(
@@ -989,7 +1008,7 @@ def _execute_tool(name: str, args: dict, user_id: int) -> dict[str, Any]:
         title = (args.get("title") or "").strip()
         if not title:
             return {"error": "Title is required."}
-        due = _parse_due_phrase(args.get("due_date")) or args.get("due_date") or ""
+        due = _parse_due_phrase(args.get("due_date"), now_for(user_id).date()) or args.get("due_date") or ""
         try:
             est = int(args.get("estimated_time") or 60)
         except (TypeError, ValueError):
@@ -1016,7 +1035,7 @@ def _execute_tool(name: str, args: dict, user_id: int) -> dict[str, Any]:
         if args.get("new_title"):
             task.title = args["new_title"]; changed.append("title")
         if args.get("due_date") is not None:
-            due = _parse_due_phrase(args["due_date"]) or args["due_date"]
+            due = _parse_due_phrase(args["due_date"], now_for(user_id).date()) or args["due_date"]
             task.due_date = due[:16] if due else ""
             changed.append("due_date")
         if args.get("priority"):
@@ -1602,17 +1621,16 @@ def build_agent_context(user_id: int) -> str:
     if not user or not _ai_personalization_enabled(user) or _tool_denial('list_tasks', {}, user_id):
         return ''
 
-    today = datetime.now().date()
+    today = now_for(user_id).date()
     today_str = today.strftime("%Y-%m-%d")
     parts: list[str] = []
 
     # ── Who they are ────────────────────────────────────────────────
+    grades_summary = None
+    if _source_data_allowed(user):
+        grades_summary = _safe(lambda: _summarize_grade_signals(_fetch_grades_for_personalization()))
+
     def _identity():
-        grades_summary = None
-        if _source_data_allowed(user):
-            grades_summary = _safe(
-                lambda: _summarize_grade_signals(_fetch_grades_for_personalization())
-            )
         block = build_student_context(
             user_id=user_id, grades_summary=grades_summary,
             depth='full' if _capabilities_allowed(user, 'scheduler') else 'thin'
@@ -1717,7 +1735,7 @@ def build_agent_context(user_id: int) -> str:
 
     # ── Courses and grades ──────────────────────────────────────────
     def _courses():
-        summary = _safe(lambda: _summarize_grade_signals(_fetch_grades_for_personalization()))
+        summary = grades_summary
         if not summary:
             return []
         out = []
@@ -1876,6 +1894,18 @@ def plani_agent():
         return jsonify({"status": "error",
             "reply": "No messages provided."}), 400
 
+    # Explicit page requests need no provider call or account data.
+    if messages[-1]['role'] == 'user':
+        command = messages[-1]['content'].strip().lower().rstrip('.!?')
+        match = re.fullmatch(r'(?:please )?(?:open|launch|show me|take me to) (?:my )?([a-z -]+)', command)
+        if match:
+            section = match[1].replace(' ', '-')
+            if section in SECTION_URLS:
+                result = _execute_tool('navigate_to', {'section': section}, user_id)
+                if result.get('link'):
+                    return jsonify(status='ok', reply='Here you go.', links=[result['link']],
+                                   navigate=result['navigate'], actions=[], tool_log=[], refresh=False)
+
     if _requests_week_plan(messages):
         # This path runs the existing first-party allocator, with the same
         # owner and policy checks, and sends no conversation to an AI provider.
@@ -1939,6 +1969,7 @@ def plani_agent():
     refresh_ui = False
     schedule_preview: dict | None = None
 
+    task_writes = {}
     for _round in range(MAX_TOOL_ROUNDS):
         if _processing_state(user_id) != processing_state:
             return jsonify(status='error', error='account_access_changed',
@@ -2016,10 +2047,20 @@ def plani_agent():
                     continue
                 args = {'export_calendar': False, **args}
                 result = plan_result = _execute_tool(name, args, user_id)
+            elif name in {'create_task', 'update_task', 'complete_task', 'delete_task'}:
+                key = (name, json.dumps(args, sort_keys=True))
+                if key in task_writes:
+                    results_text.append(f"[{name}] already applied: {json.dumps(task_writes[key])}")
+                    continue
+                result = _execute_tool(name, args, user_id)
+                if not result.get('error'):
+                    task_writes[key] = result
             elif name == 'save_note' and not _NOTE_REQUEST.search(last_user):
                 result = {'error': 'The student did not ask to save a separate note.'}
             else:
                 result = _execute_tool(name, args, user_id)
+            if result.get('error') == 'personalization_required':
+                result['link'] = {'label': 'Review personalization', 'url': '/settings'}
             token = result.pop('confirmation_token', None)
             if token:
                 confirmations.append(dict(result['event'], token=token))

@@ -1153,4 +1153,11 @@
       movingDate ? 'Saving the all-day series…' : 'Saving the series length…',
       movingDate ? 'All-day series updated.' : 'Series length updated.', 'Series');
   });
+  function openLinkedEditor() {
+    if (window.location?.hash !== '#eventEditor') return;
+    panel.open = true;
+    panel.scrollIntoView({block: 'center'});
+  }
+  window.addEventListener('hashchange', openLinkedEditor);
+  openLinkedEditor();
 }());

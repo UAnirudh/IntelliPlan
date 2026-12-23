@@ -1,0 +1,38 @@
+{% set on_home = active_page == 'landing' %}
+<div class="practice-intro">
+  <div>
+    {% if not on_home %}
+    <div class="practice-mascot">
+      <img src="https://prochoro.net/img/prochoro/hello.png" referrerpolicy="no-referrer" alt="Prochoro’s platypus">
+    </div>
+    {% endif %}
+    <p class="practice-label">IntelliPlan recommends</p>
+    {% if on_home %}<h2>Prochoro</h2>{% else %}<h1>Prochoro</h1>{% endif %}
+    {% if on_home %}
+    <p>Got five minutes before class? Try five AP questions or take on a rival in the Tower.</p>
+    {% else %}
+    <p>We like Prochoro for the gaps in a study plan. You can finish a round of AP practice while you wait for the bus.</p>
+    {% endif %}
+    <div class="practice-actions">
+      {% if on_home %}
+      <a href="/prochoro">Explore Prochoro <span aria-hidden="true">→</span></a>
+      {% else %}
+      <a href="https://prochoro.net/app/" data-launch>Practice here</a>
+      {% endif %}
+      <button type="button" data-share hidden>
+        <svg width="18" height="20" viewBox="0 0 18 20" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.6" fill="none" aria-hidden="true"><path d="M9 12V1m-4 4 4-4 4 4M5 8H2v10h14V8h-3"/></svg>
+        Share
+      </button>
+    </div>
+    <output aria-live="polite"></output>
+    {% if not on_home %}<small>Opens prochoro.net inside IntelliPlan.</small>{% endif %}
+  </div>
+  <div class="practice-sample" hidden role="group" aria-labelledby="sample-question">
+    <strong>AP Statistics <span>Sample question</span></strong>
+    <p id="sample-question">Which measure of center is least affected by a single extreme score?</p>
+    {% for answer in ['Mean', 'Median', 'Midrange'] %}
+    <button type="button" data-answer="{{ answer }}"><span>{{ 'ABC'[loop.index0] }}</span>{{ answer }}</button>
+    {% endfor %}
+    <output aria-live="polite">Pick an answer to check it.</output>
+  </div>
+</div>

@@ -1439,3 +1439,42 @@ def test_first_priority_shortcut_uses_local_ranking_and_rechecks_account_policy(
     assert denied.status_code == 403
     assert denied.json['error'] == 'personalization_required'
     assert len(read) == 1
+
+
+def test_canvas_grades_and_incomplete_task_sync(account, monkeypatch):
+    import canvas_helper
+    monkeypatch.setattr(App, 'get_grade_account', lambda: {
+        'login_type': 'canvas', 'canvas_url': 'https://school.example.test', 'canvas_token': 'fixture'})
+    monkeypatch.setattr(canvas_helper, 'get_grades', lambda url, token: [
+        {'course': 'Math', 'percentage': 0, 'letter': 'F'}])
+    assert tool(account, 'get_grades')['grades'] == [
+        {'course': 'Math', 'percentage': 0, 'letter_grade': 'F'}]
+
+    def partial(uid, sync_status):
+        sync_status['source_incomplete'] = True
+        return [{'source': 'canvas', 'title': 'Lab', 'course': 'Science'}]
+    monkeypatch.setattr(App, 'collect_lms_assignments_for_user', partial)
+    result = tool(account, 'search_tasks', {'query': 'lab'})
+    assert result['tasks'][0]['source'] == 'canvas'
+    assert result['link']['url'] == '/connect'
+
+
+def test_explicit_navigation_and_repeat_task_calls(account, monkeypatch):
+    client = signed_client(account)
+    for page, url in [('Prochoro', '/prochoro'), ('Calendar editor', '/scheduler/calendar#eventEditor')]:
+        response = client.post('/api/plani/agent', json={'message': 'Open ' + page})
+        assert response.json['links'][0]['url'] == url
+    fixture_generation(monkeypatch)
+    monkeypatch.setattr(plani, 'ai_available', lambda **kw: True)
+    monkeypatch.setattr(plani, 'build_agent_context', lambda uid: '')
+    monkeypatch.setattr('intelliplan.retrieval.retrieve_context', lambda *a: '')
+    create = '[[IP_ACTION]]{"action":"create_task","arguments":{"title":"Chem lab","due_date":"tomorrow"}}[[/IP_ACTION]]'
+    monkeypatch.setattr(plani, 'ai_chat', Mock(side_effect=[create, create, 'Saved']))
+    response = client.post('/api/plani/agent', json={'message': 'Add Chem lab due tomorrow'})
+    assert response.json['refresh']
+    assert len(response.json['actions']) == 1
+    with App.app.app_context():
+        task = App.ManualTask.query.filter_by(user_id=account[0], title='Chem lab').one()
+        assert task.due_date == '2026-10-21'
+    result = tool(account, 'update_task', {'title': 'Chem lab', 'new_title': 'Chem report'})
+    assert result['title'] == 'Chem report'

@@ -1080,8 +1080,16 @@ body {
       </div>
     </div>
 
+    {% if current_user is defined and current_user.is_authenticated %}
+    <nav class="plani-tools" aria-label="Plani shortcuts">
+      <a href="/dashboard">Tasks</a>
+      <a href="/scheduler/calendar#eventEditor">Calendar</a>
+      <a href="/prochoro">Prochoro</a>
+      <a href="/connect">Connect</a>
+    </nav>
+    {% endif %}
     <div id="planiInputArea">
-      <textarea id="planiInput" placeholder="Ask me anything about IntelliPlan…" rows="1"
+      <textarea id="planiInput" placeholder="Message {{ assistant_name }}…" rows="1"
         aria-label="Message to {{ assistant_name }}"
         onkeydown="handlePlaniKey(event)"
         oninput="autoResizePlani(this)"></textarea>
@@ -2132,8 +2140,10 @@ function openPlani() {
   planiOpen = true;
   hideBubble();
   document.getElementById('planiChat').classList.add('open');
-  if (planiHistory.length === 0) {
-    addMsg('bot', "Hey there! I'm your IntelliPlan assistant. I can help you navigate the platform, explain features, or answer study questions. What can I help you with?");
+  if (!document.getElementById('planiMessages').children.length) {
+    if (document.body.dataset.userId) {
+      addMsg('bot', "What’s on your plate? I can check assignments, update tasks or help find time on your calendar.", false);
+    } else addMsg('bot', "Hey there! I'm your IntelliPlan assistant. I can help you navigate the platform, explain features, or answer study questions. What can I help you with?");
   }
   setTimeout(() => document.getElementById('planiInput').focus(), 220);
 }
@@ -2207,25 +2217,97 @@ function setTyping(show) {
 }
 
 /* ─── SEND ───────────────────────────── */
+function renderPlaniResults(data, owner) {
+  const log = document.getElementById('planiMessages');
+  const row = document.createElement('div');
+  row.className = 'plani-results';
+  for (const action of data.actions || []) {
+    const receipt = document.createElement('small');
+    receipt.textContent = action;
+    row.appendChild(receipt);
+  }
+  const links = [...(data.links || [])];
+  if (!links.length && data.navigate) links.push({label:'Open page', url:data.navigate});
+  if (data.schedule) links.push({label:'Open scheduler', url:'/scheduler'});
+  else if (data.refresh && !links.length) links.push({label:'View dashboard', url:'/dashboard'});
+  const seen = new Set();
+  for (const link of links) {
+    if (!link || typeof link.url !== 'string' || seen.has(link.url)) continue;
+    const internal = /^\/(?:[a-z0-9][a-z0-9/-]*)?$/i.test(link.url)
+      || link.url === '/scheduler/calendar#eventEditor'
+      || /^\/active\?block=[\w%+.-]+&date=\d{4}-\d{2}-\d{2}$/.test(link.url);
+    if (!internal && !/^https:\/\//i.test(link.url)) continue;
+    seen.add(link.url);
+    const anchor = document.createElement('a');
+    anchor.href = link.url;
+    anchor.textContent = link.label;
+    if (!internal) { anchor.target = '_blank'; anchor.rel = 'noopener noreferrer'; }
+    row.appendChild(anchor);
+  }
+  for (const draft of data.confirmations || []) {
+    const title = document.createElement('strong');
+    title.textContent = draft.title;
+    const when = document.createElement('span');
+    when.textContent = [draft.date, draft.start + ' – ' + draft.end, draft.timezone].filter(Boolean).join(' · ');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = 'Add to Google Calendar';
+    const status = document.createElement('span');
+    status.setAttribute('role', 'status');
+    button.onclick = async () => {
+      button.disabled = true;
+      status.textContent = 'Adding event…';
+      try {
+        const response = await fetch('/api/plani/confirm-calendar', {
+          method:'POST', headers:{'Content-Type':'application/json','X-IntelliPlan-Chat-Owner':owner},
+          body:JSON.stringify({token:draft.token})
+        });
+        const result = await response.json();
+        if (!response.ok || (!result.created && !result.skipped)) throw new Error(result.message || 'Calendar did not confirm the save.');
+        status.textContent = result.created ? 'Added to Google Calendar' : 'Already in Google Calendar';
+        button.remove();
+      } catch (error) {
+        status.textContent = error.message;
+        button.disabled = false;
+      }
+      log.scrollTop = log.scrollHeight;
+    };
+    row.append(title, when, button, status);
+  }
+  if (row.children.length) log.appendChild(row);
+  log.scrollTop = log.scrollHeight;
+}
+
 async function sendPlaniMessage() {
   const input = document.getElementById('planiInput');
   const text  = input.value.trim();
-  if (!text) return;
+  const owner = document.body?.dataset?.userId;
+  if (!text || document.getElementById('planiSendBtn').disabled) return;
   document.getElementById('planiSendBtn').disabled = true;
   const userEntry = {role: 'user', content: text};
   const userBubble = addMsg('user', text, false);
   setTyping(true);
   try {
-    const res  = await fetch('/api/chatbot', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({messages: [...planiHistory, userEntry]})
+    const headers = {'Content-Type':'application/json'};
+    if (owner) {
+      headers['X-IntelliPlan-Chat-Owner'] = owner;
+      headers['X-Timezone'] = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    }
+    const res = await fetch(owner ? '/api/plani/agent' : '/api/chatbot', {
+      method:'POST', headers,
+      body: JSON.stringify({messages: [...planiHistory.slice(-11), userEntry]})
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.reply || 'Plani could not answer just now. Try again from the composer.');
+    if (data.error === 'account_changed') { location.reload(); return; }
+    if ((!res.ok || data.status === 'error') && !data.refresh && !data.actions?.length) throw new Error(data.reply || data.message || 'Plani could not answer just now. Try again from the composer.');
     setTyping(false);
     if (input.value.trim() === text) { input.value = ''; input.style.height = ''; }
     planiHistory.push(userEntry);
-    addMsg('bot', data.reply || "I didn't catch that. Say it again?");
+    addMsg('bot', data.reply || data.message || 'Check the result below.');
+    if (owner) {
+      try { renderPlaniResults(data, owner); }
+      catch { addMsg('bot', 'Open Command Center to check the result before trying again.', false); }
+    }
   } catch(err) {
     setTyping(false);
     userBubble.remove();

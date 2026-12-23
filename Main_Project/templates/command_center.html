@@ -33,12 +33,18 @@
       <button class="command-chat__btn">Close</button>
     </form>
     <ul class="command-chat__prompts" aria-label="Example requests">
+      <li><button type="button" data-prompt="Check my Canvas assignments and grades. What should I work on first?"><strong>Check Canvas</strong><span class="ip-arrow" aria-hidden="true"></span></button></li>
+      <li><button type="button" data-prompt="Add a task to review my biology notes for 20 minutes tomorrow."><strong>Create a task</strong><span class="ip-arrow" aria-hidden="true"></span></button></li>
       <li><button type="button" data-prompt="What is on my calendar tomorrow? Find me a free 45-minute window."><strong>Find time tomorrow</strong><span class="ip-arrow" aria-hidden="true"></span></button></li>
       <li><button type="button" data-prompt="Add robotics to Google Calendar tomorrow from 4 to 5 PM."><strong>Add a calendar activity</strong><span class="ip-arrow" aria-hidden="true"></span></button></li>
       <li><button type="button" data-prompt="I cannot study tonight. Move my study blocks to another day."><strong>Rearrange my study plan</strong><span class="ip-arrow" aria-hidden="true"></span></button></li>
       <li><button type="button" data-prompt="Open Active Study for my biology lab."><strong>Open an Active Study block</strong><span class="ip-arrow" aria-hidden="true"></span></button></li>
     </ul>
-    <p>{{ assistant_name }} can also manage tasks, check grades, save notes, track outside courses, and open tools across IntelliPlan.</p>
+    <nav class="command-tools" aria-label="Open tools">
+      <a href="/scheduler/calendar#eventEditor">Move an event</a>
+      <a href="/prochoro">Prochoro</a>
+      <a href="/connect">Connections</a>
+    </nav>
   </dialog>
 
   <aside class="workspace-controls" id="workspaceControls" aria-label="Customize your workspace" hidden>
