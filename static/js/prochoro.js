@@ -3,16 +3,35 @@
   if (hero) {
     const toggle = hero.querySelector('.feature-switch');
     const [plani, practice] = hero.querySelector('#home-features').children;
-    toggle.hidden = practice.hidden = false;
+    const back = hero.querySelector('.practice-back');
+    const launch = practice.querySelector('[data-launch]');
+    const fallback = toggle.href;
+    practice.hidden = false;
     function show(next) {
       if (next === plani.inert) return;
-      if ((next ? plani : practice).contains(document.activeElement)) toggle.focus({preventScroll:true});
+      const restoreFocus = (next ? plani : practice).contains(document.activeElement)
+        || document.activeElement === back || document.activeElement === toggle;
       hero.classList.toggle('show-practice', next);
       plani.inert = next;
       practice.inert = !next;
-      toggle.querySelector('.switch-name').textContent = next ? 'Back to IntelliPlan' : 'Prochoro';
+      back.hidden = !next;
+      toggle.href = next ? launch.href : fallback;
+      toggle.target = next ? '_blank' : '_self';
+      toggle.rel = next ? 'noopener noreferrer' : '';
+      if (restoreFocus) (next ? back : toggle).focus({preventScroll:true});
     }
-    toggle.addEventListener('click', () => show(!plani.inert));
+    back.addEventListener('click', () => show(false));
+    toggle.addEventListener('click', event => {
+      if (plani.inert || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      show(true);
+    });
+    toggle.addEventListener('keydown', event => {
+      if (event.key === ' ' && !plani.inert) {
+        event.preventDefault();
+        show(true);
+      }
+    });
     hero.addEventListener('keydown', event => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.key === 'ArrowRight') show(true);
