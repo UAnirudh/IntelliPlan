@@ -1382,7 +1382,7 @@ async function main() {
     await until(() => dueReads > reads, 'count refreshed after review');
     dueCount = 0;
     await click(panel, '#review-due');
-    await until(async () => (await readText(panel, '#recall-title')) === 'All caught up', 'stale count');
+    await until(async () => (await readText(panel, '#recall-title')) === 'No cards due', 'stale count');
     assert.equal(await shownControl(panel, 'recall-reveal'), false);
     await click(panel, '#recall-close');
     await until(async () => !await shownControl(panel, 'review-due'), 'due badge hidden');
@@ -1395,6 +1395,7 @@ async function main() {
     return;
   }
   if (process.argv.includes('--focused-review-only')) {
+    reviewRecords[studyOfferScope] = [{ level: 5, stage: 0, due: 5 }];
     assistant.toggle();
     const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
     await until(async () => (await readText(panel, '#session-label')) === 'Up next', 'next course loaded');
@@ -1414,9 +1415,12 @@ async function main() {
     await click(panel, '#recall-got');
     await until(async () => (await readText(panel, '#recall-title')) === 'Review complete', 'focused round complete');
     assert.equal(await answer(), '');
+    await until(() => shownControl(panel, 'recall-skill'), 'post-review skill');
+    assert.match(await readText(panel, '#recall-skill'), /parentheses/);
     await click(panel, '#recall-all');
     await until(async () => (await readText(panel, '#recall-title')) === 'Gravity', 'other notes');
     assert.equal(await readText(panel, '#recall-count'), '1 of 3 recalled');
+    assert.equal(await shownControl(panel, 'recall-skill'), false);
     assert.equal(await shownControl(panel, 'recall-focus'), false);
     assert.deepEqual(received, []);
     assistant.suspend();
@@ -1426,8 +1430,8 @@ async function main() {
   }
   if (process.argv.includes('--bar-review-only')) {
     const history = process.argv.includes('--history');
-    if (history) reviewRecords[studyOfferScope] = [
-      { level: 11, stage: 0, due: 5, recent: '00101', lastDay: 4 },
+    if (history || process.argv.includes('--skill-bridge')) reviewRecords[studyOfferScope] = [
+      { level: 11, stage: 0, due: 5, recent: '11001', lastDay: 4 },
       { level: 6, stage: 1, due: 6, recent: '11', lastDay: 5 },
       { level: 5, stage: 2, due: Math.floor(Date.now() / 86400000) + 5, recent: '10111', lastDay: 5 },
     ];
@@ -1439,12 +1443,34 @@ async function main() {
     await click(bar, '#quick-review');
     await until(() => bar.webContents.getURL().endsWith('study-assistant.html') && !bar.webContents.isLoading(), 'review panel loaded');
     if (process.argv.includes('--future-deck')) {
-      await until(async () => (await readText(bar, '#recall-title')) === 'All caught up', 'caught up');
+      await until(async () => (await readText(bar, '#recall-title')) === 'No cards due', 'caught up');
       assert.equal(await shownControl(bar, 'recall-reveal'), false);
       assert.match(await readText(bar, '#recall-body'), /in 2 days/);
+      if (process.argv.includes('--skill-bridge')) {
+        await until(async () => (await readText(bar, '#recall-skill')).includes('negative coefficients'), 'due algebra');
+        assert.match(await readText(bar, '#recall-skill-reason'), /Guided on 2 of your last 3/);
+        await captureForReview(bar, 'skill-bridge.png');
+        await script(bar, 'document.getElementById("recall-skill").click()');
+        assert.equal(await script(bar, 'document.getElementById("skill-dialog").open'), false);
+        await click(bar, '#recall-skill');
+        await until(() => script(bar, 'document.getElementById("skill-dialog").open'), "open due skill");
+        assert.match(await readText(bar, '#skill-heading'), /negative coefficients/);
+        await click(bar, '#skill-close');
+        await until(() => shownControl(bar, 'recall-skill'), 'back to notes');
+        reviewRecords[studyOfferScope].shift();
+        await click(bar, '#recall-skill');
+        await until(async () => (await readText(bar, '#recall-skill')).includes('division'), 'stale choice refreshed');
+        assert.equal(await script(bar, 'document.getElementById("skill-dialog").open'), false);
+        await click(bar, '#recall-skill');
+        await until(() => script(bar, 'document.getElementById("skill-dialog").open'), "new choice");
+        assert.match(await readText(bar, '#skill-heading'), /division/);
+        await click(bar, '#skill-close');
+        assert.equal(reviewRecords[studyOfferScope].length, 2);
+      } else assert.equal(await shownControl(bar, 'recall-skill'), false);
       await click(bar, '#recall-all');
       await until(() => shownControl(bar, 'recall-reveal'), 'early');
       assert(await readText(bar, '#recall-title') === 'Gravity');
+      assert.equal(await shownControl(bar, 'recall-skill'), false);
     } else {
       await until(() => shownControl(bar, 'recall-reveal'), 'reveal');
       assert(await readText(bar, '#recall-title') === 'Energy');

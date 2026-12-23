@@ -170,12 +170,50 @@ function setupSkillReview($, assistant) {
   let round = null;
   let saving = false;
 
+  const recallBtn = $('recall-skill');
+  const recallContainer = $('recall');
+  let offerEnabled = false;
+  let offerGeneration = 0;
+  let suggested = null;
+
+  let reason = '';
+  function paintOffer(level, detail) {
+    reason = detail;
+    suggested = level;
+    recallBtn.hidden = !offerEnabled || !level;
+    $('recall-skill-name').textContent = recallBtn.hidden ? '' : 'Practice ' + skillNames[level];
+    $('recall-skill-reason').textContent = recallBtn.hidden ? '' : reason;
+  }
+
+  function setSkillOffer(enabled) {
+    offerGeneration++;
+    offerEnabled = enabled;
+    paintOffer(suggested, reason);
+  }
+
+  recallBtn.addEventListener('click', async event => {
+    if (!event.isTrusted || !document.hasFocus() || !recallContainer.open ||
+        recallBtn.hidden || recallBtn.disabled || saving || launch.disabled) return;
+    const request = offerGeneration;
+    recallBtn.disabled = true;
+    try {
+      await entry.refresh(suggested, (level, result) => {
+        if (request !== offerGeneration || !recallContainer.open || !document.hasFocus() ||
+            dialog.open || $('practice-history').open || saving) return;
+        round = skillRound(level, result);
+        if (round) startLevel(level, result);
+      });
+    } finally {
+      recallBtn.disabled = false;
+    }
+  });
+
   const entry = createReviewEntry(launch, { reviews: () => assistant.skillReviews() }, (level, result) => {
     if (dialog.open || saving || !document.hasFocus() || document.querySelector('dialog[open]') ||
         $('empty-chat').hidden || !launch.getClientRects().length) return;
     round = skillRound(level, result);
     if (round) startLevel(level, result);
-  });
+  }, null, paintOffer);
 
   setupPracticeHistory($, assistant, entry, (level, result) => {
     if (dialog.open || saving) return;
@@ -311,4 +349,5 @@ function setupSkillReview($, assistant) {
     if (!dialog.open && !$('practice-history').open && !saving && !launch.disabled) void entry.refresh();
   });
   void entry.refresh();
+  return setSkillOffer;
 }

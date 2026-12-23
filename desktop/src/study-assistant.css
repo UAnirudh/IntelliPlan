@@ -1099,3 +1099,20 @@ body:not(.cropping) #tutor-panel:has(#comparison:not([hidden])) #snapshot { max-
   }
   #session-practice:hover svg:last-child { transform: translateX(2px); }
 }
+
+#recall-skill {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 8px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  text-align: left;
+  color: var(--accent);
+  background: var(--tint);
+  border: 1px solid transparent;
+}
+#recall-skill::after { content: "\203A"; grid-area: 1 / 2 / 3; font-size: 1.35em; }
+#recall-skill-reason { font-weight: 400; color: var(--muted); }
+#recall-skill:hover { border-color: currentColor; }

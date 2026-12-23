@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { createReviewEntry } = require('../src/review-entry');
 
-function fixture() {
+function fixture(onSelection) {
   const title = {}, detail = {}, opens = [];
   const button = {
     querySelector: selector => selector === '.review-title' ? title : detail,
@@ -16,7 +16,7 @@ function fixture() {
   };
   let resolve;
   const response = new Promise(done => { resolve = done; });
-  const entry = createReviewEntry(button, { reviews: () => response }, level => opens.push(level), nextButton);
+  const entry = createReviewEntry(button, { reviews: () => response }, level => opens.push(level), nextButton, onSelection);
   return { entry, nextButton, button, title, detail, opens, resolve };
 }
 
@@ -130,4 +130,28 @@ test('offer a planning question only after repeated supported practice', () => {
     assert.equal(reflectionQuestion({ level, recent: '10' }), '');
     assert.match(reflectionQuestion({ level, recent: '100' }), /[?]$/);
   }
+});
+
+test('recommendations explain recent practice without overstating the history', () => {
+  const { skillReason } = require('../src/review-entry');
+  assert.equal(skillReason(null, 40), '');
+  assert.equal(skillReason({ due: 41, recent: '00' }, 40), '');
+  assert.equal(skillReason({ due: 40, recent: '00' }, 40), 'Guided on 2 of your last 2 practice days');
+  assert.equal(skillReason({ due: 39, recent: '11001' }, 40), 'Guided on 2 of your last 3 practice days');
+  assert.equal(skillReason({ due: 39, recent: '110' }, 40), 'Due 1 day ago');
+  assert.equal(skillReason({ due: 40 }, 40), 'Due today');
+  assert.equal(skillReason({ due: 35 }, 40), 'Due 5 days ago');
+  assert.equal(skillReason({ due: 9 }, 40), 'Ready to revisit');
+});
+
+test('a stale suggestion cannot interrupt the newly selected review', async () => {
+  const selections = [];
+  const { entry, resolve, opens } = fixture((level, reason) => selections.push([level, reason]));
+  entry.show({ today: 10, records: [{ level: 5, due: 10 }] });
+  const request = entry.refresh(5, () => assert.fail('stale selection opened'));
+  entry.show({ today: 10, records: [{ level: 1, due: 9 }] });
+  resolve({ today: 10, records: [{ level: 5, due: 10 }] });
+  await request;
+  assert.deepEqual(opens, []);
+  assert.deepEqual(selections, [[5, 'Due today'], [1, 'Due 1 day ago']]);
 });

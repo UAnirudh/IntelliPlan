@@ -35,7 +35,31 @@ function reflectionQuestion(record) {
   return record && practicePriority(record) ? reflectionQuestions[record.level] || '' : '';
 }
 
-function createReviewEntry(button, bridge, openGuide, nextButton) {
+function skillReason(record, today) {
+  if (!Number.isInteger(today) || !record || record.due < 0 || !Number.isInteger(record.due) || record.due > today) {
+    return '';
+  }
+
+  const priority = practicePriority(record);
+  if (priority > 0) {
+    return `Guided on ${priority} of your last ${Math.min(3, record.recent.length)} practice days`;
+  }
+
+  const diffDays = today - record.due;
+
+  if (diffDays > 30) {
+    return "Ready to revisit";
+  } else if (diffDays === 0) {
+    return "Due today";
+  } else if (diffDays === 1) {
+    return "Due 1 day ago";
+  } else {
+    return `Due ${diffDays} days ago`;
+  }
+}
+
+function createReviewEntry(button, bridge, openGuide, nextButton, onSelection) {
+  let reasons = new Map();
   let generation = 0, levels = [], index = 0;
   const titleEl = button.querySelector('.review-title');
   const detailEl = button.querySelector('.review-detail');
@@ -43,6 +67,7 @@ function createReviewEntry(button, bridge, openGuide, nextButton) {
   function paint() {
     const count = levels.length;
     button.hidden = count === 0;
+    onSelection?.(levels[index] ?? null, reasons.get(levels[index]) || '');
     titleEl.textContent = count ? 'Review ' + skillNames[levels[index]] : '';
     detailEl.textContent = count === 0 ? '' : count === 1 ? '1 skill due' : `${index + 1} of ${count} due`;
     if (nextButton) {
@@ -57,7 +82,9 @@ function createReviewEntry(button, bridge, openGuide, nextButton) {
   function show(result, selected) {
     generation++;
     button.disabled = false;
-    levels = (result?.records || []).filter(r => r.due <= result.today).map(r => r.level);
+    const due = (result?.records || []).filter(r => r.due <= result.today);
+    reasons = new Map(due.map(r => [r.level, skillReason(r, result.today)]));
+    levels = due.map(r => r.level);
     index = Math.max(0, levels.indexOf(selected));
     paint();
   }
@@ -69,7 +96,7 @@ function createReviewEntry(button, bridge, openGuide, nextButton) {
     }
   });
 
-  async function refresh(selected) {
+  async function refresh(selected, onReady = openGuide) {
     const request = ++generation;
     button.disabled = true;
     if (nextButton) nextButton.disabled = true;
@@ -80,7 +107,7 @@ function createReviewEntry(button, bridge, openGuide, nextButton) {
     if (request !== generation) return;
 
     show(result, selected);
-    if (selected && levels.includes(selected)) openGuide(selected, result);
+    if (selected && levels.includes(selected)) onReady(selected, result);
   }
 
   button.addEventListener('click', event => {
@@ -92,4 +119,4 @@ function createReviewEntry(button, bridge, openGuide, nextButton) {
   return { show, refresh };
 }
 
-if (typeof module === 'object') module.exports = { createReviewEntry, practicePriority, reflectionQuestion };
+if (typeof module === 'object') module.exports = { createReviewEntry, practicePriority, reflectionQuestion, skillReason };

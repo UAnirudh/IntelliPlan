@@ -1809,7 +1809,7 @@ $('cancel-study-move').addEventListener('click', cancelMove);
 $('show-agenda').addEventListener('click', event => {
   if (event.isTrusted) setAgendaOpen(agenda.hidden);
 });
-setupSkillReview($, assistant);
+const setSkillOffer = setupSkillReview($, assistant);
 $('open-monitoring').hidden = !navigator.platform.startsWith('Win');
 $('open-monitoring').addEventListener('click', async event => {
   if (!event.isTrusted) return;
@@ -2092,6 +2092,7 @@ function setupRecall() {
   });
 
   function message(title, body) {
+    setSkillOffer(false);
     summary.hidden = true;
     summary.textContent = '';
     clearHint();
@@ -2130,6 +2131,7 @@ function setupRecall() {
         schedule.hidden = saveReview.hidden = saveReview.disabled = false;
         scheduleStatus.textContent = 'Save dates and intervals to Learning notes. Cards you retry are due the next UTC day. Typed answers stay here.';
       }
+      setSkillOffer(true);
       (round.omitted ? includeAll : canSchedule ? saveReview : closeBtn).focus();
       return;
     }
@@ -2213,6 +2215,7 @@ function setupRecall() {
       message('Review is off', 'Check your learning notes settings. Your school may limit this feature.');
     } else if (!result.items.length && !dueOnly) {
       message('Make your first card', 'Save a learning note with a question as the title and an answer in the note.');
+      setSkillOffer(true);
     } else {
       canSchedule = result.canSchedule === true;
       const matches = dueOnly ? [] : relatedNotes(result.items, sessionView);
@@ -2221,15 +2224,17 @@ function setupRecall() {
         : chooseReview(result.items, matches, dueOnly);
       if (quick && !selection.length) {
         const days = ordered[0].daysUntilReview;
-        message('All caught up', days === 1 ? 'Your next review is tomorrow.' : 'Your next review is in ' + days + ' days.');
+        message('No cards due', days === 1 ? 'Your next review is tomorrow.' : 'Your next review is in ' + days + ' days.');
         focus.hidden = false;
         $('recall-context').textContent = 'Optional practice';
+        setSkillOffer(true);
         includeAll.textContent = 'Review early';
         closeBtn.focus();
         return;
       }
       if (dueOnly && !dueCount) {
-        message('All caught up', 'No cards are due right now.');
+        message('No cards due', 'Check back after your next study session.');
+      setSkillOffer(true);
         return;
       }
       round = makeReviewRound(ordered, selection);
