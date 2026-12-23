@@ -1582,6 +1582,36 @@ async function main() {
       assert.deepEqual(scheduledReviews, []);
       assert.match(await readText(panel, '#recall-summary'), /0 of 1 matched the source/,
         'a successful retry cannot replace the initial miss');
+      assert.match(await readText(panel, '#recall-independent'), /1 card without hints/);
+      await script(panel, 'document.getElementById("recall-independent").click()');
+      assert.equal(await shownControl(panel, 'recall-save'), true);
+      await click(panel, '#recall-independent');
+      await until(() => shownControl(panel, 'recall-reveal'), 'no-hint check');
+      assert.equal(await shownControl(panel, 'recall-hint'), false);
+      assert.equal(await script(panel, 'document.getElementById("recall-save").getClientRects().length'), 0);
+      assert.match(await readText(panel, '#recall-count'), /Without hints/);
+      assert.equal(await script(panel, 'document.querySelector("#recall-attempt").value'), '');
+      await click(panel, '#recall-return');
+      await until(() => shownControl(panel, 'recall-independent'), 'interrupted check can resume');
+      assert.doesNotMatch(await readText(panel, '#recall-summary'), /without hints/);
+      assert.equal(await shownControl(panel, 'recall-schedule'), true);
+      await click(panel, '#recall-independent');
+      await until(() => shownControl(panel, 'recall-reveal'), 'restart');
+      await pause(160);
+      await captureForReview(panel, 'no-hints.png');
+      await click(panel, '#recall-attempt');
+      await panel.webContents.insertText('Gravity');
+      await reveal();
+      assert.equal(await readText(panel, '#recall-feedback'), 'Exact match');
+      await click(panel, '#recall-got');
+      await until(() => shownControl(panel, 'recall-save'), 'original schedule available');
+      assert.equal(await shownControl(panel, 'recall-independent'), false);
+      const summary = await readText(panel, '#recall-summary');
+      assert.ok(summary.includes('0 of 1 matched the source'));
+      assert.ok(summary.includes('1 of 1 without hints'));
+      assert.deepEqual(scheduledReviews, []);
+      await pause(160);
+      await captureForReview(panel, 'no-hints-summary.png');
       await click(panel, '#recall-save');
 
       await until(() => scheduledReviews.length, 'schedule saved');
@@ -1614,6 +1644,16 @@ async function main() {
     assert.deepEqual(scheduledReviews, [], 'completion does not save automatically');
     await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     await captureForReview(panel, 'study-schedule.png');
+    await click(panel, '#recall-independent');
+    await until(() => shownControl(panel, 'recall-reveal'), 'self-check missed concept');
+    assert.equal(await readText(panel, '#recall-title'), 'Gravity');
+    await reveal();
+    assert.equal(await readText(panel, '#recall-again'), 'Still learning');
+    await click(panel, '#recall-again');
+    await until(() => shownControl(panel, 'recall-schedule'), 'finish without looping');
+    assert.match(await readText(panel, '#recall-summary'), /0 of 1 without hints/);
+    assert.equal(await shownControl(panel, 'recall-independent'), false);
+    assert.deepEqual(scheduledReviews, []);
     await click(panel, '#recall-save');
     await until(async () => (await readText(panel, '#recall-schedule-status')).includes('Schedule saved'), 'saved dates');
     assert.deepEqual(scheduledReviews, [{ proof: 'schedule-token', grades: [

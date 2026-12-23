@@ -235,6 +235,41 @@ function makeReviewRound(items, matches, { repeatMisses = true, maxMisses = Infi
   };
 }
 
+function makeIndependentCheck(cards, grades, firstChecks, hinted, checked) {
+  const selectionToCard = new Map();
+  cards.forEach(c => selectionToCard.set(c.selection, c));
+
+  const getPriority = (sel) => {
+    if (hinted.has(sel)) return 1;
+    if (firstChecks.get(sel) === false) return 2;
+    if (grades.get(sel) === true) return 3;
+    return 4;
+  };
+
+  const pool = [...selectionToCard.values()]
+    .filter(c => grades.has(c.selection) && !checked.has(c.selection) && getPriority(c.selection) < 4)
+    .sort((a, b) => getPriority(a.selection) - getPriority(b.selection))
+    .slice(0, 3);
+
+  if (pool.length === 0) return null;
+
+  let currentIndex = 0;
+  let recalledCount = 0;
+
+  return {
+    current: () => pool[currentIndex] ?? null,
+    mark: (recalled) => {
+      if (currentIndex >= pool.length) return;
+      if (recalled) recalledCount++;
+      checked.add(pool[currentIndex].selection);
+      currentIndex++;
+    },
+    get total() { return pool.length; },
+    get remaining() { return pool.length - currentIndex; },
+    get recalled() { return recalledCount; }
+  };
+}
+
 function recallHints(answer) {
   if (typeof answer !== 'string') return [];
   if (!/^\p{L}[\p{L}\p{M}]{4,47}$/u.test(answer)) return [];
@@ -414,4 +449,4 @@ function makeClozeCards(text) {
   return cards;
 }
 
-if (typeof module !== 'undefined') module.exports = { quickReview, wordCheckSummary, recallSummary, sessionPractice, samePracticePlan, recallHints, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount };
+if (typeof module !== 'undefined') module.exports = { makeIndependentCheck, quickReview, wordCheckSummary, recallSummary, sessionPractice, samePracticePlan, recallHints, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount };

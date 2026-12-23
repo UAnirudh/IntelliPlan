@@ -2053,6 +2053,14 @@ function setupRecall() {
   const scheduleStatus = $('recall-schedule-status');
   const grades = new Map();
   const firstChecks = new Map();
+  const hinted = new Set();
+  const checked = new Set();
+  const independentBtn = $('recall-independent');
+  const returnBtn = $('recall-return');
+  let independent = null;
+  let recalled = 0;
+  const nextCheck = () => makeIndependentCheck(reviewedCards, grades, firstChecks, hinted, checked);
+  const currentCard = () => independent?.current() || round.current();
   const summary = $('recall-summary');
   let reviewedCards = [];
   let canSchedule = false;
@@ -2085,6 +2093,7 @@ function setupRecall() {
     const itemHints = hints.get(round.current());
     if (!itemHints || hintIndex >= itemHints.length) return;
     clue.hidden = false;
+    hinted.add(round.current().selection);
     clue.textContent = itemHints[hintIndex++];
     hintBtn.hidden = hintIndex === itemHints.length;
     hintBtn.textContent = 'Another hint';
@@ -2093,6 +2102,10 @@ function setupRecall() {
 
   function message(title, body) {
     setSkillOffer(false);
+    independentBtn.hidden = true;
+    independentBtn.textContent = '';
+    returnBtn.hidden = !independent;
+    againBtn.textContent = independent ? 'Still learning' : 'Try again';
     summary.hidden = true;
     summary.textContent = '';
     clearHint();
@@ -2119,6 +2132,18 @@ function setupRecall() {
 
   function renderNote() {
     updateProgress();
+    if (independent) {
+      const item = independent.current();
+      const position = independent.total - independent.remaining + 1;
+      focus.hidden = true;
+      progressEl.max = independent.total;
+      progressEl.value = position - 1;
+      countEl.textContent = `Without hints · ${position} of ${independent.total}`;
+      message(item.title, 'Answer from memory, then compare with the original note.');
+      scratch.hidden = revealBtn.disabled = revealBtn.hidden = false;
+      attempt.focus({ preventScroll: true });
+      return;
+    }
     if (!round.remaining) {
       const retryCount = round.retries;
       message('Review complete', retryCount
@@ -2126,7 +2151,15 @@ function setupRecall() {
         : 'You finished this round without retries.');
       summary.textContent = [recallSummary(grades, reviewedCards), wordCheckSummary(firstChecks)]
         .filter(Boolean).join(' ');
+      if (checked.size) {
+        summary.textContent += `\nYou marked ${recalled} of ${checked.size} without hints. First attempts unchanged.`;
+      }
       summary.hidden = !summary.textContent;
+      const check = nextCheck();
+      if (check) {
+        independentBtn.hidden = false;
+        independentBtn.textContent = `Try ${check.total} card${check.total === 1 ? '' : 's'} without hints`;
+      }
       if (canSchedule) {
         schedule.hidden = saveReview.hidden = saveReview.disabled = false;
         scheduleStatus.textContent = 'Save dates and intervals to Learning notes. Cards you retry are due the next UTC day. Typed answers stay here.';
@@ -2247,6 +2280,25 @@ function setupRecall() {
     }
   }
 
+  function finishCheck() {
+    recalled += independent.recalled;
+    independent = null;
+    renderNote();
+  }
+
+  returnBtn.addEventListener('click', event => {
+    if (!event.isTrusted || !dialog.open || !independent || returnBtn.hidden) return;
+    generation++; // Ignore any note reveal still in flight.
+    finishCheck();
+  });
+
+  independentBtn.addEventListener('click', event => {
+    if (!event.isTrusted || !dialog.open || !round || round.remaining ||
+        independent || independentBtn.hidden || !document.hasFocus()) return;
+    independent = nextCheck();
+    if (independent) renderNote();
+  });
+
   includeAll.addEventListener('click', event => {
     if (!event.isTrusted || !dialog.open || focus.hidden) return;
     if (!round && reviewedCards.length) {
@@ -2265,11 +2317,11 @@ function setupRecall() {
   });
 
   revealBtn.addEventListener('click', async event => {
-    if (!event.isTrusted || !dialog.open || !round?.remaining || revealBtn.disabled) return;
+    if (!event.isTrusted || !dialog.open || !(independent || round?.remaining) || revealBtn.disabled || revealBtn.hidden) return;
     const currentGen = generation;
     revealBtn.disabled = true;
     clearHint();
-    const result = await assistant.revealNote(round.current().selection).catch(() => null);
+    const result = await assistant.revealNote(currentCard().selection).catch(() => null);
     if (currentGen !== generation || !dialog.open) return;
     if (!result?.text) {
       focus.hidden = true;
@@ -2281,9 +2333,9 @@ function setupRecall() {
     scratch.hidden = !attempt.value.trim();
     revealBtn.hidden = true;
     actionsEl.hidden = false;
-    const check = checkRecallWord(round.current(), result.text, attempt.value);
+    const check = checkRecallWord(currentCard(), result.text, attempt.value);
     if (check) {
-      const { selection } = round.current();
+      const { selection } = currentCard();
       if (!grades.has(selection)) firstChecks.set(selection, check.matched);
       feedback.textContent = check.matched ? 'Exact match' : `The source uses “${check.answer}”.`;
       feedback.hidden = false;
@@ -2297,6 +2349,12 @@ function setupRecall() {
   for (const button of [againBtn, gotBtn]) {
     button.addEventListener('click', event => {
       if (!event.isTrusted || !dialog.open || actionsEl.hidden) return;
+      if (independent) {
+        independent.mark(button === gotBtn);
+        if (!independent.remaining) finishCheck();
+        else renderNote();
+        return;
+      }
       const card = round.current();
       const { selection } = card;
       if (button === againBtn) hints.set(card, recallHints(recallAnswer(card, bodyEl.textContent)));
@@ -2311,6 +2369,7 @@ function setupRecall() {
     if (!event.isTrusted || !dialog.open || !canSchedule || !round || round.remaining || schedule.hidden) return;
     const currentGen = generation;
     canSchedule = false;
+    independentBtn.hidden = true;
     saveReview.disabled = includeAll.disabled = true;
     scheduleStatus.textContent = 'Saving review dates…';
     const entries = Array.from(grades, ([selection, again]) => ({ selection, again }));
@@ -2338,6 +2397,10 @@ function setupRecall() {
     hints.clear();
     grades.clear();
     firstChecks.clear();
+    hinted.clear();
+    checked.clear();
+    independent = null;
+    recalled = 0;
     reviewedCards = [];
     scheduleStatus.textContent = '';
     $('recall-context').textContent = '';

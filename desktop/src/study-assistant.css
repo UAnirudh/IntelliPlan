@@ -973,6 +973,7 @@ body:not(.cropping) #tutor-panel:has(#comparison:not([hidden])) #snapshot { max-
 #show-agenda:not([aria-expanded="true"]) { border-color: transparent; }
 #show-agenda:hover { background: var(--inset); }
 #recall-summary {
+  white-space: pre-line;
   background: var(--tint);
   border-radius: 12px;
   padding: 12px;
@@ -1116,3 +1117,15 @@ body:not(.cropping) #tutor-panel:has(#comparison:not([hidden])) #snapshot { max-
 #recall-skill::after { content: "\203A"; grid-area: 1 / 2 / 3; font-size: 1.35em; }
 #recall-skill-reason { font-weight: 400; color: var(--muted); }
 #recall-skill:hover { border-color: currentColor; }
+
+#recall-return { margin-top: 12px; }
+#recall-independent {
+  margin-top: 10px;
+  text-align: center;
+  width: 100%;
+  min-height: 38px;
+  color: var(--accent);
+  background: var(--tint);
+  border: 1px solid transparent;
+}
+#recall-independent:hover { border-color: currentColor; }
