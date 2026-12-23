@@ -850,7 +850,62 @@ subject.addEventListener('change', event => {
   subject.focus();
 });
 
+function renderReasoningReview(review) {
+  const field = $('guide-scratch');
+  const guideCount = $('guide-count');
+  const guideReview = $('guide-review');
+  const retryTitle = $('retry-title');
+  const retryAdvice = $('retry-advice');
+  const retryProgress = $('retry-progress');
+  const retryCoach = $('retry-coach');
+  const retryBack = $('retry-back');
+
+  guideReader.stop();
+  field.hidden = true;
+  guideCount.hidden = true;
+  guideReview.hidden = false;
+  guideReview.replaceChildren();
+
+  retryTitle.textContent = 'Review your reasoning';
+  retryAdvice.textContent = review.prompt;
+  retryProgress.textContent = 'Select a step to revise · Clears on close';
+  retryCoach.textContent = 'Done';
+  retryBack.hidden = true;
+
+  review.rows.forEach((row, index) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'reason-step';
+    if (index === review.target) btn.classList.add('suggested');
+
+    const strong = document.createElement('strong');
+    strong.textContent = `${index + 1} · ${row.label}`;
+    btn.appendChild(strong);
+
+    const span = document.createElement('span');
+    span.textContent = row.text || 'Add a response';
+    btn.appendChild(span);
+
+    btn.addEventListener('click', event => {
+      if (!canCoach(event) || guideReview.hidden) return;
+      coachIndex = index;
+      renderCoachingStep();
+      field.focus();
+    });
+    guideReview.appendChild(btn);
+  });
+  guideReader.update();
+  guideReview.children[review.target].focus({ preventScroll: true });
+  offer.scrollIntoView({ block: 'start' });
+}
+
+function clearReasoningReview() {
+  $('guide-review').hidden = true;
+  $('guide-review').replaceChildren();
+}
+
 function resetCoaching() {
+  clearReasoningReview();
   coachIndex = -1;
   equations.clear();
   guideScratch.clear();
@@ -867,6 +922,7 @@ function resetCoaching() {
 }
 
 function renderCoachingStep(level, schedule) {
+  clearReasoningReview();
   guideReader.stop();
   subject.hidden = false;
   const practice = coachIndex === 2 && subject.value === 'math';
@@ -883,7 +939,8 @@ function renderCoachingStep(level, schedule) {
   $('retry-progress').textContent = 'Step ' + (coachIndex + 1) + ' of 3 · On device';
   $('retry-progress').hidden = false;
   $('retry-back').hidden = coachIndex === 0;
-  $('retry-coach').textContent = coachIndex === 2 ? 'Done' : 'Next';
+  $('retry-coach').textContent = coachIndex !== 2 ? 'Next'
+    : guideScratch.review(subject.value) ? 'Review steps' : 'Done';
   guideReader.update();
   $(practice ? 'equation-input' : 'retry-coach').focus({ preventScroll: true });
 }
@@ -904,6 +961,8 @@ $('retry-coach').addEventListener('click', event => {
     $('retry-hint').hidden = true;
   }
   if (coachIndex === 2) {
+    const review = $('guide-review').hidden && guideScratch.review(subject.value);
+    if (review) return renderReasoningReview(review);
     const target = manualGuide ? $('guide-open') : tips;
     clearTip();
     target.focus();

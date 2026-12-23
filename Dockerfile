@@ -35,11 +35,12 @@ RUN cp artifacts/*.zip /companion.zip
 FROM python:3.13-slim AS overlay
 WORKDIR /build
 ADD --checksum=sha256:c9974747ee3feeb338be107d431eb7e53d4a3f37a6fd9af85f7ae554cd9385b8 https://github.com/electron/electron/releases/download/v43.8.4/electron-v43.8.4-win32-x64.zip runtime.zip
-COPY scripts/build_overlay_beta.py .
+RUN apt-get update && apt-get install -y --no-install-recommends nsis && rm -rf /var/lib/apt/lists/*
+COPY scripts/build_overlay_beta.py scripts/overlay.nsi ./
 COPY desktop/src desktop/src
 COPY desktop/package.json desktop/
-COPY static/icons/icon-512.png static/icons/
-RUN python build_overlay_beta.py runtime.zip desktop /overlay-win.zip
+COPY static/icons/icon-512.png static/icons/favicon.ico static/icons/
+RUN python build_overlay_beta.py runtime.zip desktop /overlay-win.exe
 
 FROM python:3.13-slim
 
@@ -63,7 +64,7 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 # Application source.
 COPY . .
 COPY --from=companion /companion.zip /opt/companion.zip
-COPY --from=overlay /overlay-win.zip /opt/overlay-win.zip
+COPY --from=overlay /overlay-win.exe /opt/overlay-win.exe
 
 # Runtime-writable dirs (excluded from the build context) that the app may
 # write to for uploads and filesystem sessions.

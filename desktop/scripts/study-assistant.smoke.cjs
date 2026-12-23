@@ -3023,6 +3023,47 @@ async function main() {
     await until(async () => /unavailable for this account/.test(await readText(indicator, '#message')),
       'server policy denies capture before source listing');
     assert.equal(await script(indicator, 'Boolean(stream)'), false);
+    if (process.argv.includes('--reasoning-only')) {
+      for (const [index, subject, first, last] of [
+        [2, 'writing', 'The narrator is unreliable.', 'The accounts contradict each other.'],
+        [3, 'reading', 'Trees cool streets.', 'Shade reduces direct sunlight.'],
+        [4, 'science', 'The shaded surface will be cooler.', 'It absorbs less energy from sunlight.']
+      ]) {
+        await click(indicator, '#guide-open');
+        await click(indicator, '#guide-subject');
+        for (const keyCode of [...Array(index).fill('Down'), 'Enter']) {
+          indicator.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+          indicator.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+        }
+        await until(async () => (await script(indicator, '$("guide-subject").value')) === subject, 'subject');
+        for (const answer of [first, subject === 'science' ? '' : first, last]) {
+          await click(indicator, '#guide-scratch');
+          if (answer) await indicator.webContents.insertText(answer);
+          await click(indicator, '#retry-coach');
+        }
+        assert.equal(await readText(indicator, '#retry-title'), 'Review your reasoning');
+        assert.match(await readText(indicator, '#retry-advice'), subject === 'science' ? /blank/ : /repeats/);
+        assert.equal(await script(indicator, '$("guide-review").children[1].classList.contains("suggested")'), true);
+        await click(indicator, '.reason-step.suggested');
+        assert.equal(await script(indicator, '$("guide-scratch").value'), subject === 'science' ? '' : first);
+        await script(indicator, '$("guide-scratch").select()');
+        await indicator.webContents.insertText(subject === 'writing' ? '<b>Chapter 2</b>' : 'The shaded surface measured 5 degrees cooler.');
+        await click(indicator, '#retry-coach');
+        assert.equal(await script(indicator, '$("guide-scratch").value'), last);
+        await click(indicator, '#retry-coach');
+        assert.doesNotMatch(await readText(indicator, '#retry-advice'), /blank|repeats/);
+        assert.equal(await script(indicator, '$("guide-review").querySelectorAll("b").length'), 0);
+        await captureForReview(indicator, 'reasoning-' + subject + '.png');
+        await click(indicator, '#retry-coach');
+        assert.equal(await script(indicator, 'offer.hidden && !$("guide-review").childElementCount && !$("guide-scratch").value && !stream && !cloudAllowed'), true);
+      }
+      assert.equal(monitoringFrames.length, 0);
+      assistant.suspend();
+      fixture.destroy();
+      tray.destroy();
+      console.log('PASS writing, reading and science self-checks, revision and clearing without capture');
+      return;
+    }
     if (process.argv.includes('--local-coach')) {
       await until(() => shownControl(indicator, 'due-review'), 'due review shortcut');
       await script(indicator, '$("next-skill").click()');

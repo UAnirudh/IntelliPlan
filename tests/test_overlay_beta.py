@@ -158,27 +158,34 @@ def test_overlay_browser(app, tmp_path):
 
 
 def test_private_windows_download(client, monkeypatch, tmp_path):
-    archive = tmp_path / 'desktop.zip'
-    monkeypatch.setattr('intelliplan.api.overlay_beta.WINDOWS_ARCHIVE', str(archive))
+    archive = tmp_path / 'desktop.exe'
+    monkeypatch.setattr('intelliplan.api.overlay_beta.WINDOWS_INSTALLER', str(archive))
     with client.session_transaction() as sess:
         sess['_user_id'] = OWNER_EMAIL
     assert client.get('/overlay/windows').status_code == 503
-    from zipfile import ZipFile
-    archive.write_bytes(b'not a zip')
+    archive.write_bytes(b'not an installer')
     assert client.get('/overlay').headers['X-Desktop-Package'] == 'unavailable'
     assert client.get('/overlay/windows').status_code == 503
-    with ZipFile(archive, 'w') as output:
-        for name in ['IntelliPlan.exe', 'resources/app/package.json',
-                     'resources/app/src/main.js', 'resources/app/src/overlay-login.js',
-                     'resources/app/src/study-assistant-bar.html']:
-            output.writestr(name, 'fixture')
+    content = bytearray(1024 * 1024 + 32)
+    content[:2] = b'MZ'
+    content[60:64] = (128).to_bytes(4, 'little')
+    content[128:132] = b'PE\x00\x00'
+    archive.write_bytes(content)
+    assert client.get('/overlay/windows').status_code == 503
+    content[516:532] = b'\xef\xbe\xad\xdeNullsoftInst'
+    content[536:540] = (len(content) - 512).to_bytes(4, 'little')
+    archive.write_bytes(content[:-1])
+    assert client.get('/overlay/windows').status_code == 503
+    archive.write_bytes(content)
+    assert b'Windows setup (.exe)' in client.get('/overlay').data
     assert client.get('/overlay').headers['X-Desktop-Package'] == 'ready'
     response = client.get('/overlay/windows')
     assert response.data == archive.read_bytes()
+    assert 'IntelliPlan-Overlay-Beta.exe' in response.headers['Content-Disposition']
     assert 'attachment' in response.headers['Content-Disposition']
     assert response.headers['Cache-Control'] == 'private, no-store'
     partial = client.get('/overlay/windows', headers={'Range': 'bytes=0-1'})
-    assert partial.status_code == 206 and partial.data == b'PK'
+    assert partial.status_code == 206 and partial.data == b'MZ'
     with client.session_transaction() as sess:
         sess['_user_id'] = 'admin_id'
     assert client.get('/overlay/windows', headers={'Range': 'bytes=0-1'}).status_code == 404

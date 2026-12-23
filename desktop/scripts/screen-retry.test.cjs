@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { makeRetryDetector, retryBounds, retryPlan, localCoachingStep, subjectCoachingStep, makeGuideScratch, makeEquationPractice } = require('../src/screen-retry.js');
+const { makeRetryDetector, retryBounds, retryPlan, localCoachingStep, subjectCoachingStep, reasoningReview, makeGuideScratch, makeEquationPractice } = require('../src/screen-retry.js');
 
 test('localCoachingStep returns correct steps for simpler style', () => {
   const step0 = localCoachingStep('simpler', 0);
@@ -145,9 +145,9 @@ test('unrelated screen changes, repeated blinking, and stale comparisons do not 
   }
 });
 
-test('subject guides have nine distinct steps and reject invalid selections', () => {
+test('subject guides have twelve distinct steps and reject invalid selections', () => {
   const prompts = new Set();
-  for (const sub of ['math', 'writing', 'reading']) {
+  for (const sub of ['math', 'writing', 'reading', 'science']) {
     for (const i of [0, 1, 2]) {
       const result = subjectCoachingStep(sub, i);
       assert.ok(result !== null, `Failed for ${sub} at ${i}`);
@@ -159,8 +159,8 @@ test('subject guides have nine distinct steps and reject invalid selections', ()
       prompts.add(result.prompt);
     }
   }
-  assert.equal(prompts.size, 9);
-  assert.strictEqual(subjectCoachingStep('science', 0), null);
+  assert.equal(prompts.size, 12);
+  assert.strictEqual(subjectCoachingStep('unknown', 0), null);
   assert.strictEqual(subjectCoachingStep('', 0), null);
   assert.strictEqual(subjectCoachingStep(null, 0), null);
   assert.strictEqual(subjectCoachingStep('math', -1), null);
@@ -381,4 +381,56 @@ test('negative coefficient practice distinguishes sign mistakes from independent
     assert.equal(game.check(String(next)).correct, true);
     assert.equal(game.independent(), true);
   }
+});
+
+const reasoningCases = [
+  {
+    name: "Valid Reading - Default Transfer",
+    subject: "reading",
+    answers: ["The book is about courage.", "The hero faces a dragon.", "It reminds me of my own life."],
+    expected: { target: 2 }
+  },
+  {
+    name: "Valid Writing - Missing Answer",
+    subject: "writing",
+    answers: ["", "The sun is hot.", "Heat causes expansion."],
+    expected: { target: 0 }
+  },
+  {
+    name: "Valid Science - Repeated Answer",
+    subject: "science",
+    answers: ["Water boils at 100C", "Water boils at 100C", "Heat adds energy."],
+    expected: { target: 1 }
+  },
+  {
+    name: "Invalid Subject",
+    subject: "math",
+    answers: ["1", "2", "3"],
+    expected: null
+  },
+  {
+    name: "Invalid Length",
+    subject: "reading",
+    answers: ["1", "2"],
+    expected: null
+  }
+];
+
+reasoningCases.forEach(tc => test(tc.name, () => {
+  const result = reasoningReview(tc.subject, tc.answers);
+  if (tc.expected === null) {
+    assert.strictEqual(result, null, `Failed ${tc.name}`);
+  } else {
+    assert.strictEqual(result.target, tc.expected.target, `Failed ${tc.name}`);
+    assert.ok(Array.isArray(result.rows), `Failed ${tc.name} (rows missing)`);
+  }
+}));
+
+test('local self-check preserves multilingual text and distinguishes signed measurements', () => {
+  assert.match(reasoningReview('reading', ['樹木', '葉', '植物']).prompt, /main idea/);
+  assert.match(reasoningReview('science', ['-5 C', '5 C', 'change']).prompt, /challenge/);
+  assert.equal(reasoningReview('writing', ['Café', 'ＣＡＦÉ!', 'explanation']).target, 1);
+  assert.match(reasoningReview('reading', ['A', 'a.', '  ']).prompt, /blank/);
+  assert.equal(reasoningReview('writing', ['a'.repeat(501), 'b', 'c']), null);
+  assert.equal(reasoningReview('__proto__', ['a', 'b', 'c']), null);
 });

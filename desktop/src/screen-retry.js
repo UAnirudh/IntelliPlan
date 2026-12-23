@@ -159,7 +159,7 @@ function localCoachingStep(style, index) {
 }
 
 function subjectCoachingStep(subject, index) {
-  if (!Number.isInteger(index) || index < 0 || index > 2 || !['math', 'writing', 'reading'].includes(subject)) return null;
+  if (!Number.isInteger(index) || index < 0 || index > 2 || !['math', 'writing', 'reading', 'science'].includes(subject)) return null;
   const data = {
     math: [
       {
@@ -173,6 +173,20 @@ function subjectCoachingStep(subject, index) {
       {
         title: "Try one yourself",
         prompt: "Solve for x, then check that your value makes both sides equal."
+      }
+    ],
+    science: [
+      {
+        title: 'Make a prediction',
+        prompt: 'What do you expect to change, and what will you keep the same? Write your prediction before looking at the results.'
+      },
+      {
+        title: 'Describe the observation',
+        prompt: 'What did you observe? Compare two measurements with units, or describe a visible change. Save your explanation for the next step.'
+      },
+      {
+        title: 'Explain the result',
+        prompt: 'Did the observation support your prediction? Use a scientific principle to explain why, and name one other possible cause.'
       }
     ],
     writing: [
@@ -206,6 +220,48 @@ function subjectCoachingStep(subject, index) {
   };
 
   return data[subject][index];
+}
+
+function reasoningReview(subject, answers) {
+  const validSubjects = ['reading', 'writing', 'science'];
+  if (!validSubjects.includes(subject) || !Array.isArray(answers) || answers.length !== 3) {
+    return null;
+  }
+
+  for (let i = 0; i < answers.length; i++) {
+    if (typeof answers[i] !== 'string' || answers[i].length > 500) {
+      return null;
+    }
+  }
+
+  const labels = {
+    reading: ['Main idea', 'Detail', 'Connection'],
+    writing: ['Claim', 'Evidence', 'Explanation'],
+    science: ['Prediction', 'Observation', 'Reasoning']
+  };
+
+  const currentLabels = labels[subject];
+  const rows = answers.map((ans, i) => ({
+    label: currentLabels[i],
+    text: ans.trim()
+  }));
+
+  // Keep signs, units and non-Latin writing distinct.
+  const normalized = rows.map(row => row.text.normalize('NFKC').toLowerCase()
+    .replace(/[.!?。！？]+$/u, '').replace(/\s+/gu, ' ').trim());
+  const missing = normalized.indexOf('');
+  const duplicate = normalized.findIndex((text, i) => normalized.indexOf(text) < i);
+  if (missing >= 0 || duplicate >= 0) {
+    const target = missing >= 0 ? missing : duplicate;
+    const cue = missing >= 0 ? 'One step is blank.' : 'This repeats an earlier step.';
+    return { rows, target, prompt: cue + ' ' + subjectCoachingStep(subject, target).prompt };
+  }
+  const transfer = {
+    reading: 'Which detail would be hardest to explain if you changed your main idea?',
+    writing: 'What might a skeptical reader question? Explain how your evidence answers that objection.',
+    science: 'What result would challenge your explanation? Describe a test that could rule out the other cause.'
+  };
+  return { rows, target: 2, prompt: transfer[subject] };
 }
 
 function makeGuideScratch(field, counter, stepCount = () => 3) {
@@ -250,6 +306,7 @@ function makeGuideScratch(field, counter, stepCount = () => 3) {
   return {
     show,
     clear,
+    review: subject => reasoningReview(subject, answers),
     summary
   };
 }
@@ -461,4 +518,4 @@ function makeEquationPractice(random = Math.random, start = 1) {
   }
 }
 
-if (typeof module === 'object') module.exports = { makeRetryDetector, retryBounds, retryPlan, localCoachingStep, subjectCoachingStep, makeGuideScratch, makeEquationPractice };
+if (typeof module === 'object') module.exports = { makeRetryDetector, retryBounds, retryPlan, localCoachingStep, subjectCoachingStep, reasoningReview, makeGuideScratch, makeEquationPractice };

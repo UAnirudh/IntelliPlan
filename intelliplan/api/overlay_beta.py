@@ -1,6 +1,5 @@
 import os
 from functools import lru_cache
-from zipfile import BadZipFile, ZipFile
 from flask import Blueprint, request, send_file, redirect
 from flask_login import current_user
 
@@ -10,29 +9,36 @@ overlay_beta = Blueprint('overlay_beta', __name__)
 OWNER_EMAIL = 'uanirudh0811@gmail.com'
 COMPANION_ID = 'lgiccfjebchlnmojpajnkjnefmegbocb'
 COMPANION_ARCHIVE = '/opt/companion.zip'
-WINDOWS_ARCHIVE = '/opt/overlay-win.zip'
+WINDOWS_INSTALLER = '/opt/overlay-win.exe'
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 @lru_cache(maxsize=2)
 def _packaged(path, size, modified):
-    # The web image is immutable. Only inspect the central directory once per build.
-    try:
-        with ZipFile(path) as archive:
-            return all(archive.getinfo(name).file_size > 0 for name in (
-                'IntelliPlan.exe', 'resources/app/package.json',
-                'resources/app/src/main.js', 'resources/app/src/overlay-login.js',
-                'resources/app/src/study-assistant-bar.html',
-            ))
-    except (BadZipFile, KeyError, OSError):
+    """Check PE and NSIS headers and reject truncated installers."""
+    if size < 1024 * 1024:
         return False
+    try:
+        with open(path, 'rb') as f:
+            header = f.read(1024 * 1024)
+    except OSError:
+        return False
+    pe = int.from_bytes(header[60:64], 'little')
+    if not header.startswith(b'MZ') or header[pe:pe + 4] != b'PE\x00\x00':
+        return False
+    # The unsigned NSIS first header starts on a sector boundary.
+    for offset in range(512, len(header) - 28, 512):
+        if header[offset + 4:offset + 20] == b'\xef\xbe\xad\xdeNullsoftInst':
+            length = int.from_bytes(header[offset + 24:offset + 28], 'little')
+            return offset + length == size
+    return False
 
 
 def _windows_ready():
     try:
-        stat = os.stat(WINDOWS_ARCHIVE)
+        stat = os.stat(WINDOWS_INSTALLER)
     except OSError:
         return False
-    return _packaged(WINDOWS_ARCHIVE, stat.st_size, stat.st_mtime_ns)
+    return _packaged(WINDOWS_INSTALLER, stat.st_size, stat.st_mtime_ns)
 
 
 def is_beta_owner(user):
@@ -92,10 +98,11 @@ def assets(name):
 
 @overlay_beta.get('/overlay/windows')
 def windows():
-    path = WINDOWS_ARCHIVE
+    path = WINDOWS_INSTALLER
     if not _windows_ready():
         return '', 503
-    return send_file(path, as_attachment=True, download_name='IntelliPlan-Windows-Beta.zip')
+    return send_file(path, as_attachment=True, mimetype='application/octet-stream',
+                     download_name='IntelliPlan-Overlay-Beta.exe')
 
 
 @overlay_beta.get('/overlay/companion')
