@@ -1,7 +1,7 @@
 'use strict';
 
 const skillNames = ['', 'addition', 'subtraction', 'negative solutions', 'x on both sides', 'parentheses', 'division',
-  'undoing addition', 'undoing subtraction', 'undoing multiplication', 'undoing division'];
+  'undoing addition', 'undoing subtraction', 'undoing multiplication', 'undoing division', 'negative coefficients'];
 
 function createReviewEntry(button, bridge, openGuide, nextButton) {
   let generation = 0, levels = [], index = 0;

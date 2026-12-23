@@ -432,3 +432,31 @@ test('one-step coach rejects ambiguous or invalid input', () => {
     assert.equal(makeCircleCoach(input), null);
   }
 });
+
+test('negative coefficients keep signs through isolation, division and transfer', () => {
+  for (const [eq, isolated, solution] of [
+    ['-3x + 4 = 19', '15', '-5'],
+    ['−2x - 3 = -10', '-7', '7/2'],
+    ['-x + 5 = 0', '-5', '5'],
+    ['-3x - 4 = -4', '0', '0'],
+    ['-99x + 999 = -9999', '-10998', '10998/99']
+  ]) {
+    const coach = makeCircleCoach(eq);
+    assert.equal(coach.level, 11);
+    assert.equal(coach.check(isolated).correct, true);
+    assert.match(coach.prompt(), /Divide both sides by -/);
+    assert.equal(coach.check(solution).done, true);
+    assert.equal(coach.checkSolo(solution).done, true);
+    const similar = makeCircleCoach(coach.similar(() => .25));
+    assert.equal(similar.level, 11);
+    assert.equal(similar.checkSolo(solution).correct, false);
+  }
+  const example = makeCircleCoach('-3x + 4 = 19');
+  assert.match(example.check('23').message, /subtract 4/);
+  assert.match(example.checkSolo('5').message, /sign.*negative quotient/);
+  assert.match(makeCircleCoach('-2x = 3').check('-1.5').message, /-3\/2/);
+  assert.equal(makeCircleCoach('-x = 7').check('-7').done, true);
+  for (const eq of ['--x = 4', '-0x + 2 = 5', '-100x = -2', '-2x / -4 = 8']) {
+    assert.equal(makeCircleCoach(eq), null);
+  }
+});

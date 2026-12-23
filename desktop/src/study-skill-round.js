@@ -2,7 +2,7 @@
 
 function dueSkills(result) {
   if (!Number.isInteger(result?.today) || !Array.isArray(result.records)) return [];
-  return result.records.filter(r => Number.isInteger(r?.level) && r.level >= 1 && r.level <= 10 &&
+  return result.records.filter(r => Number.isInteger(r?.level) && r.level >= 1 && r.level <= 11 &&
     Number.isInteger(r.due) && r.due <= result.today && Number.isInteger(r.stage) && r.stage >= 0 && r.stage <= 4);
 }
 

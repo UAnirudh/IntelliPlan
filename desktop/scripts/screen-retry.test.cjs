@@ -362,3 +362,23 @@ test('division feedback messages and recommended level', () => {
 
   assert.equal(game.recommendedLevel(), 5);
 });
+
+test('negative coefficient practice distinguishes sign mistakes from independent retries', () => {
+  function solve(game) {
+    const [, a, op, b, c] = game.current().equation.match(/^(-\d+)x ([+-]) (\d+) = (-?\d+)$/);
+    return (Number(c) - Number(op + b)) / Number(a);
+  }
+  for (const seed of [0, .25, .5, .99]) {
+    const game = makeEquationPractice(() => seed, 11);
+    const x = solve(game);
+    assert.match(game.check(String(-x)).message, /sign/);
+    assert.match(game.hint(), /Divide both sides by -/);
+    assert.equal(game.check(String(x)).correct, true);
+    assert.equal(game.independent(), false);
+    game.retry();
+    const next = solve(game);
+    assert.notEqual(x, next);
+    assert.equal(game.check(String(next)).correct, true);
+    assert.equal(game.independent(), true);
+  }
+});

@@ -1050,7 +1050,8 @@ async function main() {
   }
   if (process.argv.includes('--skill-panel-only')) {
     const mixed = process.argv.includes('--mixed-round');
-    reviewRecords[studyOfferScope] = [{ level: 6, stage: 0, due: 1 }];
+    const negative = process.argv.includes('--negative-coefficients');
+    reviewRecords[studyOfferScope] = [{ level: negative ? 11 : 6, stage: 0, due: 1 }];
     if (mixed) {
       reviewRecords[studyOfferScope].push({level: 2, stage: 3, due: 2}, {level: 1, stage: 0, due: 3});
       assistant.setBar(true);
@@ -1078,12 +1079,15 @@ async function main() {
     await click(panel, '#skill-launch');
     await until(() => script(panel, 'document.getElementById("skill-dialog").open'), 'retry');
     const eq = await readText(panel, '#skill-equation');
-    const match = eq.match(/^x \/ (\d+) ([+-]) (\d+) = (-?\d+)$/);
+    const match = negative ? eq.match(/^(-\d+)x ([+-]) (\d+) = (-?\d+)$/)
+      : eq.match(/^x \/ (\d+) ([+-]) (\d+) = (-?\d+)$/);
+    if (negative) assert.equal(await readText(panel, '#skill-heading'), 'Review negative coefficients');
     const divisor = parseInt(match[1]);
     const operator = match[2];
     const offset = parseInt(match[3]);
     const rhs = parseInt(match[4]);
-    const answer = (operator === '+' ? rhs - offset : rhs + offset) * divisor;
+    const isolated = operator === '+' ? rhs - offset : rhs + offset;
+    const answer = negative ? isolated / divisor : isolated * divisor;
     await click(panel, '#skill-input');
     await panel.webContents.insertText(String(answer));
     if (process.argv.includes('--guided-only')) {
@@ -3330,6 +3334,7 @@ async function main() {
     assert.equal(await script(indicator, 'selectionMode'), 'selected');
     if (process.argv.includes('--test-local-ocr')) await exerciseCropCoach();
     async function exerciseCropCoach(fraction = false) {
+      const negative = !fraction && process.argv.includes('--negative-coefficients');
       const simple = !fraction && process.argv.includes('--one-step');
       const quotient = !fraction && process.argv.includes('--quotient');
       const distribute = !fraction && process.argv.includes('--distribute');
@@ -3344,15 +3349,15 @@ async function main() {
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.fillStyle = 'black';
           ctx.font = '32px "Times New Roman"';
-          ctx.fillText('${simple ? '3x = 12' : quotient ? 'x / 3 + 4 = 9' : distribute ? '3(x + 4) = 21' : both ? '5x + 3 = 2x + 15' : fraction ? '6x + 2 = 6' : '3x + 12 = 27'}', 15, 65);
+          ctx.fillText('${negative ? '-3x + 4 = 19' : simple ? '3x = 12' : quotient ? 'x / 3 + 4 = 9' : distribute ? '3(x + 4) = 21' : both ? '5x + 3 = 2x + 15' : fraction ? '6x + 2 = 6' : '3x + 12 = 27'}', 15, 65);
         })()`);
       await click(indicator, '#crop-read');
       await until(() => shownControl(indicator, 'crop-work'), 'OCR finished');
 
       const equationValue = await script(indicator, '$("crop-equation").value.toLowerCase()');
-      assert.equal(equationValue.replaceAll(' ', ''), simple ? '3x=12' : quotient ? 'x/3+4=9' : distribute ? '3(x+4)=21' : both ? '5x+3=2x+15' : fraction ? '6x+2=6' : '3x+12=27');
-      if (simple || both || distribute || quotient) {
-        const steps = simple ? ['4'] : quotient ? ['5', '15'] : distribute ? ['12', '9', '3'] : ['3', '12', '4'];
+      assert.equal(equationValue.replaceAll(' ', '').replace(/[−–]/g, '-'), negative ? '-3x+4=19' : simple ? '3x=12' : quotient ? 'x/3+4=9' : distribute ? '3(x+4)=21' : both ? '5x+3=2x+15' : fraction ? '6x+2=6' : '3x+12=27');
+      if (negative || simple || both || distribute || quotient) {
+        const steps = negative ? ['15', '-5'] : simple ? ['4'] : quotient ? ['5', '15'] : distribute ? ['12', '9', '3'] : ['3', '12', '4'];
         await click(indicator, '#crop-start');
         for (const [index, step] of steps.entries()) {
           assert.match(await readText(indicator, '#coach-display'), new RegExp('Step ' + (index + 1) + ' of ' + steps.length));
@@ -3361,13 +3366,23 @@ async function main() {
           await click(indicator, '#crop-check');
           if (index === 0) {
             await pause(150);
-            await captureForReview(indicator, simple ? 'crop-one-step.png' : quotient ? 'crop-quotient.png' : distribute ? 'crop-distribute.png' : 'crop-both.png');
+            await captureForReview(indicator, negative ? 'crop-negative.png' : simple ? 'crop-one-step.png' : quotient ? 'crop-quotient.png' : distribute ? 'crop-distribute.png' : 'crop-both.png');
           }
         }
         assert.match(await readText(indicator, '#crop-status'), /Correct/);
         await click(indicator, '#crop-similar');
         const result = await script(indicator, '$("crop-equation").value');
-        if (simple) {
+        if (negative) {
+          const [, offset, rhs] = result.match(/^-3x \+ (\d+) = (-?\d+)$/);
+          const answer = (Number(rhs) - Number(offset)) / -3;
+          assert.notEqual(answer, -5);
+          await click(indicator, '#crop-answer');
+          await indicator.webContents.insertText(String(answer));
+          await click(indicator, '#crop-check');
+          assert.match(await readText(indicator, '#crop-status'), /Correct/);
+          await click(indicator, '#crop-schedule');
+          await until(() => reviewRecords[studyOfferScope]?.some(r => r.level === 11 && r.stage === 1), 'negative review saved');
+        } else if (simple) {
           assert.match(result, /^3x = /);
           const parts = result.split('=');
           const rightSide = parseInt(parts[1].trim());

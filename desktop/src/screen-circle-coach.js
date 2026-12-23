@@ -23,7 +23,7 @@ const readCoachNumber = (input) => {
 
 const coachFraction = (n, d) => {
   const gcd = (a, b) => b === 0 ? Math.abs(a) : gcd(b, a % b);
-  const common = gcd(n, d);
+  const common = gcd(n, d) * Math.sign(d);
   const num = n / common;
   const den = d / common;
 
@@ -34,28 +34,28 @@ const coachFraction = (n, d) => {
 function makeCircleCoach(text) {
   if (typeof text !== 'string' || text.length > 64) return null;
   text = text.trim().replace(/[−–]/g, '-');
-  const regex = /^(?<a_val>[1-9]\d?)\s*x\s*(?<op>[+-])\s*(?<b_val>[1-9]\d{0,2})\s*=\s*(?<c_val>-?\d{1,4})$/i;
+  const regex = /^(?<a_val>-?[1-9]\d?|-)\s*x\s*(?<op>[+-])\s*(?<b_val>[1-9]\d{0,2})\s*=\s*(?<c_val>-?\d{1,4})$/i;
   const match = text.match(regex);
 
   if (!match) return makeOneStepCoach(text) || makeBothSidesCoach(text) || makeDistributionCoach(text) || makeQuotientCoach(text);
 
-  const a = parseInt(match.groups.a_val);
+  const a = match.groups.a_val === '-' ? -1 : Number(match.groups.a_val);
   const op = match.groups.op;
   const b = parseInt(match.groups.b_val);
   const c = parseInt(match.groups.c_val);
 
-  return a < 2 ? null : makeLinearCoach(a, op, b, c);
+  return a === 1 ? null : makeLinearCoach(a, op, b, c);
 }
 
 function makeOneStepCoach(text) {
   const sum = text.match(/^x\s*([+-])\s*([1-9]\d{0,2})\s*=\s*(-?\d{1,4})$/i);
-  const product = text.match(/^([1-9]\d?)\s*x\s*=\s*(-?\d{1,4})$/i);
+  const product = text.match(/^(-?[1-9]\d?|-)\s*x\s*=\s*(-?\d{1,4})$/i);
   const quotient = text.match(/^x\s*[\/÷]\s*([1-9]\d?)\s*=\s*(-?\d{1,4})$/i);
   const match = sum || product || quotient;
   if (!match) return null;
   const level = sum ? (sum[1] === '+' ? 7 : 8) : product ? 9 : 10;
-  const operand = Number(match.at(-2));
-  if (!sum && operand < 2) return null;
+  const operand = match.at(-2) === '-' ? -1 : Number(match.at(-2));
+  if (!sum && operand === 1) return null;
   const rhs = Number(match.at(-1));
   const lhs = text.split('=')[0].trim().toLowerCase();
   const n = level === 7 ? rhs - operand : level === 8 ? rhs + operand : level === 10 ? rhs * operand : rhs;
@@ -81,7 +81,7 @@ function makeOneStepCoach(text) {
     return `${lhs} = ${next}`;
   }
 
-  return { level, prompt: () => 'Step 1 of 1 · ' + hint + ' What is x?', check, checkSolo: check, similar };
+  return { level: d < 0 ? 11 : level, prompt: () => 'Step 1 of 1 · ' + hint + ' What is x?', check, checkSolo: check, similar };
 }
 
 function makeQuotientCoach(text) {
@@ -267,9 +267,10 @@ function makeLinearCoach(a, op, b, c) {
     const sign = simplifiedC >= 0 ? 1 : -1;
     const magnitude = Math.floor(random() * 10) + 1;
     // Keep the fractional part so a follow-up practices the same denominator.
-    const remainder = Math.abs(simplifiedC) % a;
-    const candidate = magnitude * a + remainder;
-    const next = candidate === Math.abs(simplifiedC) ? candidate + a : candidate;
+    const size = Math.abs(a);
+    const remainder = Math.abs(simplifiedC) % size;
+    const candidate = magnitude * size + remainder;
+    const next = candidate === Math.abs(simplifiedC) ? candidate + size : candidate;
     const newC = sign * next + (op === '+' ? offset : -offset);
     return `${a}x ${op} ${offset} = ${newC}`;
   };
@@ -284,6 +285,11 @@ function makeLinearCoach(a, op, b, c) {
     if (n * a === simplifiedC * d) {
       const x = coachFraction(simplifiedC, a);
       return { correct: true, done: true, message: `Correct! ${a} × (${x}) ${op} ${b} = ${c}` };
+    }
+    if (a < 0 && n * a === -simplifiedC * d) {
+      const rule = simplifiedC < 0 ? 'Two negatives give a positive quotient.' :
+        'A positive divided by a negative gives a negative quotient.';
+      return { correct: false, done: false, message: 'Check the sign. ' + rule };
     }
     if (n === simplifiedC * d) {
       return { correct: false, done: false, message: 'You found the right side. Divide by ' + a + '.' };
@@ -302,7 +308,7 @@ function makeLinearCoach(a, op, b, c) {
   };
 
   return {
-    level: simplifiedC < 0 ? 3 : op === '-' ? 2 : 1,
+    level: a < 0 ? 11 : simplifiedC < 0 ? 3 : op === '-' ? 2 : 1,
     similar,
     checkSolo,
     prompt: (prior = 0, total = 2, reduced = '') => {
@@ -323,6 +329,10 @@ function makeLinearCoach(a, op, b, c) {
       if (val === simplifiedC) {
         step = 2;
         return { correct: true, done: false, message: 'Correct.' };
+      }
+      if (val === c + (op === '+' ? b : -b)) {
+        const undo = op === '+' ? 'subtract' : 'add';
+        return { correct: false, done: false, message: `To cancel ${op} ${b}, ${undo} ${b} on both sides. Keep the sign of the x term.` };
       }
       return { correct: false, done: false, message: `Not quite. Try calculating ${c} ${op === '+' ? '−' : '+'} ${b} again.` };
     }

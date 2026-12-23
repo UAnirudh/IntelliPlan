@@ -314,6 +314,15 @@ function twoSideHint({ a, b, c, k }, attempts) {
   return `Divide both sides of ${a}x = ${c - b} by ${a}.`;
 }
 
+function negativePractice(random, lastX) {
+  const a = -2 - Math.floor(random() * 8);
+  let b = Math.floor(random() * 10) + 1;
+  if (random() < 0.5) b = -b;
+  const value = Math.floor(random() * 20) - 10;
+  const x = value < 0 ? value : value + 1;
+  return buildPracticeEquation(a, b, x === lastX ? -x : x, 11, random);
+}
+
 function oneStepPractice(level, random, lastX) {
   const rand = (min, max) => Math.floor(random() * (max - min + 1)) + min;
   const a = rand(2, 9);
@@ -332,13 +341,13 @@ function oneStepPractice(level, random, lastX) {
 }
 
 function makeEquationPractice(random = Math.random, start = 1) {
-  let level = Number.isInteger(start) && start >= 1 && start <= 10 ? start : 1;
+  let level = Number.isInteger(start) && start >= 1 && start <= 11 ? start : 1;
   let attempts = 0;
   let lastX = null;
 
   const generate = () => {
     if (level >= 7) {
-      const problem = oneStepPractice(level, random, lastX);
+      const problem = level === 11 ? negativePractice(random, lastX) : oneStepPractice(level, random, lastX);
       lastX = problem.x;
       return problem;
     }
@@ -440,6 +449,10 @@ function makeEquationPractice(random = Math.random, start = 1) {
     if (state.k) return twoSideHint(state, attempts);
 
     const { a, b, c } = state;
+    if (level === 11 && attempts === 1 && val === -state.x) {
+      return 'Check the sign. ' + (c - b < 0 ? 'Dividing two negatives gives a positive.' :
+        'Dividing a positive by a negative gives a negative.');
+    }
     if (attempts === 1 && val !== c - b) {
       const undo = b > 0 ? 'Subtract ' + b + ' from' : 'Add ' + Math.abs(b) + ' to';
       return undo + ' both sides. What does that leave on the right?';
