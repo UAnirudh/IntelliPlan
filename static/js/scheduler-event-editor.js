@@ -66,6 +66,7 @@
   const earlier = document.getElementById('eventEarlier');
   const later = document.getElementById('eventLater');
   const lengthSelect = document.getElementById('eventLength');
+  const nextOpening = document.getElementById('eventNextOpening');
   const shorter = document.getElementById('eventShorter');
   const longer = document.getElementById('eventLonger');
   const fields = form.elements;
@@ -171,8 +172,8 @@
     const isAllDay = editable && !!selected().all_day;
     lengthSelect.disabled = fields.start.disabled = fields.end.disabled = value || !editable || isAllDay;
     fields.firstDay.disabled = fields.lastDay.disabled = value || !isAllDay;
-    moveEarlier.hidden = moveLater.hidden = !editable || isAllDay;
-    moveEarlier.disabled = moveLater.disabled = value || !editable || isAllDay;
+    nextOpening.hidden = moveEarlier.hidden = moveLater.hidden = !editable || isAllDay;
+    nextOpening.disabled = moveEarlier.disabled = moveLater.disabled = value || !editable || isAllDay;
     weekdayMove.disabled = earlier.disabled = later.disabled = shorter.disabled = longer.disabled = value || !editable;
     shorter.textContent = isAllDay ? '1 day shorter' : '15 minutes shorter';
     longer.textContent = isAllDay ? '1 day longer' : '15 minutes longer';
@@ -688,6 +689,63 @@
   longer.addEventListener('click', () => quickAdjust(0, 15));
   moveEarlier.addEventListener('click', () => quickAdjust(0, 0, -15));
   moveLater.addEventListener('click', () => quickAdjust(0, 0, 15));
+  nextOpening.addEventListener('click', async () => {
+    if (busy || !canReview() || selected().all_day) return;
+    const item = selected(), request = generation, agendaDate = day.value;
+    const current = () => request === generation && selected() === item && day.value === agendaDate;
+    resetReview();
+    setBusy(true);
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), 15000);
+    try {
+      const { start, end } = draft();
+      const duration = (Date.parse(end) - Date.parse(start)) / 60000;
+      if (!Number.isInteger(duration) || duration < 15 || duration > 240) {
+        throw new Error('Choose a whole-minute length from 15 minutes to 4 hours to find an opening.');
+      }
+      const local = new Date(start);
+      const date = start.slice(0, 10);
+      const query = new URLSearchParams({
+        date, tz: zone, duration, after_minute: local.getHours() * 60 + local.getMinutes(),
+      });
+      status.textContent = 'Checking for a later opening on ' + date + '…';
+      const response = await fetch('/api/scheduler/calendar?' + query, {
+        signal: controller.signal, cache: 'no-store',
+      });
+      const data = await response.json().catch(() => null);
+      if (!current()) return;
+      if (!response.ok || data?.calendar_unavailable !== false || data.date !== date) {
+        throw new Error('Could not check all calendars. Your draft is unchanged.');
+      }
+      let responseZone;
+      try {
+        const label = data.calendar_timezone_label;
+        if (label) responseZone = new Intl.DateTimeFormat('en', {
+          timeZone: label === 'UTC+00:00' ? 'UTC' : label,
+        }).resolvedOptions().timeZone;
+      } catch (_) { /* An unknown clock cannot be used for a local suggestion. */ }
+      if (!zone || responseZone !== zone) throw new Error('Your planner and device time zones differ. Choose a time manually.');
+      const opening = data.opening;
+      if (!opening) throw new Error('No later opening before 10 PM. Try a shorter length or another day.');
+      const proposedStart = date + 'T' + opening.start;
+      const proposedEnd = date + 'T' + opening.end;
+      const from = Date.parse(offsetTime(proposedStart));
+      const to = Date.parse(offsetTime(proposedEnd));
+      if (from <= Date.parse(start) || to - from !== duration * 60000) {
+        throw new Error('The opening did not match the requested timing. Choose a time manually.');
+      }
+      fields.start.value = previousTimedStart = proposedStart;
+      fields.end.value = proposedEnd;
+      syncLength();
+      status.textContent = 'Found a later opening in your agenda. Review the time before saving.';
+    } catch (error) {
+      if (current()) status.textContent = controller.signal.aborted
+        ? 'Calendar check timed out. Try again.' : error.message;
+    } finally {
+      clearTimeout(deadline);
+      if (generation === request) setBusy(false);
+    }
+  });
   restore.addEventListener('click', () => {
     if (busy || !canReview()) return;
     fillEventFields(selected());

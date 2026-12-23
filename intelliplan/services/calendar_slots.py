@@ -30,11 +30,14 @@ def free_time_summary(intervals, *, not_before=7 * 60):
 
 
 
-def first_opening(intervals, duration, *, earliest=0):
-    """Prefer an after-school opening, then look earlier in the day."""
+def first_opening(intervals, duration, *, earliest=0, chronological=False):
+    """Prefer after school unless moving an event to its next available time."""
     earliest = max(7 * 60, -(-earliest // 15) * 15)
     latest = 22 * 60 - duration + 1
-    for start, stop in ((max(15 * 60, earliest), latest), (earliest, min(15 * 60, latest))):
+    windows = ((earliest, latest),) if chronological else (
+        (max(15 * 60, earliest), latest), (earliest, min(15 * 60, latest)),
+    )
+    for start, stop in windows:
         for minute in range(start, stop, 15):
             end = minute + duration
             if all(end <= a or minute >= b for a, b in intervals):

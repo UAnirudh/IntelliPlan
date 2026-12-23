@@ -3,7 +3,7 @@
 import json
 import re
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from playwright.sync_api import sync_playwright
@@ -1286,6 +1286,7 @@ def test_all_day_dates_are_reviewed_and_sent_with_exclusive_end(browser_page, pr
     assert page.locator("#eventLonger").inner_text() == '1 day longer'
     assert page.locator("#eventMoveEarlier").is_hidden()
     assert page.locator("#eventMoveLater").is_hidden()
+    assert page.locator("#eventNextOpening").is_hidden()
     page.locator("#eventEditorReview").click()
     page.locator("#eventShorter").click()
     assert page.locator("#eventEditorSave").is_hidden()
@@ -1663,3 +1664,68 @@ def test_weekday_move_rejects_nonexistent_start_without_changing_draft(browser_p
     assert page.locator("[name=start]").input_value() == "2026-03-07T02:30"
     assert page.locator("[name=end]").input_value() == "2026-03-07T03:30"
     assert len(calls) == 0
+
+@pytest.mark.parametrize("override", [
+    {}, {"calendar_unavailable": True}, {"calendar_timezone_label": "America/New_York"},
+    {"opening": None}, {"opening": {"start": "15:30", "end": "16:30"}},
+    {"opening": {"start": "13:30", "end": "14:15"}}, {"date": "2026-12-03"},
+])
+def test_later_opening_preserves_draft_duration_and_requires_confirmation(browser_page, override):
+    page, calls = browser_page
+    queries = []
+
+    def availability(route):
+        queries.append(parse_qs(urlsplit(route.request.url).query))
+        route.fulfill(json={
+            "date": "2026-12-02", "calendar_unavailable": False,
+            "calendar_timezone_label": "America/Los_Angeles",
+            "opening": {"start": "15:30", "end": "16:15"}, **override,
+        })
+
+    page.route("**/api/scheduler/calendar?*", availability)
+    page.locator("summary").click()
+    page.locator("[name=event]").select_option("0")
+    page.locator("#eventShorter").click()
+    page.locator("#eventEditorReview").click()
+    page.locator("#eventNextOpening").click()
+    page.wait_for_function("!document.querySelector('#eventNextOpening').disabled")
+    assert queries == [{"after_minute": ["840"], "duration": ["45"],
+                        "date": ["2026-12-02"], "tz": ["America/Los_Angeles"]}]
+    assert page.locator("#eventEditorSave").is_hidden()
+    assert not calls
+    if override:
+        assert page.locator("[name=start]").input_value() == "2026-12-02T14:00"
+        assert page.locator("[name=end]").input_value() == "2026-12-02T14:45"
+        return
+    assert page.locator("[name=start]").input_value() == "2026-12-02T15:30"
+    assert page.locator("[name=end]").input_value() == "2026-12-02T16:15"
+    page.locator("#eventEditorReview").click()
+    assert not calls
+    page.locator("#eventEditorSave").click()
+    page.locator("#eventEditorStatus").get_by_text("Event updated.").wait_for()
+    assert calls[0]["start"] == "2026-12-02T15:30:00-08:00"
+    assert calls[0]["end"] == "2026-12-02T16:15:00-08:00"
+
+
+def test_late_opening_response_cannot_replace_a_new_selection(browser_page):
+    page, calls = browser_page
+    pending = []
+    page.route("**/api/scheduler/calendar?*", lambda route: pending.append(route))
+    page.locator("summary").click()
+    page.locator("[name=event]").select_option("0")
+    with page.expect_request("**/api/scheduler/calendar?*"):
+        page.locator("#eventNextOpening").click()
+    page.locator("#agendaDate").fill("2026-12-03")
+    page.locator("#agendaDate").dispatch_event("change")
+    page.locator("[name=event]").select_option("0")
+    page.locator("#eventMoveLater").click()
+    with page.expect_response("**/api/scheduler/calendar?*"):
+        pending[0].fulfill(json={
+            "date": "2026-12-02", "calendar_unavailable": False,
+            "calendar_timezone_label": "America/Los_Angeles",
+            "opening": {"start": "17:00", "end": "18:00"},
+        })
+    page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+    assert page.locator("[name=start]").input_value() == "2026-12-02T14:15"
+    assert page.locator("[name=end]").input_value() == "2026-12-02T15:15"
+    assert not calls

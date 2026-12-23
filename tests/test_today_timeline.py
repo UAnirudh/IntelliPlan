@@ -1121,6 +1121,20 @@ def test_scheduler_calendar_uses_saved_plan_and_availability(client, monkeypatch
                               "unscheduled": False}]
 
 
+def test_next_calendar_opening_respects_duration_and_overlaps(client, monkeypatch):
+    login(client, make_user())
+    monkeypatch.setattr(App, "_calendar_busy_by_date",
+                        lambda *a, **k: {MONDAY: [(480, 600), (500, 660), (680, 720)]})
+    url = f"/api/scheduler/calendar?date={MONDAY}&duration=30"
+    assert client.get(url).get_json()["opening"]["start"] == "15:00"
+    assert client.get(url + "&after_minute=420").get_json()["opening"]["start"] == "07:15"
+    assert client.get(url + "&after_minute=480").get_json()["opening"] == {"start": "12:00", "end": "12:30"}
+    assert client.get(url + "&after_minute=1290").get_json()["opening"] is None
+    for invalid in ("-1", "1440", "later"):
+        assert client.get(url + "&after_minute=" + invalid).status_code == 400
+    assert client.get("/api/scheduler/calendar?after_minute=480").status_code == 400
+
+
 def test_scheduler_calendar_withholds_suggestion_when_provider_fails(client, monkeypatch):
     login(client, make_user())
 
@@ -1132,6 +1146,7 @@ def test_scheduler_calendar_withholds_suggestion_when_provider_fails(client, mon
     monkeypatch.setattr(App, "_calendar_busy_by_date", busy)
     assert client.get("/api/scheduler/calendar").get_json()["calendar_unavailable"] is True
     assert client.get("/api/scheduler/calendar?duration=60").status_code == 503
+    assert client.get("/api/scheduler/calendar?duration=60&after_minute=480").status_code == 503
     assert client.get("/api/scheduler/calendar?duration=not-a-number").status_code == 400
 
 

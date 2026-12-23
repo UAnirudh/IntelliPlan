@@ -676,8 +676,12 @@ def scheduler_calendar():
     if "duration" in request.args and (duration is None or not 15 <= duration <= 240):
         return _fail("Choose an activity length between 15 minutes and 4 hours.")
 
+    after = request.args.get("after_minute", type=int)
+    if "after_minute" in request.args and (duration is None or after is None or not 0 <= after < 1440):
+        return _fail("Choose a start minute and activity length for a later opening.")
     try:
-        payload = calendar_agenda(uid, day, now, days=days, duration=duration, study_review=True)
+        payload = calendar_agenda(uid, day, now, days=days, duration=duration,
+                                  study_review=True, after_minute=after)
     except CalendarUnavailable:
         return _fail("Calendar availability couldn't be checked. Try again before adding an activity.", 503)
     if days == 1:
@@ -693,7 +697,7 @@ def scheduler_calendar():
     return _app()._no_store(jsonify(payload))
 
 
-def calendar_agenda(uid, day, now, *, days=1, duration=None, study_review=False):
+def calendar_agenda(uid, day, now, *, days=1, duration=None, study_review=False, after_minute=None):
     """Shared scheduler agenda for a signed-in owner's validated date range."""
     from intelliplan.services.calendar_slots import first_opening
     from scheduler_engine import DAY_ABBR
@@ -748,7 +752,11 @@ def calendar_agenda(uid, day, now, *, days=1, duration=None, study_review=False)
     if duration is not None:
         earliest = now.hour * 60 + now.minute + 1 if day == now.date() else 0
         intervals = [(item["start_minute"], item["end_minute"]) for item in payload["items"]]
-        payload["opening"] = first_opening(intervals, duration, earliest=earliest) if day >= now.date() else None
+        if after_minute is not None:
+            earliest = max(earliest, after_minute + 1)
+        payload["opening"] = first_opening(
+            intervals, duration, earliest=earliest, chronological=after_minute is not None,
+        ) if day >= now.date() else None
     return payload
 
 
