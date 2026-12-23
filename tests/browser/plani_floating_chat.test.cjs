@@ -74,3 +74,25 @@ test('successful reply records the user turn once and clears the sent prompt', a
   ]);
   assert.equal(h.ids.planiMessages.children.length, 2);
 });
+
+test('signed-in floating chat uses the agent, displays safe links and waits for calendar review', async () => {
+  const h = harness({ok:true, json:async () => ({
+    reply:'Review this event', links:[{label:'Practice',url:'/prochoro'}, {label:'Bad',url:'//example.test'}],
+    confirmations:[{title:'Lab',date:'2026-10-21',start:'16:00',end:'17:00',token:'signed'}]
+  })});
+  h.context.document.body = {dataset:{userId:'42'}};
+  await h.context.sendPlaniMessage();
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.requests[0].url, '/api/plani/agent');
+  assert.equal(h.requests[0].options.headers['X-IntelliPlan-Chat-Owner'], '42');
+  const row = h.ids.planiMessages.children.at(-1);
+  assert.deepEqual(row.children.filter(x=>x.href).map(x=>x.href), ['/prochoro']);
+  h.context.fetch = async (url, options) => {
+    h.requests.push({url,options});
+    return {ok:true, json:async()=>({created:1})};
+  };
+  await row.children.find(x=>x.onclick).onclick();
+  assert.equal(h.requests[1].url, '/api/plani/confirm-calendar');
+  assert.equal(JSON.parse(h.requests[1].options.body).token, 'signed');
+  assert.equal(row.children.at(-1).textContent, 'Added to Google Calendar');
+});

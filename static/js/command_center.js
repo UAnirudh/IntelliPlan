@@ -81,7 +81,7 @@
     var safe = (links || []).filter(function (l) {
       return l && typeof l.url === 'string' && typeof l.label === 'string' &&
         (/^\/(?:[a-z0-9][a-z0-9/-]*)?$/i.test(l.url) || /^https:\/\//i.test(l.url)
-          || /^\/active\?block=[\w%+.-]+&date=\d{4}-\d{2}-\d{2}$/.test(l.url));
+          || l.url === '/scheduler/calendar#eventEditor' || /^\/active\?block=[\w%+.-]+&date=\d{4}-\d{2}-\d{2}$/.test(l.url));
     });
     if (!safe.length) return;
     var row = document.createElement('div');

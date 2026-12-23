@@ -274,3 +274,19 @@ body .command-chat .command-chat__intro .command-chat__shortcuts .command-chat__
 #commandSavedCoverage:not(:empty) { margin: 18px auto 0; max-width: 550px; text-align: start; }
 #commandSavedCoverage .command-chat__coverage { border-radius: 10px; }
 .command-chat__saved-label { margin: 0 0 6px; font-size: .8rem; color: var(--text-secondary); }
+.command-chat__guide .command-tools {
+  display:flex; flex-wrap:wrap; gap:4px 16px; align-items:center;
+  border-top:1px solid var(--border); padding-top:8px;
+}
+.command-tools a {display:inline-flex; align-items:center; min-height:44px; font-size:.875rem; font-weight:600; color:var(--accent)}
+#commandGuide {max-height:85dvh; overflow:auto; border-radius:26px; padding:22px}
+#commandGuide .command-chat__prompts {display:grid;grid-template-columns:minmax(0,1fr);gap:3px;margin:12px 0}
+#commandGuide .command-chat__prompts button {
+  width:100%; display:flex; flex-direction:row; align-items:center; justify-content:space-between;
+  padding:10px 12px; min-height:46px; text-align:left; background:transparent;
+  border:0; box-shadow:none; border-radius:13px; color:var(--text-primary)
+}
+#commandGuide .command-chat__prompts strong {font:550 .95rem/1.35 var(--font-ui);letter-spacing:-.01em}
+#commandGuide .command-chat__prompts button:is(:hover,:focus-visible) {background:var(--bg-elevated)}
+#commandGuide .command-tools {justify-content:space-between;gap:0 8px}
+#commandGuide .command-tools a {font-size:.83rem}

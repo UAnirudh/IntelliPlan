@@ -2935,3 +2935,20 @@
     .ipb__build { padding: 8px 16px; }
     .ipb__status { font-size: 0.78rem; color: var(--text-secondary); margin-top: 8px; min-height: 1em; }
     .ipb__status.is-error { color: var(--high, #dc2626); }
+
+/* Compact actions in the floating assistant. */
+#planiChat .plani-tools, #planiChat .plani-results {
+  display:flex; flex-wrap:wrap; align-items:center; gap:6px; flex-shrink:0;
+}
+#planiChat .plani-tools {padding:8px; justify-content:space-evenly; border-top:1px solid var(--border)}
+#planiChat .plani-results {margin-left:32px; font-size:.875rem; line-height:1.45; overflow-wrap:anywhere}
+#planiChat .plani-results > :is(strong,small,span) {width:100%; font-size:inherit}
+#planiChat :is(.plani-results,.plani-tools) :is(a,button) {
+  display:inline-flex; align-items:center; justify-content:center; min-height:40px;
+  padding:5px 10px; border:0; border-radius:20px; font:600 .84rem var(--font-ui);
+  color:var(--accent); background:color-mix(in srgb,var(--accent) 10%,transparent);
+  cursor:pointer; box-shadow:none; text-decoration:none;
+}
+#planiChat .plani-tools a {padding-inline:5px; font-size:.78rem; background:none; color:var(--text-secondary)}
+#planiChat :is(.plani-results,.plani-tools) :is(a,button):hover {text-decoration:underline}
+#planiChat #planiMessages {min-height:0; max-height:min(310px, 43dvh)}
