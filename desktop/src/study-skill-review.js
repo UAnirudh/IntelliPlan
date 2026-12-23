@@ -1,5 +1,31 @@
 'use strict';
 
+function paintSkillMemory(container, record) {
+  container.replaceChildren();
+  const recent = record?.recent;
+  container.hidden = typeof recent !== 'string' || !/^[01]{1,5}$/.test(recent);
+  if (container.hidden) return;
+  const filtered = Array.from(recent);
+  const independentCount = filtered.filter(m => m === '1').length;
+  const totalCount = filtered.length;
+
+  const summary = document.createElement('span');
+  summary.textContent = `Independent on ${independentCount} of ${totalCount} practice day${totalCount === 1 ? '' : 's'}`;
+  container.appendChild(summary);
+
+  const row = document.createElement('div');
+  row.className = 'skill-days';
+  row.setAttribute('aria-hidden', 'true');
+
+  filtered.forEach(match => {
+    const circle = document.createElement('span');
+    circle.className = 'circle ' + (match === '1' ? 'independent' : '');
+    row.appendChild(circle);
+  });
+
+  container.appendChild(row);
+}
+
 function setupSkillReview($, assistant) {
   const dialog = $('skill-dialog');
   const launch = $('skill-launch');
@@ -23,10 +49,12 @@ function setupSkillReview($, assistant) {
     if (dialog.open || saving || !document.hasFocus() || document.querySelector('dialog[open]') ||
         $('empty-chat').hidden || !launch.getClientRects().length) return;
     round = skillRound(level, result);
-    if (round) startLevel(level);
+    if (round) startLevel(level, result);
   });
 
-  function startLevel(level) {
+  function startLevel(level, result) {
+    const record = result.records.find(item => item.level === level);
+    paintSkillMemory($('skill-memory'), record);
     game = makeEquationPractice(Math.random, level);
     $('skill-heading').textContent = 'Review ' + skillNames[level];
     progress.textContent = '';
@@ -38,7 +66,8 @@ function setupSkillReview($, assistant) {
         progress.append(segment);
       }
     }
-    present('Solve for x. Your answer stays on this device.');
+    const question = reflectionQuestion(record);
+    present(question ? question + ' Then solve for x.' : 'Solve for x. Your answer stays on this device.');
   }
 
   function present(message) {
@@ -73,12 +102,13 @@ function setupSkillReview($, assistant) {
       if (attempt !== game || !dialog.open) return;
 
       if (isRetry) {
+        paintSkillMemory($('skill-memory'), result.records.find(item => item.level === round.level));
         game.retry();
         present('Same skill, new numbers. Try it without a hint.');
       } else if (isNext) {
         const level = round.advance(result);
         if (!level) return dialog.close();
-        startLevel(level);
+        startLevel(level, result);
       } else {
         dialog.close();
       }
@@ -136,6 +166,7 @@ function setupSkillReview($, assistant) {
     if (dialog.open) return;
     game = null;
     round = null;
+    paintSkillMemory($('skill-memory'));
     progress.textContent = '';
     equationEl.textContent = '';
     input.value = '';

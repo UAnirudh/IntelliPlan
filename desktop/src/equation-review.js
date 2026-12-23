@@ -1,5 +1,28 @@
 'use strict';
 
+const { practicePriority } = require('./review-entry');
+
+function cleanHistory(record, today) {
+  if (!record || typeof record !== 'object' || typeof today !== 'number') {
+    return {};
+  }
+  const { recent, lastDay } = record;
+  if (typeof recent !== 'string' || !/^[01]{1,5}$/.test(recent)) {
+    return {};
+  }
+  if (!Number.isInteger(lastDay) || lastDay < 0 || lastDay > today) {
+    return {};
+  }
+  return { recent, lastDay };
+}
+
+// Only the first saved solve of each local practice day counts, including guided attempts.
+function recordPractice(record, today, independent) {
+  const { recent = '', lastDay } = cleanHistory(record, today);
+  if (lastDay === today) return { recent, lastDay };
+  return { recent: (recent + (independent ? '1' : '0')).slice(-5), lastDay: today };
+}
+
 function updateReviews(saved, action, today) {
   const map = new Map();
   if (Array.isArray(saved)) {
@@ -7,11 +30,14 @@ function updateReviews(saved, action, today) {
       if (Number.isInteger(r?.level) && r.level >= 1 && r.level <= 11 &&
           Number.isInteger(r.due) && r.due >= 0 && r.due <= today + 30 &&
           Number.isInteger(r.stage) && r.stage >= 0 && r.stage <= 4) {
-        map.set(r.level, { level: r.level, due: r.due, stage: r.stage });
+        map.set(r.level, { level: r.level, due: r.due, stage: r.stage, ...cleanHistory(r, today) });
       }
     });
   }
-  const sorted = () => Array.from(map.values()).sort((a, b) => a.due - b.due || a.level - b.level);
+  // Boost repeated difficulty by at most three days, only among skills already due.
+  const rank = r => r.due <= today ? r.due - practicePriority(r) : r.due;
+  const sorted = () => Array.from(map.values()).sort((a, b) =>
+    rank(a) - rank(b) || a.due - b.due || a.level - b.level);
   if (action === undefined) return sorted();
   if (action === '') return [];
   if (!action || typeof action !== 'object' || Array.isArray(action) || Object.keys(action).length !== 2) return null;
@@ -24,6 +50,7 @@ function updateReviews(saved, action, today) {
     const due = today + [0, 1, 3, 7, 14][stage];
     map.set(level, { level, due, stage });
   }
+  Object.assign(map.get(level), recordPractice(current, today, independent));
   return sorted();
 }
 

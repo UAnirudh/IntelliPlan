@@ -1,5 +1,7 @@
 "use strict";
 
+const skillPriority = typeof module === 'object' ? require('./review-entry').practicePriority : practicePriority;
+
 function dueSkills(result) {
   if (!Number.isInteger(result?.today) || !Array.isArray(result.records)) return [];
   return result.records.filter(r => Number.isInteger(r?.level) && r.level >= 1 && r.level <= 11 &&
@@ -12,6 +14,8 @@ function skillRound(selected, result) {
   if (!dueRecords.some(record => record.level === selected)) return null;
   const sortedDue = [...dueRecords].sort((a, b) => {
     if (a.stage !== b.stage) return a.stage - b.stage;
+    const difference = (a.due - skillPriority(a)) - (b.due - skillPriority(b));
+    if (difference) return difference;
     if (a.due !== b.due) return a.due - b.due;
     return a.level - b.level;
   });

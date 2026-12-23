@@ -40,3 +40,14 @@ test('skillRound logic', async (t) => {
         assert.strictEqual(round.total, 1);
     });
 });
+
+test('mixed practice prioritizes repeated help within a stage and respects the selected skill', () => {
+  const records = [
+    {level: 3, due: 99, stage: 1},
+    {level: 4, due: 100, stage: 1, recent: '010'},
+    {level: 5, due: 99, stage: 2},
+  ];
+  const round = skillRound(5, {today: 100, records});
+  assert.equal(round.level, 5);
+  assert.equal(round.nextLevel, 4);
+});

@@ -121,3 +121,13 @@ test('a review completed elsewhere does not open the remaining skill', async () 
   assert.equal(title.textContent, 'Review parentheses');
   assert.equal(nextButton.hidden, true);
 });
+
+test('offer a planning question only after repeated supported practice', () => {
+  const { reflectionQuestion } = require('../src/review-entry');
+  assert.equal(reflectionQuestion(null), '');
+  for (let level = 1; level <= 11; level++) {
+    assert.equal(reflectionQuestion({ level, recent: '00111' }), '');
+    assert.equal(reflectionQuestion({ level, recent: '10' }), '');
+    assert.match(reflectionQuestion({ level, recent: '100' }), /[?]$/);
+  }
+});

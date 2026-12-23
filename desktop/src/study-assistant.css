@@ -979,3 +979,34 @@ body:not(.cropping) #tutor-panel:has(#comparison:not([hidden])) #snapshot { max-
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
+
+#skill-memory:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: .9rem;
+  color: var(--muted);
+}
+.skill-days {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.skill-days .circle {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+  background: transparent;
+}
+
+.skill-days .circle.independent {
+  background: var(--accent);
+  border-color: var(--accent);
+}

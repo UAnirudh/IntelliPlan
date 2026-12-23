@@ -599,6 +599,10 @@ function setupEquationPractice() {
 
       if (game !== snapshot) return;
       if (!result?.records) throw new Error();
+      if (action === '' && problem === selectedProblem) {
+        const prompt = reflectionQuestion(reviews?.records.find(item => item.level === game.current().level));
+        if (prompt && $('equation-result').textContent === prompt) $('equation-result').textContent = '';
+      }
       reviews = result;
       recorded = Boolean(action) && problem === selectedProblem;
     } catch {
@@ -706,7 +710,7 @@ function setupEquationPractice() {
 
     promptEl.textContent = equation;
     levelEl.textContent = level > 6 ? skillNames[level] : `Level ${level}`;
-    result.textContent = '';
+    result.textContent = reflectionQuestion(reviews?.records.find(item => item.level === level));
 
     input.value = '';
     input.readOnly = false;

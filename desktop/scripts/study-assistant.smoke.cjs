@@ -1051,7 +1051,9 @@ async function main() {
   if (process.argv.includes('--skill-panel-only')) {
     const mixed = process.argv.includes('--mixed-round');
     const negative = process.argv.includes('--negative-coefficients');
+    const memory = process.argv.includes('--skill-memory');
     reviewRecords[studyOfferScope] = [{ level: negative ? 11 : 6, stage: 0, due: 1 }];
+    if (memory) Object.assign(reviewRecords[studyOfferScope][0], { recent: '11001', lastDay: 5 });
     if (mixed) {
       reviewRecords[studyOfferScope].push({level: 2, stage: 3, due: 2}, {level: 1, stage: 0, due: 3});
       assistant.setBar(true);
@@ -1069,6 +1071,14 @@ async function main() {
     }
     await click(panel, '#skill-launch');
     await until(() => script(panel, 'document.getElementById("skill-dialog").open'), 'practice');
+    assert.equal(await shownControl(panel, 'skill-memory'), memory);
+    if (memory) {
+      assert.match(await readText(panel, '#skill-feedback'), negative ? /negative coefficient/ : /fraction alone/);
+      assert.equal(await readText(panel, '#skill-memory'), 'Independent on 3 of 5 practice days');
+      assert.equal(await script(panel, 'document.querySelectorAll("#skill-memory .independent").length'), 3);
+      await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await captureForReview(panel, 'skill-memory.png');
+    }
     await panel.webContents.insertText('999');
     await click(panel, '#skill-check');
     assert.match(await readText(panel, '#skill-feedback'), /Subtract|Add/);
@@ -1131,6 +1141,7 @@ async function main() {
         assert.strictEqual(await shownControl(panel, 'skill-again'), false);
         await click(panel, '#skill-save');
         await until(() => reviewRecords[studyOfferScope][0].stage === 1, 'saved');
+        if (memory) assert.equal(reviewRecords[studyOfferScope][0].recent, '10010', 'retry preserves guided first solve');
       } else {
         await click(panel, '#skill-save');
         await until(() => reviewRecords[studyOfferScope][0].due > 1, 'saved');
@@ -1153,6 +1164,8 @@ async function main() {
       await click(panel, '#skill-next');
       await until(async () => (await readText(panel, '#skill-progress')) === 'Skill 2 of 3', 'round advanced');
       assert.equal(await readText(panel, '#skill-heading'), 'Review addition');
+      assert.equal(await shownControl(panel, 'skill-memory'), false);
+      if (memory) assert.equal(reviewRecords[studyOfferScope].find(row => row.level === 6).recent, '10011');
       assert.equal(reviewRecords[studyOfferScope].find(row => row.level === 6).stage, 1);
       assert.equal(await script(panel, 'document.getElementById("skill-input").value'), '');
       await click(panel, '#skill-close');
@@ -2971,7 +2984,7 @@ async function main() {
     }
     const fixture = await openFixture();
     if (process.argv.includes('--local-coach')) {
-      reviewRecords[studyOfferScope] = [{ level: 3, stage: 0, due: 1 }, { level: 5, stage: 0, due: 2 }];
+      reviewRecords[studyOfferScope] = [{ level: 3, stage: 0, due: 1 }, { level: 5, stage: 0, due: 5, recent: '100', lastDay: 4 }];
     }
     const indicator = await openIndicator(fixture);
     assert.equal(indicator.isContentProtected(), false, 'the monitoring indicator is visible in capture');
@@ -2992,6 +3005,7 @@ async function main() {
       await click(indicator, '#due-review');
       await until(() => shownControl(indicator, 'equation-panel'), 'started due skill');
       assert.equal(await readText(indicator, '#equation-level'), 'Level 5');
+      assert.match(await readText(indicator, '#equation-result'), /parentheses multiply/);
       assert.equal(await script(indicator, '!stream && !cloudAllowed'), true);
       await click(indicator, '#clear-review');
       await until(() => !reviewRecords[studyOfferScope], 'cleared initial reviews');

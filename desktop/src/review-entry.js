@@ -3,6 +3,38 @@
 const skillNames = ['', 'addition', 'subtraction', 'negative solutions', 'x on both sides', 'parentheses', 'division',
   'undoing addition', 'undoing subtraction', 'undoing multiplication', 'undoing division', 'negative coefficients'];
 
+function practicePriority(record) {
+  const { recent } = record;
+  if (typeof recent !== 'string' || !/^[01]{2,5}$/.test(recent)) return 0;
+
+  const last3 = recent.slice(-3);
+  let zeroCount = 0;
+  for (const char of last3) {
+    if (char === '0') zeroCount++;
+  }
+
+  return zeroCount >= 2 ? zeroCount : 0;
+}
+
+const reflectionQuestions = [
+  '',
+  'Which operation would you undo first?',
+  'What cancels the subtraction while keeping both sides equal?',
+  'What sign do you expect for x? Why?',
+  'How can you group the x terms on one side?',
+  'Which terms does the number outside the parentheses multiply?',
+  'What would leave the fraction alone on one side?',
+  'What would cancel the number added to x?',
+  'How can you undo the subtraction?',
+  'What operation would undo multiplication by the coefficient?',
+  'How can you undo division without changing the balance?',
+  'How will the negative coefficient affect the sign of x?'
+];
+
+function reflectionQuestion(record) {
+  return record && practicePriority(record) ? reflectionQuestions[record.level] || '' : '';
+}
+
 function createReviewEntry(button, bridge, openGuide, nextButton) {
   let generation = 0, levels = [], index = 0;
   const titleEl = button.querySelector('.review-title');
@@ -60,4 +92,4 @@ function createReviewEntry(button, bridge, openGuide, nextButton) {
   return { show, refresh };
 }
 
-if (typeof module === 'object') module.exports = { createReviewEntry };
+if (typeof module === 'object') module.exports = { createReviewEntry, practicePriority, reflectionQuestion };
