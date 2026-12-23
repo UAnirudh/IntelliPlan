@@ -26,6 +26,7 @@
 {% block social_image_alt %}IntelliPlan’s Make time to study homepage, with Plani and a sample priority list{% endblock %}
 
 {% block head_extra %}
+<script defer src="{{ url_for('static', filename='js/prochoro.js') }}?v={{ asset_v }}"></script>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/prochoro.css') }}?v={{ asset_v }}">
 <!-- Trustpilot domain verification -->
 <meta name="trustpilot-one-time-domain-verification-id" content="97f8c009-e934-4e60-8802-4bc9cd2ff5f1"/>
@@ -91,8 +92,13 @@
 
 {% block content %}
 
-<section class="plani-home-hero" aria-labelledby="plani-home-title">
-  <div class="plani-home-stage">
+<section class="plani-home-hero" aria-label="Plani and Prochoro" aria-roledescription="carousel">
+  <button class="feature-switch" type="button" hidden aria-controls="home-features">
+    <span>Prochoro</span>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+  </button>
+  <div id="home-features">
+  <div class="plani-home-stage" aria-labelledby="plani-home-title">
     <div class="plani-home-art" aria-hidden="true">
       <img id="planiHomePortrait" class="plani-portrait plani-home-portrait"
            src="{{ url_for('static', filename='plani-notebook-hero.webp') }}?v={{ asset_v }}"
@@ -103,23 +109,29 @@
       <p class="plani-home-subtitle">Plani fits schoolwork around your week.</p>
       <a href="{{ '/command-center' if current_user.is_authenticated else '/login' }}" class="ip-action ip-action--primary plani-home-button">Plan with Plani <span class="ip-arrow" aria-hidden="true"></span></a>
       <p class="plani-home-count" id="planiHomeCount" hidden><strong></strong> <span>IntelliPlan accounts</span></p>
-      <aside id="feature-waitlist" class="home-waitlist" aria-labelledby="home-waitlist-title">
-        <h2 id="home-waitlist-title">Feature coming soon</h2>
-        <p>A new way to study. Details soon.</p>
-        {% if current_user.is_authenticated %}
-        <form action="{{ url_for('feature_waitlist') }}" method="post">
-          {% if feature_waitlist_joined %}
-          <span role="status">You’re on the waitlist</span>
-          <button type="submit" name="action" value="leave">Leave</button>
-          {% else %}
-          <button class="ip-action" type="submit" name="action" value="join">Join the waitlist</button>
-          {% endif %}
-        </form>
-        {% else %}
-        <a class="ip-action" href="{{ url_for('login_account', waitlist='1') }}">Join the waitlist</a>
-        {% endif %}
-      </aside>
     </div>
+    <aside id="feature-waitlist" class="home-waitlist" aria-labelledby="home-waitlist-title">
+      {% set joined = current_user.is_authenticated and feature_waitlist_joined %}
+      <div>
+        <h2 id="home-waitlist-title" role="status">{% if joined %}You’re on the waitlist{% else %}Get early access{% endif %}</h2>
+        <p>{% if joined %}You’re signed up for Plani’s next study feature.{% else %}Be among the first to try Plani’s next study feature.{% endif %}</p>
+      </div>
+      {% if current_user.is_authenticated %}
+      <form action="{{ url_for('feature_waitlist') }}" method="post">
+        {% if joined %}
+        <button type="submit" name="action" value="leave">Leave waitlist</button>
+        {% else %}
+        <button type="submit" name="action" value="join">Join the waitlist</button>
+        {% endif %}
+      </form>
+      {% else %}
+      <a href="{{ url_for('login_account', waitlist='1') }}">Sign in to join</a>
+      {% endif %}
+    </aside>
+  </div>
+  <div class="practice-slide" hidden inert>
+    {% include 'partials/prochoro_spotlight.html' %}
+  </div>
   </div>
 </section>
 
@@ -706,7 +718,7 @@
 <section class="section-block prochoro-home" aria-labelledby="prochoro-home-title">
   <p class="prochoro-home__eyebrow">Friends of IntelliPlan</p>
   <h2 id="prochoro-home-title" class="section-title">Make time for a little AP practice.</h2>
-  <p class="section-subtitle">Meet Prochoro, a friend's study site with short practice levels and playful challenges.</p>
+  <p class="section-subtitle">Try five questions on Prochoro, then take on a rival in the Tower.</p>
   <nav class="prochoro-home__links" aria-label="Explore Prochoro">
     <a href="/prochoro">Discover Prochoro <span aria-hidden="true">→</span></a>
     <a href="https://prochoro.net/">Visit Prochoro <span aria-hidden="true">↗</span></a>

@@ -612,11 +612,12 @@ def add_cors_headers(response):
     else:
         # Embeddable surface — Lotus + our own origin + local dev.
         graph_frames = " https://www.desmos.com/calculator/" if path == "/math" else ""
+        practice_frame = " https://prochoro.net" if path == "/prochoro" else ""
         response.headers.pop("X-Frame-Options", None)
         csp_value = _common_csp + (
             "frame-src https://meet.jit.si https://challenges.cloudflare.com "
                 "https://www.google.com https://docs.google.com https://drive.google.com "
-                f"https://recaptcha.google.com{graph_frames}; "
+                f"https://recaptcha.google.com{graph_frames}{practice_frame}; "
             "frame-ancestors 'self' https://lotus-72e3e.web.app "
             "https://intelliplan.tech http://localhost:5000"
         )
