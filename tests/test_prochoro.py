@@ -42,16 +42,43 @@ def test_shared_pages_use_transparent_brand_and_tab_icon():
         assert client.get(path).status_code == 200
 
 
-def test_practice_is_opt_in_and_frame_permission_is_scoped():
+def test_practice_opens_on_prochoro_without_embedded_auth():
     client = App.app.test_client()
     for path in ('/', '/prochoro', '/login'):
         response = client.get(path)
         policy = (response.headers.get('Content-Security-Policy')
                   or response.headers['Content-Security-Policy-Report-Only'])
         frames = policy.split('frame-src ', 1)[1].split(';', 1)[0].split()
-        assert ('https://prochoro.net' in frames) == (path == '/prochoro')
+        assert 'https://prochoro.net' not in frames
         body = response.get_data(as_text=True)
         assert ' src="https://prochoro.net/app/"' not in body
-        assert ('data-src="https://prochoro.net/app/"' in body) == (path == '/prochoro')
+        assert 'data-src="https://prochoro.net/app/' not in body
         if path != '/login':
-            assert 'data-share' in body and 'data-answer="Median"' in body
+            assert 'data-answer="Median"' in body and body.count('data-question ') == 3
+            assert 'data-share="https://prochoro.net/?utm_source=intelliplan' in body
+            assert 'target="_blank" rel="noopener noreferrer" data-launch' in body
+            assert any(url.startswith('https://prochoro.net/app/?utm_source=intelliplan')
+                       for url in Links(body).hrefs if url)
+
+
+def test_preview_adapter_falls_back_and_referrals_have_no_personal_fields():
+    from urllib.parse import parse_qs, urlsplit
+    from unittest.mock import Mock
+    from dataclasses import replace
+    import pytest
+    from intelliplan.services.prochoro import SAMPLES, spotlight
+
+    source = Mock()
+    source.snapshot.return_value = (replace(SAMPLES[0], correct=8), *SAMPLES[1:])
+    assert spotlight('home', source)['questions'] == SAMPLES
+    source.snapshot.return_value = tuple(reversed(SAMPLES))
+    assert spotlight('home', source)['questions'] == tuple(reversed(SAMPLES))
+    source.snapshot.side_effect = TimeoutError
+    context = spotlight('recommendation', source)
+    assert context['questions'] == SAMPLES
+    for key in ('app', 'share', 'finish', 'visit'):
+        url = urlsplit(context[key])
+        assert (url.scheme, url.netloc) == ('https', 'prochoro.net')
+        assert set(parse_qs(url.query)) == {'utm_source', 'utm_medium', 'utm_campaign', 'utm_content'}
+    with pytest.raises(ValueError):
+        spotlight('student@example.test')

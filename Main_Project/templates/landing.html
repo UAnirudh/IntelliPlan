@@ -92,9 +92,39 @@
 
 {% block content %}
 
+<aside id="feature-waitlist" class="home-waitlist" aria-labelledby="home-waitlist-title">
+  {% set joined = current_user.is_authenticated and feature_waitlist_joined %}
+  <svg class="waitlist-art" aria-hidden="true" viewBox="0 0 92 80" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+    <g transform="rotate(-12 46 40)">
+      <rect x="13" y="15" width="56" height="51" rx="12" fill="#ffffff16"/>
+      <path d="M13 30h56M27 10v10m28-10v10"/>
+      {% if joined %}<path d="m29 47 8 8 16-17" stroke-width="4"/>
+      {% else %}<path d="M26 43h8m-4-4v8m12-4h12M26 55h28"/>{% endif %}
+    </g>
+    <path d="M76 35q0 13 12 13-12 0-12 13 0-13-12-13 12 0 12-13Z" fill="currentColor"/>
+  </svg>
+  <div class="waitlist-copy">
+    <span role="status">{% if joined %}You’re on the waitlist{% else %}Early access{% endif %}</span>
+    <h2 id="home-waitlist-title">What if AI could teach you the part you’re stuck on?</h2>
+    <p>{% if joined %}Your spot is saved for Plani’s next release.{% else %}Get a first look at a new way to learn with Plani.{% endif %}</p>
+  </div>
+  {% if current_user.is_authenticated %}
+  <form action="{{ url_for('feature_waitlist') }}" method="post">
+    {% if joined %}
+    <button type="submit" name="action" value="leave">Leave waitlist</button>
+    {% else %}
+    <button type="submit" name="action" value="join">Join the waitlist</button>
+    {% endif %}
+  </form>
+  {% else %}
+  <a href="{{ url_for('login_account', waitlist='1') }}">Join the waitlist <span aria-hidden="true">→</span></a>
+  {% endif %}
+</aside>
+
 <section class="plani-home-hero" aria-label="Plani and Prochoro" aria-roledescription="carousel">
   <button class="feature-switch" type="button" hidden aria-controls="home-features">
-    <span>Prochoro</span>
+    <span class="switch-ap" aria-hidden="true">AP</span>
+    <span class="switch-copy"><span class="switch-name">Prochoro</span><small>Try AP practice</small></span>
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
   </button>
   <div id="home-features">
@@ -110,24 +140,6 @@
       <a href="{{ '/command-center' if current_user.is_authenticated else '/login' }}" class="ip-action ip-action--primary plani-home-button">Plan with Plani <span class="ip-arrow" aria-hidden="true"></span></a>
       <p class="plani-home-count" id="planiHomeCount" hidden><strong></strong> <span>IntelliPlan accounts</span></p>
     </div>
-    <aside id="feature-waitlist" class="home-waitlist" aria-labelledby="home-waitlist-title">
-      {% set joined = current_user.is_authenticated and feature_waitlist_joined %}
-      <div>
-        <h2 id="home-waitlist-title" role="status">{% if joined %}You’re on the waitlist{% else %}Get early access{% endif %}</h2>
-        <p>{% if joined %}You’re signed up for Plani’s next study feature.{% else %}Be among the first to try Plani’s next study feature.{% endif %}</p>
-      </div>
-      {% if current_user.is_authenticated %}
-      <form action="{{ url_for('feature_waitlist') }}" method="post">
-        {% if joined %}
-        <button type="submit" name="action" value="leave">Leave waitlist</button>
-        {% else %}
-        <button type="submit" name="action" value="join">Join the waitlist</button>
-        {% endif %}
-      </form>
-      {% else %}
-      <a href="{{ url_for('login_account', waitlist='1') }}">Sign in to join</a>
-      {% endif %}
-    </aside>
   </div>
   <div class="practice-slide" hidden inert>
     {% include 'partials/prochoro_spotlight.html' %}
@@ -721,7 +733,7 @@
   <p class="section-subtitle">Try five questions on Prochoro, then take on a rival in the Tower.</p>
   <nav class="prochoro-home__links" aria-label="Explore Prochoro">
     <a href="/prochoro">Discover Prochoro <span aria-hidden="true">→</span></a>
-    <a href="https://prochoro.net/">Visit Prochoro <span aria-hidden="true">↗</span></a>
+    <a href="https://prochoro.net/" target="_blank" rel="noopener noreferrer">Visit Prochoro <span aria-hidden="true">↗</span></a>
     <a href="/blog/meet-prochoro">Read our introduction</a>
   </nav>
 </section>

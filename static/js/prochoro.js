@@ -10,7 +10,7 @@
       hero.classList.toggle('show-practice', next);
       plani.inert = next;
       practice.inert = !next;
-      toggle.querySelector('span').textContent = next ? 'Plani' : 'Prochoro';
+      toggle.querySelector('.switch-name').textContent = next ? 'Plani' : 'Prochoro';
     }
     toggle.addEventListener('click', () => show(!plani.inert));
     hero.addEventListener('keydown', event => {
@@ -31,28 +31,40 @@
 
   const sample = document.querySelector('.practice-sample');
   sample.hidden = false;
-  const feedback = {
-    Mean: 'Try again. The mean uses every score, including the extreme one.',
-    Median: 'Correct! The median depends on the middle position.',
-    Midrange: 'Try again. The midrange averages the two extremes.'
-  };
-  sample.querySelectorAll('button').forEach(button => {
-    button.addEventListener('click', () => {
-      sample.querySelector('[aria-pressed]')?.removeAttribute('aria-pressed');
-      button.setAttribute('aria-pressed', 'true');
-      sample.querySelector('output').textContent = feedback[button.dataset.answer];
+  sample.querySelectorAll('[data-question]').forEach(card => {
+    const next = card.querySelector('.sample-next');
+    const output = card.querySelector('output');
+    const answers = card.querySelectorAll('[data-answer]');
+    answers.forEach(button => {
+      button.addEventListener('click', () => {
+        if (!next.hidden) return;
+        const correct = button.hasAttribute('data-correct');
+        button.setAttribute('aria-pressed', 'true');
+        answers.forEach(choice => { choice.setAttribute('aria-disabled', 'true'); });
+        const answer = card.querySelector('[data-correct]').dataset.answer;
+        output.textContent = (correct ? 'Correct! ' : 'Answer: ' + answer + '. ') + output.dataset.explanation;
+        next.hidden = false;
+      });
     });
+    if (next.tagName === 'BUTTON') {
+      next.addEventListener('click', () => {
+        card.hidden = true;
+        const following = card.nextElementSibling;
+        following.hidden = false;
+        following.querySelector('.sample-question').focus({preventScroll:true});
+      });
+    }
   });
 
   const share = document.querySelector('[data-share]');
   share.hidden = false;
   share.addEventListener('click', async () => {
-    const url = new URL('/prochoro', location.origin).href;
+    const url = share.dataset.share;
     const status = document.querySelector('.practice-actions + output');
     status.textContent = '';
     if (navigator.share) {
       try {
-        await navigator.share({title:'Try Prochoro', text:'Want to practice AP questions together?', url});
+        await navigator.share({title:'Try Prochoro', text:'Try a five-question AP round on Prochoro.', url});
         return;
       } catch (error) {
         if (error.name === 'AbortError') return;
@@ -64,16 +76,5 @@
     } catch {
       status.textContent = url;
     }
-  });
-
-  const launch = document.querySelector('[data-launch]');
-  launch?.addEventListener('click', event => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    const frame = document.querySelector('#practice iframe');
-    if (!frame.src) frame.src = frame.dataset.src;
-    document.querySelector('#practice').hidden = false;
-    frame.focus({preventScroll:true});
-    document.querySelector('#practice').scrollIntoView({block:'start'});
   });
 })();

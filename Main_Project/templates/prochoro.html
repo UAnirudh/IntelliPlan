@@ -12,14 +12,15 @@
 {% block content %}
 <article class="prochoro-page">
   {% include 'partials/prochoro_spotlight.html' %}
-  <section class="practice-app" id="practice" hidden>
-    <div><strong>Prochoro</strong> <a href="https://prochoro.net/app/" target="_blank" rel="noopener noreferrer">Open in a new tab ↗</a></div>
-    <iframe title="Prochoro AP practice" data-src="https://prochoro.net/app/" referrerpolicy="no-referrer"
-            sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>
-  </section>
+  <details class="practice-help">
+    <summary>How do I sign in to Prochoro?</summary>
+    <p>Open the app in its own tab. If you’re 13 or older, go to <strong>Me</strong> and choose <strong>Sign in or create an account</strong>. Younger students can practice on their device without an account.</p>
+    <a href="{{ prochoro.app }}" target="_blank" rel="noopener noreferrer">Open the Prochoro app ↗</a>
+    <a href="https://prochoro.net/support.html" target="_blank" rel="noopener noreferrer">Get help ↗</a>
+  </details>
   <section class="practice-modes" aria-label="Ways to practice">
     <div><h2>Learn</h2><p>Pick one of ten AP subjects and work through a unit in five-question rounds.</p></div>
-    <div><h2>Tower</h2><p>Answer questions to beat rivals as you climb six floors.</p></div>
+    <div><h2>Tower</h2><p>Climb six floors and take on a rival at each stop.</p></div>
     <div><h2>Cards</h2><p>Draft a hand, compare stats and choose the card that can win the round.</p></div>
   </section>
   <footer>Built by a friend of IntelliPlan. <a href="https://prochoro.net/">Prochoro</a> runs independently with its own accounts and progress. <a href="/blog/meet-prochoro">Read our introduction</a></footer>
