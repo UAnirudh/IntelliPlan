@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { recallSummary, sessionPractice, samePracticePlan, recallHints, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount } = require('../src/study-assistant-recall.js');
+const { wordCheckSummary, recallSummary, sessionPractice, samePracticePlan, recallHints, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount } = require('../src/study-assistant-recall.js');
 
 test('due badges refresh across UTC midnight, after 15 minutes or after clock rollback', () => {
   const now = Date.UTC(2026, 10, 1);
@@ -556,3 +556,35 @@ test('first attempts distinguish due cards, retries and ungraded prompts', () =>
   assert.match(recallSummary(grades, cards), /2 of 3 .*first try.*1 of 2/);
   assert.doesNotMatch(recallSummary(grades, [{selection:'math', daysUntilReview:2}]), /scheduled/);
 });
+
+for (const { name, input, expected } of [
+  {
+    name: 'Empty map',
+    input: new Map(),
+    expected: ''
+  },
+  {
+    name: 'False only',
+    input: new Map([['id1', false], ['id2', false], ['id3', false]]),
+    expected: 'First attempts · 0 of 3 matched the source.'
+  },
+  {
+    name: 'True only',
+    input: new Map([['id1', true], ['id2', true], ['id3', true]]),
+    expected: 'First attempts · 3 of 3 matched the source.'
+  },
+  {
+    name: 'Mixed values',
+    input: new Map([['id1', true], ['id2', false], ['id3', true]]),
+    expected: 'First attempts · 2 of 3 matched the source.'
+  },
+  {
+    name: 'Single true',
+    input: new Map([['id1', true]]),
+    expected: 'First attempts · 1 of 1 matched the source.'
+  }
+]) {
+  test('First word checks: ' + name, () => {
+    assert.equal(wordCheckSummary(input), expected);
+  });
+}

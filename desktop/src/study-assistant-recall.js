@@ -116,6 +116,21 @@ function chooseReview(items, matches, dueOnly) {
   return { ordered, selection, dueCount: due.length };
 }
 
+function wordCheckSummary(checks) {
+  if (checks.size === 0) {
+    return '';
+  }
+
+  let matchedCount = 0;
+  for (const value of checks.values()) {
+    if (value === true) {
+      matchedCount++;
+    }
+  }
+
+  return `First attempts · ${matchedCount} of ${checks.size} matched the source.`;
+}
+
 function recallSummary(grades, cards) {
   if (grades.size === 0) return '';
 
@@ -360,4 +375,4 @@ function makeClozeCards(text) {
   return cards;
 }
 
-if (typeof module !== 'undefined') module.exports = { recallSummary, sessionPractice, samePracticePlan, recallHints, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount };
+if (typeof module !== 'undefined') module.exports = { wordCheckSummary, recallSummary, sessionPractice, samePracticePlan, recallHints, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount };

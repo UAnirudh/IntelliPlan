@@ -2052,6 +2052,7 @@ function setupRecall() {
   const saveReview = $('recall-save');
   const scheduleStatus = $('recall-schedule-status');
   const grades = new Map();
+  const firstChecks = new Map();
   const summary = $('recall-summary');
   let reviewedCards = [];
   let canSchedule = false;
@@ -2120,9 +2121,10 @@ function setupRecall() {
     if (!round.remaining) {
       const retryCount = round.retries;
       message('Review complete', retryCount
-        ? retryCount === 1 ? 'You recalled the tricky card on a later try.' : `You came back to ${retryCount} cards and recalled them all.`
-        : 'You recalled every note in this round.');
-      summary.textContent = recallSummary(grades, reviewedCards);
+        ? retryCount === 1 ? 'You revisited one tricky card.' : `You revisited ${retryCount} tricky cards.`
+        : 'You finished this round without retries.');
+      summary.textContent = [recallSummary(grades, reviewedCards), wordCheckSummary(firstChecks)]
+        .filter(Boolean).join(' ');
       summary.hidden = !summary.textContent;
       if (canSchedule) {
         schedule.hidden = saveReview.hidden = saveReview.disabled = false;
@@ -2256,6 +2258,8 @@ function setupRecall() {
     actionsEl.hidden = false;
     const check = checkRecallWord(round.current(), result.text, attempt.value);
     if (check) {
+      const { selection } = round.current();
+      if (!grades.has(selection)) firstChecks.set(selection, check.matched);
       feedback.textContent = check.matched ? 'Exact match' : `The source uses “${check.answer}”.`;
       feedback.hidden = false;
       againBtn.classList.toggle('primary', !check.matched);
@@ -2308,6 +2312,7 @@ function setupRecall() {
     canSchedule = includeAll.disabled = false;
     hints.clear();
     grades.clear();
+    firstChecks.clear();
     reviewedCards = [];
     scheduleStatus.textContent = '';
     $('recall-context').textContent = '';

@@ -1480,6 +1480,8 @@ async function main() {
       await click(panel, '#recall-got');
       await until(() => shownControl(panel, 'recall-save'), 'ready');
       assert.deepEqual(scheduledReviews, []);
+      assert.match(await readText(panel, '#recall-summary'), /0 of 1 matched the source/,
+        'a successful retry cannot replace the initial miss');
       await click(panel, '#recall-save');
 
       await until(() => scheduledReviews.length, 'schedule saved');
