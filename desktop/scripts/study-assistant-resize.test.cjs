@@ -72,7 +72,7 @@ function fixture(options = {}) {
 
 test('panel sizing honors work area limits and retains preferred size across compact and layout changes', async () => {
   const { assistant, display, invoke, window } = fixture();
-  assert.equal(window.bounds.width, 246);
+  assert.equal(window.bounds.width, 278);
   assert.ok((await invoke('resize', { dx: 100, dy: 100 })).error, 'bar cannot resize');
   await invoke('expand');
   assert.equal(window.bounds.width, 390);
@@ -84,7 +84,7 @@ test('panel sizing honors work area limits and retains preferred size across com
   await invoke('layout', 'expanded');
   assert.equal(window.bounds.height, 420);
   assistant.dismiss();
-  assert.equal(window.bounds.width, 246);
+  assert.equal(window.bounds.width, 278);
   assert.equal(window.bounds.height, 40);
   await invoke('expand');
   assert.equal(window.bounds.width, 515);

@@ -5,7 +5,7 @@ body {
   flex-direction: row;
   align-items: center;
   padding: 0 4px;
-  background-color: #151c32;
+  background: linear-gradient(180deg, #242734, #151621);
   border: 1px solid #364365;
   border-top: 1px solid #546289;
   border-radius: 17px;
@@ -62,11 +62,11 @@ button svg {
 #expand { justify-content: flex-start; padding-inline: 5px 8px; font-size: 13px; }
 #expand .mark { stroke: #a4baff; stroke-width: 2.6; width: 19px; height: 19px; }
 #expand .chevron { margin-left: auto; width: 12px; color: #b7bac4; }
-#quick-voice svg, #quick-screen svg { width: 18px; height: 18px; stroke-width: 1.8; }
+#quick-review svg, #quick-voice svg, #quick-screen svg { width: 18px; height: 18px; stroke-width: 1.8; }
 .divider { width: 1px; height: 14px; margin-inline: 3px; background: #ffffff30; }
 #hide { color: #acafb7; }
 #review-study-offer {
-  color: #91f5d9;
+  color: #c0ceff;
   background: #a4baff15;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -159,7 +159,7 @@ button:focus-visible {
   font-size: 10px;
   line-height: 12px;
   font-weight: 500;
-  color: #9edcca;
+  color: #b5c7ff;
 }
 
 #clock-caption:empty { display: none; }
@@ -173,3 +173,12 @@ button:focus-visible {
     color: ButtonText;
   }
 }
+
+#expand .notebook { width: 21px; height: 21px; stroke: none; color: #f6f7ff; }
+#expand:not([data-clock="idle"])[data-clock] .notebook,
+#expand:is([data-clock="idle"], :not([data-clock])) .mark { display: none; }
+#expand:is([data-clock="idle"], :not([data-clock])) .clock-copy {
+  letter-spacing: -.025em;
+  font-size: 14px;
+}
+#quick-review:hover, #quick-voice:hover, #quick-screen:hover { background: #394569; color: white; }

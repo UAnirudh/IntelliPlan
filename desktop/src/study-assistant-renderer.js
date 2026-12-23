@@ -870,13 +870,18 @@ async function refreshPlan() {
     sessionBusy = false;
     updateStudyControls();
     if (sessionRefreshPending) void refreshPlan();
-    else prepareScheduledMaterials();
+    else prepareSessionMaterials();
   }
 }
 
-function prepareScheduledMaterials() {
-  if (!sessionView?.prepareCanvas || !canRefreshSession() || !document.hasFocus() ||
+function prepareSessionMaterials() {
+  if (!(sessionView?.prepareCanvas || sessionView?.prepareShared) || !canRefreshSession() || !document.hasFocus() ||
       question.value.trim() || assignment || $('empty-chat').hidden) return;
+  if (sessionView.prepareShared) {
+    sessionView = { ...sessionView, prepareShared: false };
+    void openAssignments({ shared: sessionView, automatic: true });
+    return;
+  }
   sessionView = { ...sessionView, prepareCanvas: false };
   void openAssignments({ scheduledId: sessionView.sessionId });
 }
@@ -1475,16 +1480,20 @@ $('shared-materials').addEventListener('click', event => {
   void openAssignments({ shared: sessionView });
 });
 
-async function openAssignments({ scheduledId, startedId, shared } = {}) {
+async function openAssignments({ scheduledId, startedId, shared, automatic = false } = {}) {
   if ($('open-assignments').disabled || assignment || !agenda.hidden) return;
   const targetId = scheduledId ?? startedId ?? shared?.sessionId;
   await run(async () => {
     feedback('Loading Canvas assignments…');
-    const result = await assistant.listAssignments(shared ? { shared } : scheduledId);
+    const result = await assistant.listAssignments(shared ? { shared, automatic } : scheduledId);
 
     if (result.cancelled || !agenda.hidden || (targetId && (sessionView?.sessionId !== targetId ||
-        (shared ? sessionView !== shared : !sessionView.managed) || sessionView.kind !== 'running' || !document.hasFocus() || (scheduledId && question.value.trim())))) {
-      feedback(shared ? 'Refresh your session and try finding materials again.' : '');
+        (shared ? sessionView !== shared : !sessionView.managed) || sessionView.kind !== 'running' || !document.hasFocus() || ((scheduledId || automatic) && question.value.trim())))) {
+      feedback(shared && !automatic ? 'Refresh your session and try finding materials again.' : '');
+      return;
+    }
+    if (automatic && (result.error || !result.assignments?.length)) {
+      feedback('');
       return;
     }
     if (result.error) { showProblem(result); return; }
@@ -1496,7 +1505,7 @@ async function openAssignments({ scheduledId, startedId, shared } = {}) {
     const matches = fillAssignmentOptions(options, result.assignments, sessionView, targetId);
 
     const suggested = Boolean(targetId && (assignmentMatch || deadlineChoices.length));
-    if (scheduledId && !suggested) {
+    if ((scheduledId || automatic) && !suggested) {
       closeAssignmentPicker();
       return;
     }
@@ -1506,7 +1515,7 @@ async function openAssignments({ scheduledId, startedId, shared } = {}) {
     $('open-assignments').setAttribute('aria-expanded', 'true');
     feedback(!suggested && matches ? 'Assignments from ' + sessionView.course + ' appear first.' : '');
   });
-  if (!$('assignment-picker').hidden) {
+  if (!automatic && !$('assignment-picker').hidden) {
     if (!$('course-options').hidden) return $('course-options').querySelector('input').focus();
     $(deadlineChoices.length ? 'deadline-choice' : targetId && assignmentMatch ? 'assignment-match' : 'assignment-options').focus();
   }
@@ -1960,6 +1969,7 @@ async function refreshSharedSession() {
     if (result.view) {
       showSession(result.view);
       updateStudyControls();
+      prepareSessionMaterials();
     } else if (result.view === null && previous.sessionId) {
       await refreshPlan();
     }
@@ -1974,7 +1984,7 @@ window.addEventListener('blur', event => {
   if (event.isTrusted) lastTrustedBlurTime = performance.now();
 });
 window.addEventListener('focus', event => {
-  if (event.isTrusted) prepareScheduledMaterials();
+  if (event.isTrusted) prepareSessionMaterials();
   if (!event.isTrusted || lastTrustedBlurTime === null) return;
   const timeAway = performance.now() - lastTrustedBlurTime;
   lastTrustedBlurTime = null;
@@ -1988,7 +1998,7 @@ document.addEventListener('visibilitychange', () => {
     cancelUnfocusedRecording();
   } else {
     // Electron can focus the panel before it reports the page as visible.
-    prepareScheduledMaterials();
+    prepareSessionMaterials();
     void refreshDueCount();
   }
 });
@@ -2042,6 +2052,8 @@ function setupRecall() {
   const saveReview = $('recall-save');
   const scheduleStatus = $('recall-schedule-status');
   const grades = new Map();
+  const summary = $('recall-summary');
+  let reviewedCards = [];
   let canSchedule = false;
   let round;
   let generation = 0;
@@ -2079,6 +2091,8 @@ function setupRecall() {
   });
 
   function message(title, body) {
+    summary.hidden = true;
+    summary.textContent = '';
     clearHint();
     againBtn.classList.remove('primary');
     gotBtn.classList.add('primary');
@@ -2108,6 +2122,8 @@ function setupRecall() {
       message('Review complete', retryCount
         ? retryCount === 1 ? 'You recalled the tricky card on a later try.' : `You came back to ${retryCount} cards and recalled them all.`
         : 'You recalled every note in this round.');
+      summary.textContent = recallSummary(grades, reviewedCards);
+      summary.hidden = !summary.textContent;
       if (canSchedule) {
         schedule.hidden = saveReview.hidden = saveReview.disabled = false;
         scheduleStatus.textContent = 'Save dates and intervals to Learning notes. Cards you retry are due the next UTC day. Typed answers stay here.';
@@ -2148,14 +2164,24 @@ function setupRecall() {
   });
   $('review-due').addEventListener('click', event => openReview(event, { dueOnly: true }));
 
-  async function openReview(event, { dueOnly = false, plan = null, goal = false } = {}) {
-    if (!event.isTrusted || dialog.open || (dueOnly && $('review-due').hidden)) return;
+  function openReview(event, options) {
+    if (event.isTrusted) return startReview(options);
+  }
+
+  const unsubscribeReview = assistant.onQuickTool(tool => {
+    if (tool === 'review' && !document.querySelector('dialog[open]')) void startReview();
+  });
+  window.addEventListener('pagehide', unsubscribeReview, { once: true });
+
+  async function startReview({ dueOnly = false, plan = null, goal = false } = {}) {
+    if (dialog.open || (dueOnly && $('review-due').hidden)) return;
     dueRequest++;
     const currentGen = ++generation;
     message('Opening notes…', '');
     dialog.showModal();
     const result = await assistant.reviewNotes().catch(() => null);
     if (currentGen !== generation || !dialog.open) return;
+    reviewedCards = Array.isArray(result?.items) ? result.items : [];
     if (plan) {
       if (goal ? plan.sessionId !== sessionView?.sessionId || $('review-goal').hidden :
           !samePracticePlan(plan, sessionView)) {
@@ -2192,7 +2218,7 @@ function setupRecall() {
       }
       round = makeReviewRound(ordered, selection);
       if (round.omitted) {
-        const context = dueCount ? 'Due now' : sessionView.kind === 'next' ? 'Next up' : 'Studying';
+        const context = dueCount ? 'Due now' : sessionView?.kind === 'next' ? 'Next up' : 'Studying';
         $('recall-context').textContent = matches.length ? context + ' · ' + (sessionView.title || sessionView.course) : context;
         includeAll.textContent = 'Include all (' + result.items.length + ')';
       }
@@ -2282,6 +2308,7 @@ function setupRecall() {
     canSchedule = includeAll.disabled = false;
     hints.clear();
     grades.clear();
+    reviewedCards = [];
     scheduleStatus.textContent = '';
     $('recall-context').textContent = '';
     message('', '');

@@ -61,3 +61,26 @@ describe('readSharedAssignments', () => {
     }
   });
 });
+
+it('shared lookups are bounded by account, session and retry status', () => {
+  const scope = '0123456789abcdef0123456789abcdef'.repeat(2);
+  const id = 100;
+  const prep = require('../src/shared-materials').makeSharedPreparation();
+  const start1 = prep.begin(scope, id);
+  assert.notStrictEqual(start1, null, 'Should start valid pair');
+  assert.strictEqual(prep.begin('invalid', id), null, 'Invalid scope');
+  const start2 = prep.begin(scope, id);
+  assert.strictEqual(start2, null, 'Should return null if busy');
+  assert.strictEqual(prep.begin(scope, id), null, 'Should be busy');
+  start1(true);
+  const retry = prep.begin(scope, id);
+  start1(false);
+  assert.equal(prep.canStart(scope, id), false);
+  retry(true);
+  assert.equal(prep.begin(scope, id), null);
+  const other = prep.begin('f'.repeat(64), id);
+  other(false);
+  assert.equal(prep.begin('f'.repeat(64), id), null);
+  assert.equal(prep.begin(scope, -1), null);
+  assert.equal(prep.canStart(scope, id + 1), true);
+});

@@ -1396,6 +1396,22 @@ async function main() {
     console.log('PASS focused note ranking, private answer comparison and extending a finished round');
     return;
   }
+  if (process.argv.includes('--bar-review-only')) {
+    assistant.setBar(true);
+    const bar = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'bar');
+    await until(() => shownControl(bar, 'quick-review'), 'review shortcut');
+    await script(bar, 'document.getElementById("quick-review").click()');
+    assert.equal(await shownControl(bar, 'quick-review'), true);
+    await click(bar, '#quick-review');
+    await until(() => bar.webContents.getURL().endsWith('study-assistant.html') && !bar.webContents.isLoading(), 'review panel loaded');
+    await until(() => shownControl(bar, 'recall-reveal'), 'recall opened from bar');
+    assert.doesNotMatch(await readText(bar, '#recall-body'), /Synthetic|Motion/);
+    assert.deepEqual(scheduledReviews, []);
+    assistant.suspend();
+    tray.destroy();
+    console.log('PASS one-click practice from bar, answer stays hidden');
+    return;
+  }
   if (process.argv.includes('--recall-only') || process.argv.includes('--word-review-only')) {
     assistant.toggle();
     const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
@@ -1492,6 +1508,7 @@ async function main() {
     await reveal();
     await click(panel, '#recall-got');
     await until(async () => (await readText(panel, '#recall-title')) === 'Review complete', 'review complete');
+    assert.match(await readText(panel, '#recall-summary'), /1 of 2 recalled on the first try/);
     assert.deepEqual(scheduledReviews, [], 'completion does not save automatically');
     await script(panel, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     await captureForReview(panel, 'study-schedule.png');
@@ -2160,6 +2177,8 @@ async function main() {
   if (process.argv.includes('--bar-clock-only')) {
     assistant.setBar(true);
     const bar = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()), 'bar');
+    await pause(180);
+    await captureForReview(bar, 'study-bar-idle.png');
     await assistant.checkScheduled();
     await until(async () => (await readText(bar, '#expand span')) === '12:31', 'compact running timer');
     assert.match(await script(bar, 'document.getElementById("expand").title'), /13 min left/);
@@ -2375,8 +2394,47 @@ async function main() {
     const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
     const expectLabel = label => until(async () => (await readText(panel, '#session-label')) === label, label);
     await expectLabel('Up next');
-    await setQuestion(panel, 'Keep this draft');
     const remote = { id: 431, title: 'Synthetic geometry review', course: 'Synthetic Algebra', state: 'running', active_seconds: 60, planned_minutes: 20 };
+    if (process.argv.includes('--shared-prep')) {
+      proactiveSetting = { scope: studyOfferScope, prepareShared: true };
+      await setQuestion(panel, 'Keep this draft');
+      active = remote;
+      await assistant.checkScheduled();
+      await expectLabel('In progress');
+      assert.equal(assignmentReads.length, 0);
+      assert.equal(await script(panel, 'question.value'), 'Keep this draft');
+      await setQuestion(panel, '');
+      await assistant.checkScheduled();
+      await until(() => shownControl(panel, 'assignment-match'), 'automatic shared match');
+      assert.equal(await readText(panel, '#assignment-match-title'), remote.title);
+      assert.equal(assignmentReads.length, 1);
+      assert.equal(assistant.hasManagedSession(), false);
+      await click(panel, '#cancel-assignment');
+      await assistant.checkScheduled();
+      await pause(350);
+      assert.equal(assignmentReads.length, 1);
+      assert.equal(await shownControl(panel, 'assignment-picker'), false);
+      proactiveSetting = {scope: 'b'.repeat(64), prepareShared: true};
+      active = {...remote, id: 432};
+      await assistant.checkScheduled();
+      await until(() => script(panel, 'sessionView.sessionId === 432 && !busy'), 'different scope');
+      assert.equal(assignmentReads.length, 1);
+      proactiveSetting = {scope: studyOfferScope, prepareShared: true};
+      const gate = Promise.withResolvers();
+      pendingAssignmentList = gate.promise;
+      await assistant.checkScheduled();
+      await until(() => assignmentReads.length === 2, 'shared lookup pending');
+      proactiveSetting.prepareShared = false;
+      gate.resolve();
+      await until(() => script(panel, '!busy'), 'preference revoked');
+      assert.equal(await shownControl(panel, 'assignment-picker'), false);
+      assert.equal(assistant.hasManagedSession(), false);
+      assistant.suspend();
+      tray.destroy();
+      console.log('PASS shared Canvas prep, draft protection, account isolation, opt-out and deduplication');
+      return;
+    }
+    await setQuestion(panel, 'Keep this draft');
     active = remote;
     await assistant.checkScheduled();
     await expectLabel('In progress');

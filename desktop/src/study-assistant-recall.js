@@ -116,6 +116,35 @@ function chooseReview(items, matches, dueOnly) {
   return { ordered, selection, dueCount: due.length };
 }
 
+function recallSummary(grades, cards) {
+  if (grades.size === 0) return '';
+
+  let totalRecalledFirstTry = 0;
+  let totalCards = 0;
+  let dueRecalledFirstTry = 0;
+  let dueTotal = 0;
+
+  // Track processed cards to ensure each card is counted only once
+  const processed = new Set();
+
+  for (const card of cards) {
+    const isGraded = grades.has(card.selection);
+    if (!isGraded || processed.has(card.selection)) continue;
+
+    processed.add(card.selection);
+    totalCards++;
+    const firstTry = grades.get(card.selection) === false;
+    if (firstTry) totalRecalledFirstTry++;
+    if (Number.isInteger(card.daysUntilReview) && card.daysUntilReview <= 0) {
+      dueTotal++;
+      if (firstTry) dueRecalledFirstTry++;
+    }
+  }
+  if (!totalCards) return '';
+  const score = `You marked ${totalRecalledFirstTry} of ${totalCards} recalled on the first try.`;
+  return dueTotal ? score + ` On scheduled cards due for review, you marked ${dueRecalledFirstTry} of ${dueTotal} on the first try.` : score;
+}
+
 function makeReviewRound(items, matches, { repeatMisses = true, maxMisses = Infinity } = {}) {
   const queue = matches.length ? [...matches] : [...items];
   const omitted = items.filter(item => !queue.includes(item));
@@ -331,4 +360,4 @@ function makeClozeCards(text) {
   return cards;
 }
 
-if (typeof module !== 'undefined') module.exports = { sessionPractice, samePracticePlan, recallHints, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount };
+if (typeof module !== 'undefined') module.exports = { recallSummary, sessionPractice, samePracticePlan, recallHints, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount };

@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { sessionPractice, samePracticePlan, recallHints, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount } = require('../src/study-assistant-recall.js');
+const { recallSummary, sessionPractice, samePracticePlan, recallHints, checkRecallWord, goalReached, goalReview, chooseReview, relatedNotes, makeReviewRound, makeClozeCards, retryExample, buildRetryCards, mayRefreshDueCount } = require('../src/study-assistant-recall.js');
 
 test('due badges refresh across UTC midnight, after 15 minutes or after clock rollback', () => {
   const now = Date.UTC(2026, 10, 1);
@@ -546,4 +546,13 @@ test('goalReview returns retryDue:true for Chapter 4 before non-retry due matchi
   const results = goalReview(items, plan);
   assert.deepEqual(results, [items[2], items[1], items[0]]);
   assert.strictEqual(results[0].retryDue, true);
+});
+
+test('first attempts distinguish due cards, retries and ungraded prompts', () => {
+  const grades = new Map([['math', true], ['words', false], ['essay', false]]);
+  const cards = [{selection:'math', daysUntilReview:0}, {selection:'words', daysUntilReview:-2},
+    {selection:'essay', daysUntilReview:null}, {selection:'skipped'}, {selection:'math', daysUntilReview:0}];
+  assert.equal(recallSummary(new Map(), cards), '');
+  assert.match(recallSummary(grades, cards), /2 of 3 .*first try.*1 of 2/);
+  assert.doesNotMatch(recallSummary(grades, [{selection:'math', daysUntilReview:2}]), /scheduled/);
 });

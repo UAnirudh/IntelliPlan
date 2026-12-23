@@ -6,7 +6,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { verifyScheduledStart } = require('./scheduled-verification');
 const { nextDayOpening } = require('./next-day-opening');
-const { readSharedAssignments } = require('./shared-materials');
+const { readSharedAssignments, makeSharedPreparation } = require('./shared-materials');
 const { makeCanvasPreparation } = require('./canvas-preparation');
 const { makeGoalReminder } = require('./study-goal-reminder');
 const { sharedClockSnapshot, studyClock, studyCounters, studyTransition } = require('./study-clock');
@@ -89,6 +89,7 @@ function makeStudyAssistant({
   let accountGeneration = 0;
   let scheduledRequest;
   let scheduledSessionId;
+  const sharedPreparation = makeSharedPreparation();
   const canvasPreparation = makeCanvasPreparation();
   let dismissScheduled;
   const barVisible = () => panel?.mode === 'bar' && !panel.window.isDestroyed() && panel.window.isVisible();
@@ -139,7 +140,7 @@ function makeStudyAssistant({
     const { workArea } = display;
     const centerX = anchorX ?? workArea.x + workArea.width / 2;
     const compact = mode === 'bar';
-    const size = compact ? { width: 246, height: 40 } : panelSize(layout);
+    const size = compact ? { width: 278, height: 40 } : panelSize(layout);
     const width = Math.min(size.width, workArea.width);
     const height = Math.min(size.height, workArea.height);
     return {
@@ -240,7 +241,7 @@ function makeStudyAssistant({
       else {
         window.show();
         window.focus();
-        if (tool === 'voice' || tool === 'screen') window.webContents.send('study-assistant:quick-tool', tool);
+        if (tool === 'voice' || tool === 'screen' || tool === 'review') window.webContents.send('study-assistant:quick-tool', tool);
       }
     }).catch(() => { if (!lifecycle.signal.aborted) destroy(); });
   }
@@ -648,6 +649,14 @@ function makeStudyAssistant({
     return { started: true, view: activeView(result.session), notice: 'Study session started.' };
   }
 
+  function sharedView(state, view) {
+    state.sharedSessionShown = true;
+    const setting = readProactive();
+    if (view.kind === 'running' && setting?.prepareShared === true &&
+        sharedPreparation.canStart(setting.scope, view.sessionId)) view.prepareShared = true;
+    return view;
+  }
+
   // A background read must not replace the Start offer or take timer ownership.
   localHandler('shared-session', async state => {
     const { signal } = state.lifecycle;
@@ -664,8 +673,7 @@ function makeStudyAssistant({
         !['running', 'paused'].includes(row.state) || typeof row.title !== 'string' || !row.title.trim()) {
       return { cancelled: true };
     }
-    state.sharedSessionShown = true;
-    return { view: activeView(row) };
+    return { view: sharedView(state, activeView(row)) };
   });
 
   localHandler('plan', async (state) => {
@@ -678,7 +686,7 @@ function makeStudyAssistant({
     if (clockBeforeRead && managed === clockBeforeRead && !sameClock(current.session)) stopManaging();
     if (current.session?.title) {
       const view = activeView(current.session);
-      if (!view.managed) state.sharedSessionShown = true;
+      if (!view.managed) return sharedView(state, view);
       if (view.managed && view.kind === 'running' && view.sessionId === scheduledSessionId &&
           canvasPreparation.canStart() && readProactive()?.prepareCanvas === true) {
         view.prepareCanvas = true;
@@ -1188,6 +1196,7 @@ function makeStudyAssistant({
   localHandler('list-assignments', async (state, request) => {
     const shared = request?.shared;
     const scheduledId = shared ? undefined : request;
+    const autoShared = shared && request.automatic === true;
     if (state.answerPending || !state.window.isFocused()) {
       return { error: 'Open Ask Plani when it is ready to choose an assignment.' };
     }
@@ -1201,7 +1210,20 @@ function makeStudyAssistant({
       const automatic = scheduledId !== undefined;
       const target = origin();
       const generation = accountGeneration;
-      const scope = automatic ? readProactive()?.scope : null;
+      const scope = automatic || autoShared ? readProactive()?.scope : null;
+      const sharedAllowed = () => {
+        const setting = autoShared && readProactive();
+        return !signal.aborted && generation === accountGeneration && target === origin() &&
+          state.sharedSessionShown && !managed && !studyRequestPending && !state.assignment &&
+          !state.window.isDestroyed() && state.window.isFocused() &&
+          (!autoShared || (setting?.scope === scope && setting?.prepareShared === true));
+      };
+      if (autoShared) {
+        if (!sharedAllowed() || !sharedPreparation.canStart(scope, shared.sessionId)) return { cancelled: true };
+        if (await getScope(signal) !== scope || !sharedAllowed()) return { cancelled: true };
+        finishPreparation = sharedPreparation.begin(scope, shared.sessionId);
+        if (!finishPreparation) return { cancelled: true };
+      }
       const allowed = () => scheduledMatchAllowed(state, scheduledId, scope, target, generation);
       if (automatic) {
         if (!canvasPreparation.canStart() || !allowed()) return { cancelled: true };
@@ -1215,12 +1237,12 @@ function makeStudyAssistant({
         if (!finishPreparation) return { cancelled: true };
       }
       const readAssignments = () => api(state, ASSIGNMENTS_API, {}, 25_000);
-      const result = shared ? await readSharedAssignments(shared,
-        () => !signal.aborted && generation === accountGeneration && target === origin() &&
-          state.sharedSessionShown && !managed && !studyRequestPending && !state.assignment &&
-          !state.window.isDestroyed() && state.window.isFocused(),
+      const result = shared ? await readSharedAssignments(shared, sharedAllowed,
         () => api(state, ACTIVE_API + '/current'), readAssignments) : await readAssignments();
-      if (result.cancelled) return result;
+      if (result.cancelled) {
+        retry = Boolean(autoShared);
+        return result;
+      }
       retry = result.retryPreparation === true;
       if (signal.aborted || (automatic && !allowed())) return { cancelled: true };
       if (automatic) {

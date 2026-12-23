@@ -279,3 +279,5 @@ main {padding-top:36px}
 .companion a {color:#2849b6;font-weight:600}
 .companion li {margin-block:8px}
 @media(max-width:1008px){.companion{margin-inline:16px}}
+
+.brand .notebook { width: 30px; height: 30px; }

@@ -11,6 +11,7 @@ const finish = byId('finish');
 const scheduledMode = byId('scheduled-mode');
 const scheduledStatus = byId('scheduled-status');
 const saveScheduledMode = byId('save-scheduled-mode');
+const prepareShared = byId('prepare-shared');
 const prepareCanvas = byId('prepare-canvas');
 const proactiveMode = byId('proactive-mode');
 const proactiveStatus = byId('proactive-status');
@@ -101,6 +102,9 @@ async function refreshScheduledMode(accountState, request) {
 function showProactiveMode(setting, message) {
   proactiveSetting = setting;
   prepareCanvas.checked = setting?.prepareCanvas === true;
+  prepareShared.checked = setting?.prepareShared === true;
+  prepareShared.disabled = !setting;
+  byId('shared-status').textContent = !setting ? '' : prepareShared.checked ? 'Matching is on.' : 'Matching is off.';
   prepareCanvas.disabled = !setting || (setting.manualStart && !prepareCanvas.checked);
   byId('prepare-status').textContent = !setting ? '' : setting.manualStart
     ? 'Requires automatic starts.' : prepareCanvas.checked ? 'Matching is on.' : 'Matching is off.';
@@ -155,35 +159,44 @@ saveScheduledMode.addEventListener('click', async event => {
   }
 });
 
-prepareCanvas.addEventListener('change', async event => {
-  if (!event.isTrusted || savingScheduledMode || savingProactiveMode || !proactiveSetting) {
-    prepareCanvas.checked = proactiveSetting?.prepareCanvas === true;
-    return;
-  }
-  savingProactiveMode = true;
-  const pendingMode = proactiveMode.value;
-  const enabled = prepareCanvas.checked;
-  prepareCanvas.disabled = proactiveMode.disabled = saveProactiveMode.disabled = true;
-  byId('prepare-status').textContent = 'Saving…';
-  try {
-    const result = await setup.prepareCanvas(enabled);
-    if (result?.error) {
-      showProactiveMode(undefined);
-      showFeedback(result.error);
-    } else {
-      showProactiveMode(result);
-      proactiveMode.value = pendingMode;
-      saveProactiveMode.disabled = pendingMode === result.mode;
-      showFeedback();
+function bindMatching(control, key, statusId) {
+  control.addEventListener('change', async event => {
+    if (!event.isTrusted || savingScheduledMode || savingProactiveMode || !proactiveSetting) {
+      control.checked = proactiveSetting?.[key] === true;
+      return;
     }
-  } catch {
-    showProactiveMode(undefined);
-    showFeedback('Could not save Canvas matching.');
-  } finally {
-    savingProactiveMode = false;
-    if (!proactiveSetting) void refreshStatus();
-  }
-});
+
+    savingProactiveMode = true;
+    const pendingMode = proactiveMode.value;
+    const enabled = control.checked;
+
+    prepareCanvas.disabled = prepareShared.disabled = true;
+    proactiveMode.disabled = true;
+    saveProactiveMode.disabled = true;
+    byId(statusId).textContent = 'Saving…';
+
+    try {
+      const result = await setup[key](enabled);
+      if (result?.error) {
+        showProactiveMode(undefined);
+        showFeedback(result.error);
+      } else {
+        showProactiveMode(result);
+        proactiveMode.value = pendingMode;
+        saveProactiveMode.disabled = pendingMode === result.mode;
+        showFeedback();
+      }
+    } catch {
+      showProactiveMode(undefined);
+      showFeedback('Could not save Canvas matching.');
+    } finally {
+      savingProactiveMode = false;
+      if (!proactiveSetting) void refreshStatus();
+    }
+  });
+}
+bindMatching(prepareCanvas, 'prepareCanvas', 'prepare-status');
+bindMatching(prepareShared, 'prepareShared', 'shared-status');
 
 proactiveMode.addEventListener('change', () => {
   saveProactiveMode.disabled = !proactiveSetting || proactiveMode.value === proactiveSetting.mode;

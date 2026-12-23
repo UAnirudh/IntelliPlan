@@ -47,7 +47,7 @@ assistant.studyOfferStatus().then(result => {
   if (!receivedOffer) showOffer(result);
 });
 
-for (const tool of ['voice', 'screen']) {
+for (const tool of ['voice', 'screen', 'review']) {
   document.getElementById('quick-' + tool).addEventListener('click', event => {
     if (event.isTrusted) void assistant.expand(tool);
   });

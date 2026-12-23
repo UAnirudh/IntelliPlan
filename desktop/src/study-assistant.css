@@ -71,19 +71,8 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
 .titlebar-actions { flex-shrink: 0; }
 .app-title { min-width: 0; gap: 8px; }
 .app-title > div { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; }
-.app-mark {
-  display: grid;
-  width: 24px;
-  height: 24px;
-  place-items: center;
-  flex: 0 0 auto;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--tint);
-  color: var(--active);
-}
-.app-mark { background: #151c32; color: #a4baff; border-radius: 50%; width: 28px; height: 28px; }
-.app-mark svg { width: 18px; height: 18px; stroke-width: 2.6; }
+.app-mark { display: grid; place-items: center; flex: none; color: var(--ink); }
+.app-mark .notebook { width: 28px; height: 28px; stroke: none; }
 .titlebar p { font-size: 1.16rem; letter-spacing: -.035em; }
 #open-monitoring { padding: 6px; color: var(--muted); }
 #show-agenda { border-color: var(--line); }
@@ -943,3 +932,50 @@ body:not(.cropping) #tutor-panel:has(#comparison:not([hidden])) #snapshot { max-
   font-weight: 600;
 }
 #skill-next:hover { background: var(--accent); color: var(--on-accent); }
+
+.session {
+  position: relative;
+  background: linear-gradient(115deg, var(--tint), transparent 90%), var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+#session-title {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+#session-label {
+  font-size: 0.85rem;
+  color: var(--muted);
+  letter-spacing: .02em;
+}
+
+.conversation-starters button {
+  background: var(--inset);
+  border: none;
+  box-shadow: inset 0 0 0 1px var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+}
+
+.conversation-starters button:hover {
+  background: var(--tint);
+  color: var(--accent);
+}
+
+#composer {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+}
+#show-agenda:not([aria-expanded="true"]) { border-color: transparent; }
+#show-agenda:hover { background: var(--inset); }
+#recall-summary {
+  background: var(--tint);
+  border-radius: 12px;
+  padding: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}

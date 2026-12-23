@@ -103,6 +103,14 @@ server.listen(0, '127.0.0.1', async () => {
         setup.webContents.sendInputEvent({ type, ...point, button: 'left', clickCount: 1 });
       }
     }
+    await until(() => run('!document.querySelector("#prepare-shared").disabled'), 'shared setting ready');
+    assert.equal(await run('document.querySelector("#prepare-shared").checked'), false);
+    for (const value of ['on', 'off']) {
+      await clickControl('#prepare-shared');
+      await until(() => run('document.querySelector("#shared-status").textContent')
+        .then(text => text === 'Matching is ' + value + '.'), 'shared matching ' + value);
+      assert.equal(scheduledMode, 'ask');
+    }
     await clickControl('#save-scheduled-mode');
     await until(() => scheduledMode === 'auto', 'explicit automatic-start opt-in');
     await until(() => run('document.querySelector("#scheduled-status").textContent.includes("Automatic start is enabled")'),

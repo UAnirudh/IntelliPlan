@@ -132,7 +132,7 @@ function makePlaniSetup({ BrowserWindow, ipcMain, origin, fetch, readSetting, wr
     if (!['ask', 'auto'].includes(mode)) return { error: 'Choose a scheduled study start option.' };
     return scheduledPreference(state, mode);
   });
-  async function proactivePreference(state, mode, prepareCanvas) {
+  async function proactivePreference(state, mode, prepareCanvas, shared = false) {
     const target = new URL(origin()).origin;
     const error = { error: 'Could not verify the study offer setting.' };
     const previous = state.proactiveScope;
@@ -158,10 +158,10 @@ function makePlaniSetup({ BrowserWindow, ipcMain, origin, fetch, readSetting, wr
         }
         const write = record => writeSetting(OFFER_SETTING, { ...readSetting(OFFER_SETTING), [target]: record });
         if (prepareCanvas !== undefined) {
-          if (prepareCanvas && data.manual_start) return { error: 'Enable automatic starts first.' };
+          if (!shared && prepareCanvas && data.manual_start) return { error: 'Enable automatic starts first.' };
           const setting = read();
           const current = setting?.scope === data.scope ? setting : { scope: data.scope, mode: 'off' };
-          if (!write({ ...current, prepareCanvas })) return { error: 'Could not save Canvas matching.' };
+          if (!write({ ...current, [shared ? 'prepareShared' : 'prepareCanvas']: prepareCanvas })) return { error: 'Could not save Canvas matching.' };
         } else {
           if (!setStudyOfferMode(read, write, data.scope, mode)) return { error: 'Could not save the study offer setting.' };
           onProactiveChange();
@@ -169,11 +169,16 @@ function makePlaniSetup({ BrowserWindow, ipcMain, origin, fetch, readSetting, wr
       }
       const setting = read();
       return { mode: setting?.scope === data.scope && MODES.has(setting.mode) ? setting.mode : 'off',
+        prepareShared: setting?.scope === data.scope && setting.prepareShared === true,
         manualStart: data.manual_start, prepareCanvas: setting?.scope === data.scope && setting.prepareCanvas === true };
     } catch {
       return error;
     }
   }
+  handle('prepare-shared', (state, enabled) => {
+    if (typeof enabled !== 'boolean') return { error: 'Choose whether to match browser sessions.' };
+    return proactivePreference(state, undefined, enabled, true);
+  });
   handle('prepare-canvas', (state, enabled) => {
     if (typeof enabled !== 'boolean') return { error: 'Choose whether to match Canvas assignments.' };
     return proactivePreference(state, undefined, enabled);
