@@ -3250,7 +3250,27 @@ async function main() {
     await until(() => script(indicator, '!document.body.classList.contains("strip")'), 'expanded indicator');
     assert.deepEqual(indicator.getSize(), originalSize);
     await captureForReview(indicator, 'study-local-tip.png');
-    if (process.argv.includes('--local-coach')) {
+    if (autoPop && process.argv.includes('--expire-tip')) {
+      await pause(46_000);
+      assert.equal(await script(indicator, 'compact && offer.hidden'), true);
+      assert.equal(indicator.isFocused(), false, 'automatic return never takes focus');
+      assert.equal(await tipsOn(), true);
+      assert.equal(await script(indicator, '$("pop-tip").checked'), true);
+      await click(indicator, '#compact');
+      await until(() => script(indicator, '!compact'), 'reopen after timeout');
+      await click(indicator, '#retry-enabled');
+    } else if (autoPop && process.argv.includes('--skip-tip')) {
+      await script(indicator, 'document.getElementById("retry-later").click()');
+      assert.equal(await shownControl(indicator, 'retry-offer'), true);
+      await click(indicator, '#retry-later');
+      await until(() => script(indicator, 'compact && offer.hidden'), 'return to strip');
+      assert.equal(await tipsOn(), true);
+      assert.equal(await script(indicator, '$("pop-tip").checked'), true);
+      assert.equal(monitoringFrames.length, 0);
+      await click(indicator, '#compact');
+      await until(() => script(indicator, '!compact'), 'reopen after postponing');
+      await click(indicator, '#retry-enabled');
+    } else if (process.argv.includes('--local-coach')) {
       await script(indicator, 'document.getElementById("retry-coach").click()');
       assert.equal(await shownControl(indicator, 'retry-progress'), false);
       const advance = () => click(indicator, '#retry-coach');

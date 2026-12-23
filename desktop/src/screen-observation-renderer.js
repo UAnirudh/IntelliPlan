@@ -894,6 +894,7 @@ $('retry-coach').addEventListener('click', event => {
   if (coachIndex < 0) {
     if (!retrySuggestion || performance.now() >= retrySuggestion.expires) return clearTip();
     coachGuide = retrySuggestion.guide;
+    $('retry-later').hidden = true;
     retrySuggestion = null;
     clearTimeout(tipExpiry);
     $('retry-hint').hidden = true;
@@ -917,6 +918,7 @@ $('retry-back').addEventListener('click', event => {
 function clearTip() {
   if (coachIndex >= 0) resetCoaching();
   retrySuggestion = null;
+  $('retry-later').hidden = true;
   clearTimeout(tipExpiry);
   retries.reset();
   offer.hidden = true;
@@ -935,8 +937,14 @@ function checkForTip(context, now) {
   const pixels = context.getImageData(0, 0, width, height).data;
   let area;
   if (!retries.sample(pixels, width, height, now, value => { area = value; }) || !area) return;
+  offerTip(area, now);
+}
+
+function offerTip(area, now) {
   const plan = retryPlan(cloudAllowed ? tutorStyle.activeGuide() : savedStyle);
-  retrySuggestion = { bounds: area, guide: plan.guide, expires: performance.now() + 45_000 };
+  const suggestion = { bounds: area, guide: plan.guide, expires: performance.now() + 45_000 };
+  retrySuggestion = suggestion;
+  $('retry-later').hidden = false;
   $('retry-advice').textContent = plan.tip;
   $('retry-hint').textContent = cloudCapability === 'local' ? 'Review equation area' : plan.label;
   tipCount++;
@@ -947,18 +955,39 @@ function checkForTip(context, now) {
   if (compact && $('pop-tip').checked && !$('compact').disabled) {
     const request = ++layoutRequest;
     $('compact').disabled = true;
-    bridge.compact(false).then(result => {
+    bridge.compact('tip-open').then(result => {
       if (request !== layoutRequest || result?.compact !== false) return;
+      suggestion.layout = request;
       showLayout(false);
       if (!offer.hidden) offer.scrollIntoView({ block: 'nearest' });
     }).catch(() => {}).finally(() => {
       if (request === layoutRequest) $('compact').disabled = false;
     });
   }
-  tipExpiry = setTimeout(() => {
-    if (!offer.contains(document.activeElement)) clearTip();
-  }, 45_000);
+  tipExpiry = setTimeout(() => finishSuggestion(suggestion), 45_000);
 }
+
+async function finishSuggestion(suggestion, dismissed = false) {
+  if (!suggestion || retrySuggestion !== suggestion) return;
+  const restore = suggestion.layout === layoutRequest && stream && !pending && !compact &&
+    !asking && !checkingCloudConsent && selectionMode === 'live' && (dismissed || !document.hasFocus());
+  clearTip();
+  if (!restore) {
+    if (dismissed) tips.focus();
+    return;
+  }
+  const request = ++layoutRequest;
+  $('compact').disabled = true;
+  const result = await bridge.compact('tip-return').catch(() => null);
+  if (request !== layoutRequest) return;
+  $('compact').disabled = false;
+  if (result?.compact) showLayout(true);
+  if (dismissed && document.hasFocus()) (compact ? $('compact') : tips).focus({ preventScroll: true });
+}
+
+$('retry-later').addEventListener('click', event => {
+  if (canCoach(event) && retrySuggestion) void finishSuggestion(retrySuggestion, true);
+});
 
 tips.addEventListener('change', () => {
   clearTip();
@@ -968,9 +997,11 @@ tips.addEventListener('change', () => {
 $('retry-dismiss').addEventListener('click', event => {
   if (!event.isTrusted || offer.hidden) return;
   const target = manualGuide ? $('guide-open') : tips;
-  if (!manualGuide) tips.checked = false;
-  $('pop-setting').hidden = true;
-  $('pop-tip').checked = false;
+  if (!manualGuide) {
+    tips.checked = false;
+    $('pop-setting').hidden = true;
+    $('pop-tip').checked = false;
+  }
   clearTip();
   target.focus();
 });

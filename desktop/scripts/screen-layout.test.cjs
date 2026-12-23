@@ -44,3 +44,18 @@ test('compact mode requires an active visible focused window and boolean request
     assert.equal(state.window.bounds.height, 490);
   }
 });
+
+test('only the current auto-expanded tip may restore the strip without focus', () => {
+  for (const interruption of ['none', 'capture', 'hidden', 'manual']) {
+    const state = fixture();
+    setCompact(state, true, area);
+    state.window.isFocused = () => false;
+    assert.equal(setCompact(state, 'tip-open', area).compact, false);
+    if (interruption === 'capture') state.activeSource = { id: 'new' };
+    if (interruption === 'hidden') state.window.isVisible = () => false;
+    if (interruption === 'manual') setCompact(state, false, area);
+    assert.equal(setCompact(state, 'tip-return', area).compact, interruption === 'none');
+    setCompact(state, false, area);
+    assert.equal(setCompact(state, 'tip-return', area).compact, false);
+  }
+});

@@ -78,6 +78,7 @@ async function fixture(overrides) {
     setInterval() {},
   };
   element('screen-tutor').hidden = true;
+  element('screen-turn').hidden = element('screen-reply').hidden = true;
   element('selection').hidden = true;
   runInNewContext(fs.readFileSync(path.join(__dirname, '../src/review-entry.js'), 'utf8'), app);
   runInNewContext(source, app);
@@ -86,6 +87,15 @@ async function fixture(overrides) {
   element('source').dispatch('change');
   return {
     element, endedTracks,
+    async triggerTip() {
+      app.setTimeout = (callback, delay) => {
+        assert.equal(delay, 45_000);
+        app.fireExpiry = callback;
+      };
+      runInNewContext("tips.checked = $('pop-tip').checked = true; offerTip({}, 100);", app);
+      await settle();
+    },
+    expireTip: () => app.fireExpiry(),
     expireCrop() { runInNewContext("clearSelection('expired')", app); },
     selectCrop() {
       element('selection-preview').toDataURL = () => 'data:image/png;base64,synthetic';
@@ -668,4 +678,102 @@ test('crop review retries errors and never overwrites a newer equation', async (
   assert.equal($('crop-status').textContent, '');
   assert.equal(save.hidden, true);
   app.expireCrop();
+});
+
+async function expandedTip() {
+  const app = await fixture({ compact: async value => ({ compact: value === true || value === 'tip-return' }) });
+  await app.start();
+  const $ = app.element;
+
+  await $('compact').dispatch('click');
+  await app.triggerTip();
+  assert.equal($('compact').textContent, 'Compact');
+  return app;
+}
+
+test('an unattended tip returns to the strip and keeps preferences', async () => {
+  const app = await expandedTip();
+  const $ = app.element;
+
+  app.blur();
+  await app.expireTip();
+  assert.equal($('retry-offer').hidden, true);
+  assert.equal($('retry-enabled').checked, true);
+  assert.equal($('pop-tip').checked, true);
+  assert.equal($('compact').textContent, 'Open');
+});
+
+test('Not now restores compact mode without disabling future tips', async () => {
+  const app = await expandedTip();
+  const $ = app.element;
+
+  await $('retry-later').dispatch('click');
+  await settle();
+  assert.equal($('compact').textContent, 'Open');
+  assert.equal($('retry-offer').hidden, true);
+  assert.equal($('retry-enabled').checked, true);
+  assert.equal($('pop-tip').checked, true);
+});
+
+test('an active walkthrough survives the previous tip timer', async () => {
+  const app = await expandedTip();
+  const $ = app.element;
+
+  await $('retry-coach').dispatch('click');
+  assert.equal($('retry-later').hidden, true);
+
+  await app.expireTip();
+  assert.equal($('retry-offer').hidden, false);
+  assert.equal($('compact').textContent, 'Compact');
+});
+
+test('retry-dismiss disables both', async () => {
+  const app = await expandedTip();
+  const $ = app.element;
+
+  await $('retry-dismiss').dispatch('click');
+
+  assert.equal($('retry-enabled').checked, false);
+  assert.equal($('pop-tip').checked, false);
+});
+
+test('a focused student keeps the expanded monitor when the suggestion expires', async () => {
+  const app = await expandedTip();
+  await app.expireTip();
+  assert.equal(app.element('compact').textContent, 'Compact');
+  assert.equal(app.element('retry-offer').hidden, true);
+});
+
+test('a late resize response after pause cannot revive the strip', async () => {
+  const returning = Promise.withResolvers();
+  const app = await fixture({
+    compact: async value => value === 'tip-return' ? returning.promise : { compact: value === true }
+  });
+  await app.start();
+  const $ = app.element;
+  await $('compact').dispatch('click');
+  await app.triggerTip();
+  app.blur();
+  const expiry = app.expireTip();
+  assert.equal($('compact').disabled, true);
+  $('pause').dispatch('click');
+  returning.resolve({ compact: true });
+  await expiry;
+  assert.equal($('compact').hidden, true);
+  assert.equal($('monitor-body').hidden, false);
+  assert.equal($('retry-enabled').checked, false);
+});
+
+test('closing a manual guide preserves automatic tip preferences', async () => {
+  const app = await fixture({});
+  await app.start();
+  const $ = app.element;
+  $('retry-enabled').checked = true;
+  $('retry-enabled').dispatch('change');
+  $('pop-tip').checked = true;
+  $('guide-open').dispatch('click');
+  assert.equal($('retry-dismiss').textContent, 'Close guide');
+  $('retry-dismiss').dispatch('click');
+  assert.equal($('pop-setting').hidden, false);
+  assert.equal($('pop-tip').checked, true);
 });
