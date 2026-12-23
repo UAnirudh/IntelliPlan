@@ -72,7 +72,7 @@
   const fields = form.elements;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   let accounts = [], events = [], generation = 0, reviewed = null, busy = false;
-  let saving = false;
+  let saving = false, retryList = null;
   let seriesGeneration = 0, series = null, repeatDraft = null;
   let seriesTimeDraft = null, seriesDaysDraft = null;
   const refreshTargets = new Set();
@@ -167,7 +167,9 @@
     fields.calendar.disabled = value || !!busyWindow || fields.calendar.options.length <= 1;
     fields.event.disabled = value || fields.event.options.length <= 1;
     fields.eventSearch.disabled = value || !events.length;
-    refresh.disabled = value || (!busyWindow && (!hasSelection(fields.account) || !fields.calendar.value));
+    refresh.textContent = retryList === 'accounts' ? 'Retry accounts' :
+      retryList === 'calendars' ? 'Retry calendars' : 'Refresh events';
+    refresh.disabled = value || (!retryList && !busyWindow && (!hasSelection(fields.account) || !fields.calendar.value));
     showAll.disabled = saving;
     const isAllDay = editable && !!selected().all_day;
     lengthSelect.disabled = fields.start.disabled = fields.end.disabled = value || !editable || isAllDay;
@@ -324,6 +326,7 @@
     adjustment.hidden = timedFields.hidden = allDayFields.hidden = source.hidden = true;
   }
   async function loadAccounts() {
+    retryList = null;
     const request = ++generation;
     resetReview();
     resetSeries();
@@ -346,10 +349,17 @@
         fields.account.value = '0';
         await loadCalendars();
       }
-    } catch (error) { if (request === generation) status.textContent = error.message; }
+    } catch (error) {
+      if (request === generation) {
+        retryList = 'accounts';
+        placeholder(fields.account, 'Accounts unavailable');
+        status.textContent = error.message;
+      }
+    }
     finally { if (request === generation) setBusy(false); }
   }
   async function loadCalendars() {
+    retryList = null;
     const request = ++generation;
     resetReview();
     resetSeries();
@@ -359,7 +369,12 @@
     placeholder(fields.event, 'Choose a calendar');
     clearEventFields();
     setBusy(true);
-    if (!hasSelection(fields.account)) { setBusy(false); return; }
+    if (!hasSelection(fields.account)) {
+      placeholder(fields.calendar, 'Choose an account');
+      status.textContent = '';
+      setBusy(false);
+      return;
+    }
     const item = account();
     status.textContent = 'Loading calendars…';
     try {
@@ -372,7 +387,13 @@
         fields.calendar.value = data.calendars[0].id;
         await loadEvents();
       }
-    } catch (error) { if (request === generation) status.textContent = error.message; }
+    } catch (error) {
+      if (request === generation) {
+        retryList = 'calendars';
+        placeholder(fields.calendar, 'Calendars unavailable');
+        status.textContent = error.message;
+      }
+    }
     finally { if (request === generation) setBusy(false); }
   }
   async function eventRequest(query, signal) {
@@ -393,6 +414,7 @@
     setBusy(false);
   }
   async function loadBusyEvents(savedCalendar) {
+    retryList = null;
     const request = ++generation, date = day.value;
     // Include the days on both sides of the whole local interval for provider
     // all-day dates, including when the account and browser dates differ.
@@ -477,6 +499,7 @@
     }
   }
   async function loadEvents(savedCalendar) {
+    retryList = null;
     if (busyWindow && busyWindow.date === day.value) return loadBusyEvents(savedCalendar);
     if (busyWindow) {
       setBusyWindow(null);
@@ -513,6 +536,7 @@
     } catch (error) {
       if (request === generation) {
         if (query.date !== day.value && panel.open) return await loadEvents(savedCalendar);
+        placeholder(fields.event, 'Events unavailable');
         status.textContent = error.message;
       }
       return false;
@@ -800,7 +824,12 @@
     if (panel.open && !busy) fields.account.focus();
   });
   fields.event.addEventListener('change', chooseEvent);
-  refresh.addEventListener('click', () => { if (!busy) { setBusy(true); loadEvents(); } });
+  refresh.addEventListener('click', () => {
+    if (busy) return;
+    if (retryList === 'accounts') return loadAccounts();
+    if (retryList === 'calendars') return loadCalendars();
+    loadEvents();
+  });
   function reloadForAgendaDate() {
     if (saving) return;
     if (busyWindow && busyWindow.date !== day.value) {

@@ -1729,3 +1729,25 @@ def test_late_opening_response_cannot_replace_a_new_selection(browser_page):
     assert page.locator("[name=start]").input_value() == "2026-12-02T14:15"
     assert page.locator("[name=end]").input_value() == "2026-12-02T15:15"
     assert not calls
+
+
+@pytest.mark.parametrize("endpoint, label", [
+    ("accounts", "Retry accounts"),
+    ("calendars", "Retry calendars"),
+    ("events", "Refresh events"),
+])
+def test_retry_button_behavior(browser_page, endpoint, label):
+    page, calls = browser_page
+    page.route(f"**/api/calendar/editor/{endpoint}*",
+               lambda route: route.fulfill(status=502, json={"message": "Retry me"}), times=1)
+    page.locator("summary").click()
+    page.locator("#eventEditorStatus").get_by_text("Retry me").wait_for()
+    retry_button = page.locator("#eventEditorRefresh")
+    assert retry_button.is_enabled()
+    assert retry_button.inner_text() == label
+    assert "Loading" not in page.locator("#eventEditorForm").inner_text()
+    retry_button.click()
+    page.wait_for_function("document.querySelector('[name=event]').options.length === 2")
+    assert page.locator("[name=event]").input_value() == ""
+    assert retry_button.inner_text() == "Refresh events"
+    assert not calls

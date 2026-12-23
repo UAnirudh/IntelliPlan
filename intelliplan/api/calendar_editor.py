@@ -179,6 +179,13 @@ def _provider_error(exc, *, write_possible=False):
     if write_possible:
         return _error("The calendar did not confirm the change. Refresh the event before trying again.",
                       502, error_code="write_unconfirmed")
+    # Google returns a structured OAuth error alongside the private provider message.
+    from google.auth.exceptions import RefreshError
+    if isinstance(exc, RefreshError) and any(
+        isinstance(arg, dict) and arg.get("error") == "invalid_grant" for arg in exc.args
+    ):
+        return _error("Reconnect Google Calendar in Settings, then try again.", 403,
+                      error_code="calendar_reconnect")
     if isinstance(exc, (TypeError, ValueError)):
         return _error("Check the selected event, time, and calendar permissions.", 400)
     return _error("The calendar could not finish the request. Please retry.", 502)

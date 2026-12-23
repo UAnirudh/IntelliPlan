@@ -685,3 +685,19 @@ def test_occurrence_count_validation_and_writes(fixture):
     assert response.status_code == 200
     assert response.get_json()["saved"] is True
     assert writes == [{"frequency": "weekly", "occurrence_count": 5}]
+
+
+@pytest.mark.parametrize("code, expected", [("invalid_grant", 403), ("temporarily_unavailable", 502)])
+def test_calendar_refresh_error_is_actionable_without_echoing_credentials(fixture, code, expected):
+    from google.auth.exceptions import RefreshError
+
+    client, monkeypatch, _ = fixture
+
+    def failed(*args, **kwargs):
+        raise RefreshError("private-provider-message", {"error": code, "echo": "private-details"})
+
+    monkeypatch.setattr(api.google_event_editor, "list_calendars", failed)
+    response = client.get("/api/calendar/editor/calendars?account=7&provider=google")
+    assert response.status_code == expected
+    assert ("Reconnect Google Calendar" in response.get_json()["message"]) == (expected == 403)
+    assert "private" not in response.get_data(as_text=True)
