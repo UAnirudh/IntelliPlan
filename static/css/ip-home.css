@@ -125,18 +125,39 @@
   background:linear-gradient(175deg, color-mix(in srgb,var(--accent) 14%,transparent), transparent 58%,color-mix(in srgb,var(--accent) 10%,transparent)), color-mix(in srgb,var(--bg-card) 78%,transparent);
   backdrop-filter:blur(6px) saturate(160%);
   box-shadow:inset 0 1px 1px #fff9,inset 0 -1px 1px #ffffff50,0 0 0 1px var(--border),0 6px 18px var(--home-shadow);
-  transition:scale .24s, top .5s cubic-bezier(.16,.91,.24,1), right .5s cubic-bezier(.16,.91,.24,1);
+  transition:scale .24s, right .5s cubic-bezier(.16,.91,.24,1);
 }
-.feature-switch .switch-ap {
-  display:grid; place-items:center; width:42px; height:42px; border-radius:50%;
-  color:var(--bg); background:var(--text-primary); font-size:1rem; letter-spacing:-.06em
+.site-landing .plani-home-hero:not(.show-practice) .feature-switch {
+  top:calc(20px + var(--portrait-size)/2); translate:0 -50%;
+  display:grid; grid-template-columns:1fr auto; gap:4px 10px;
+  width:clamp(226px,21vw,250px); padding:14px 18px 18px; border-radius:30px;
+  text-align:left; overflow:hidden;
+  background:radial-gradient(ellipse at top,#93acff55,transparent 75%),
+    linear-gradient(145deg,#8eabff30,#8195fd0d),var(--bg-card);
 }
-.feature-switch .switch-copy {display:grid;text-align:left;gap:1px}
-.feature-switch small {color:var(--text-secondary);font:500 .78rem var(--font-ui)}
-.show-practice .feature-switch :is(.switch-ap,small) {display:none}
+.feature-switch .switch-mascot {
+  grid-column:1/-1; justify-self:center; width:clamp(84px,11svh,115px);
+  aspect-ratio:1; overflow:hidden; margin-bottom:4px;
+}
+.switch-mascot img {display:block;width:600%;max-width:none;height:100%}
+:root[data-theme=dark] .switch-mascot img {filter:invert(1)}
+.feature-switch .switch-action {font:500 .9rem/1.25 var(--font-ui);color:var(--text-secondary)}
+.plani-home-hero:not(.show-practice) .switch-name {font-size:1.45rem;letter-spacing:-.045em}
+.plani-home-hero:not(.show-practice) .feature-switch svg {
+  grid-area:2/2/4/3; width:38px; height:38px; padding:10px;
+  background:var(--text-primary); color:var(--bg); border-radius:50%;
+}
+.show-practice .feature-switch :is(.switch-mascot,.switch-action) {display:none}
+.site-landing .feature-switch:focus-visible {outline:3px solid var(--accent);outline-offset:4px}
+@keyframes prochoro-wave {to {transform:translateX(-100%)}}
+@media(prefers-reduced-motion:no-preference) {
+  html:not([data-ui-motion=reduce]):not([data-a11y-motion=reduce]) .feature-switch:is(:hover,:focus-visible) img {
+    animation:prochoro-wave .8s steps(6) 2;
+  }
+}
 .site-landing .feature-switch[hidden] {display:none}
 .site-landing .feature-switch:hover { scale:1.045 }
-.site-landing .feature-switch:active { scale:1.09; transition-duration:50ms }
+.site-landing .feature-switch:active { scale:.97; transition-duration:50ms }
 .site-landing .show-practice .feature-switch {top:18px;right:calc(95% - 98px); flex-direction:row-reverse; padding:0 20px 0 15px}
 .show-practice .feature-switch svg { transform:rotate(180deg) }
 .practice-slide { display:grid; align-items:center; padding:90px 2% 40px; }
@@ -166,11 +187,19 @@
 .site-landing #feature-waitlist button[value=leave] {background:#17184955;color:white;box-shadow:none;font-size:.85rem;font-weight:500}
 .site-landing #feature-waitlist :is(a,button):hover {text-decoration:underline;text-underline-offset:3px}
 .site-landing #feature-waitlist :is(a,button):focus-visible {outline:3px solid white;outline-offset:4px}
-.site-landing .plani-home-stage {padding-top:20px;min-height:min(68svh,670px)}
-.site-landing .plani-home-art {width:min(100%,clamp(155px,min(60vw,32svh),320px))}
+.plani-home-hero {--portrait-size:clamp(230px,32svh,320px)}
+.site-landing .plani-home-stage {padding-top:20px;align-content:start;min-height:min(68svh,670px)}
+.site-landing .plani-home-art {width:var(--portrait-size)}
 @media(max-width:850px) {
-  .site-landing .feature-switch {top:12px;right:5%;min-height:44px;font-size:.875rem}
-  .site-landing .plani-home-stage {padding-top:76px;align-content:start;min-height:0}
+  .site-landing .plani-home-stage {min-height:0}
+  .site-landing .plani-home-art {justify-self:start;margin-left:10%}
+  .site-landing .plani-home-hero:not(.show-practice) .feature-switch {
+    right:4%; width:clamp(135px,39vw,195px); padding:10px; gap:3px 4px; border-radius:22px;
+  }
+  .plani-home-hero:not(.show-practice) .switch-name {font-size:clamp(1rem,4vw,1.25rem)}
+  .feature-switch .switch-action {grid-column:1/-1;font-size:clamp(.72rem,3vw,.85rem)}
+  .plani-home-hero:not(.show-practice) .feature-switch svg {grid-row:2;width:26px;height:26px;padding:6px}
+  .feature-switch .switch-mascot {width:clamp(64px,19vw,96px)}
   #home-features .practice-slide[inert] {height:0;padding-block:0;overflow:hidden}
   .site-landing .home-waitlist {gap:14px;padding:18px 20px}
   .home-waitlist .waitlist-art {display:none}
@@ -180,14 +209,21 @@
   .site-landing .home-waitlist p {display:none}
   .site-landing .home-waitlist h2 {margin-bottom:0;font-size:1.22rem}
   .site-landing #feature-waitlist :is(a,button) {justify-self:start;min-height:44px;font-size:.875rem}
-  .site-landing .feature-switch {padding:6px 10px 6px 7px}
-  .feature-switch .switch-ap {width:34px;height:34px;font-size:.86rem}
+  .plani-home-hero {--portrait-size:clamp(145px,46vw,235px)}
+  .site-landing .plani-home-art {margin-left:0}
   .practice-slide {padding:78px 0 24px}
 }
+@media(max-width:350px) {
+  .site-landing .plani-home-art {margin-left:-5%}
+}
+html[data-ui-mascot=hidden] .site-landing .plani-home-stage {padding-top:125px}
+html[data-ui-mascot=hidden] .site-landing .plani-home-hero:not(.show-practice) .feature-switch {top:16px;translate:none}
+html[data-ui-mascot=hidden] .switch-mascot {display:none}
+html[data-ui-mascot=hidden] .plani-home-hero:not(.show-practice) .feature-switch svg {grid-row:1/3}
 @media(prefers-reduced-motion:reduce) {
   #home-features, #home-features > div, .site-landing .feature-switch { transition:none!important }
 }
 :is([data-ui-motion=reduce],[data-a11y-motion=reduce]) :is(#home-features,#home-features > div,.feature-switch) { transition:none!important }
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more) {
-  .site-landing .feature-switch {background:var(--bg-card);backdrop-filter:none;border:1px solid currentColor}
+  .site-landing .feature-switch {background:var(--bg-card)!important;backdrop-filter:none;border:1px solid currentColor}
 }
