@@ -1,10 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 280" fill="none">
-  <title>IntelliPlan</title>
-  <defs><linearGradient id="brand" x1="25" y1="25" x2="255" y2="255" gradientUnits="userSpaceOnUse"><stop stop-color="#2854ff"/><stop offset=".52" stop-color="#399fe9"/><stop offset="1" stop-color="#4de0d0"/></linearGradient></defs>
-  <g stroke="url(#brand)" stroke-width="21" stroke-linecap="round" stroke-linejoin="round">
-    <circle cx="53" cy="58" r="28"/>
-    <path d="M53 86v103m0-45h137c18 0 36 17 36 41v6M82 225h26c28 0 45-19 45-45v-63c0-13 4-21 13-30l59-59M159 28h66v65"/>
-    <rect x="25" y="189" width="57" height="57" rx="6"/>
-    <circle cx="226" cy="219" r="28"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="445 86 560 560">
+  <title>Plani</title>
+  <style>
+    svg { color: #090909 }
+    @media (prefers-color-scheme: dark) { svg { color: #fff } }
+  </style>
+  <g fill="currentColor">
+    <!-- Notebook, page edge, and spine. -->
+    <path fill-rule="evenodd" d="M549 171Q569 88 661 98L860 124Q961 136 948 232L912 490Q903 555 869 570L858 566L850 587Q844 645 787 632Q734 630 743 590L755 548L625 530L624 573Q622 616 571 609Q518 605 531 564L548 519Q496 499 506 428L530 264Q550 279 582 278L583 263Q559 262 533 249L543 186Q564 198 594 200L596 185Q565 182 549 171Z
+      M614 153Q629 111 684 120L868 145Q939 154 926 239L892 487Q885 537 839 547Q866 529 869 478L903 233Q913 166 840 159L677 138Q640 131 614 153Z
+      M624 302C627 280 661 285 657 307C654 330 621 325 624 302Z
+      M754 322C757 300 790 303 787 326C784 349 751 345 754 322Z
+      M712 356Q730 359 743 347C749 342 757 350 751 355Q736 370 711 367C704 366 705 355 712 356Z"/>
+    <path d="M895 515L944 584Q946 592 938 590L893 581L874 611Q870 617 867 609L854 566Z"/>
   </g>
 </svg>

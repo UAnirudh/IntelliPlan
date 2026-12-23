@@ -13,7 +13,7 @@
 <body class="family-auth-body">
   <main class="family-auth">
     <section class="family-auth-story">
-      <a class="family-brand" href="{{ '/teacher' if teacher_auth else family_home_url }}"><img src="/static/icons/brand-mark.svg" alt=""><span>IntelliPlan <em>{{ adult_label }}</em></span></a>
+      <a class="family-brand" href="{{ '/teacher' if teacher_auth else family_home_url }}"><img src="/static/icons/brand-mark.svg" alt="IntelliPlan {{ adult_label }} home"></a>
       <div><p class="family-eyebrow">BE THERE FOR WHAT MATTERS</p><h1>Support that starts<br>with <i>understanding.</i></h1><p>A calm view of real work and recorded practice. Every student approves access first and can revoke it at any time.</p></div>
       <p class="family-auth-small">{{ 'For teachers supporting their students.' if teacher_auth else 'For parents and guardians of school and college students.' }}</p>
     </section>
