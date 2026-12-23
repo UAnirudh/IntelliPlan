@@ -10,7 +10,7 @@
       hero.classList.toggle('show-practice', next);
       plani.inert = next;
       practice.inert = !next;
-      toggle.querySelector('.switch-name').textContent = next ? 'Plani' : 'Prochoro';
+      toggle.querySelector('.switch-name').textContent = next ? 'Back to IntelliPlan' : 'Prochoro';
     }
     toggle.addEventListener('click', () => show(!plani.inert));
     hero.addEventListener('keydown', event => {
