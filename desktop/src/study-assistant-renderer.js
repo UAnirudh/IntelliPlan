@@ -132,6 +132,7 @@ function updateControls() {
   $('capture').disabled = busy || Boolean(recording || crop) || !sourceSelect.value;
   $('transcribe').disabled = busy;
   updateVoiceEdit();
+  updateCommand();
   $('cancel-source').disabled = busy;
   $('discard-voice').disabled = busy;
   $('remove-snapshot').disabled = busy;
@@ -471,6 +472,7 @@ function updateStudyControls() {
     !$('agenda-retry').hidden || !$('agenda-sign-in').hidden;
   $('agenda-browse').hidden = !agendaToday || agendaLoading || $('agenda-refresh').hidden;
   $('agenda-browse').disabled = sessionBusy;
+  updateCommand();
   for (const review of $('agenda-items').querySelectorAll('button')) review.disabled = sessionBusy;
   updateEscapeHint();
 }
@@ -1173,6 +1175,47 @@ $('restore-snapshot').addEventListener('click', () => {
   question.focus();
 });
 
+function availableCommand() {
+  if (busy || sessionBusy || recording || clip || screenshot || crop || assignment || capturingScreen ||
+      !agenda.hidden || !$('finish-confirmation').hidden || !$('assignment-picker').hidden ||
+      !$('source-picker').hidden) return null;
+  const action = studyCommand(question.value);
+  if (action === 'agenda') return { action, label: 'Open Agenda' };
+  const plan = sessionView;
+  if (!plan?.title) return null;
+  if (action === 'start' && plan.canStart) return { action, label: 'Start · ' + plan.title };
+  if (plan.managed && action === 'pause' && plan.kind === 'running') return { action, label: 'Pause · ' + plan.title };
+  if (plan.managed && action === 'resume' && plan.kind === 'paused') return { action, label: 'Resume · ' + plan.title };
+  return null;
+}
+
+function updateCommand() {
+  const button = $('command-action');
+  const command = availableCommand();
+  button.hidden = !command;
+  button.textContent = button.title = command?.label || '';
+}
+
+$('command-action').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  if (!event.isTrusted || button.hidden) return;
+  const command = availableCommand();
+  if (!command || command.label !== button.textContent) return;
+  const draft = question.value;
+  feedback();
+  if (command.action !== 'agenda') {
+    const result = await studyAction(command.action === 'start' ? assistant.startStudy :
+      () => assistant.updateStudy(command.action));
+    if (!result || result.error || result.signIn || result.refresh) return;
+  }
+  if (question.value === draft) {
+    question.value = '';
+    question.dispatchEvent(new Event('input'));
+  }
+  if (command.action === 'agenda') setAgendaOpen(true);
+  else if (agenda.hidden && !question.value) question.focus();
+});
+
 function updateVoiceEdit() {
   const editing = !$('voice-edit').hidden;
   $('transcribe').hidden = editing;
@@ -1190,7 +1233,7 @@ function applyTranscript(text) {
   question.value = text;
   question.dispatchEvent(new Event('input'));
   discardClip();
-  feedback('Review the transcript before asking Plani.');
+  feedback(studyCommand(text) ? 'Review the request before choosing an action.' : 'Review the transcript before asking Plani.');
   question.focus();
 }
 

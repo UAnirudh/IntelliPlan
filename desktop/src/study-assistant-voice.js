@@ -12,4 +12,14 @@ function voiceDraft(draft, transcript, limit = 4000) {
   return { text: combined, over: Math.max(0, combined.length - limit), empty: !normalizedTranscript.trim() };
 }
 
-if (typeof module === 'object') module.exports = { voiceDraft };
+function studyCommand(value) {
+  if (typeof value !== 'string' || value.length > 100 || /[\r\n]/.test(value)) return null;
+  const text = value.trim().toLowerCase().replace(/[ \t]+/g, ' ')
+    .replace(/^plani,? /, '').replace(/^please,? /, '').replace(/[.!]$/, '').replace(/,? please$/, '');
+  if (/^(?:show|open) (?:my |the )?(?:agenda|schedule)$/.test(text)) return 'agenda';
+  const match = /^(start|pause|resume) (?:studying|(?:my |the |a )?(?:study |focus )?session)$/.exec(text);
+  if (match) return match[1];
+  return /^start (?:my |the )?next (?:study |focus )?session$/.test(text) ? 'start' : null;
+}
+
+if (typeof module === 'object') module.exports = { voiceDraft, studyCommand };

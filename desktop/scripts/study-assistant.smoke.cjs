@@ -337,7 +337,7 @@ const server = http.createServer(async (req, res) => {
   const raw = Buffer.concat(chunks);
   if (req.url === '/api/tutor/voice') {
     received.push({ route: 'voice', contentType: req.headers['content-type'], length: raw.length });
-    return send(200, { text: 'Explain the synthetic parabola.' });
+    return send(200, { text: process.argv.includes('--voice-command-only') ? 'Start studying.' : 'Explain the synthetic parabola.' });
   }
   const body = JSON.parse(raw.toString('utf8'));
   if (req.url === '/api/learning-notes/review/schedule') {
@@ -3983,16 +3983,67 @@ async function main() {
     tray.destroy();
     return;
   }
-  if (process.argv.includes('--voice-edit-only')) {
+  if (process.argv.includes('--voice-command-only')) {
     assistant.toggle();
     const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
-
-    const draft = 'x'.repeat(3990);
-    await setQuestion(panel, draft);
+    await until(() => shownControl(panel, 'start-study'), 'ready');
     await click(panel, '#mic');
     await until(async () => (await readText(panel, '#mic-label')) === 'Stop recording', 'record');
     await pause(600);
     await click(panel, '#mic');
+    await until(() => shownControl(panel, 'voice-preview'), 'clip');
+    await click(panel, '#transcribe');
+    await until(() => shownControl(panel, 'command-action'), 'ready');
+    await script(panel, 'document.getElementById("command-action").click()');
+    assert.equal(studyWrites.length, 0);
+    assert.match(await readText(panel, '#command-action'), /Synthetic geometry review/);
+    await setQuestion(panel, 'Start studying tomorrow');
+    assert.equal(await shownControl(panel, 'command-action'), false);
+    await setQuestion(panel, 'Start studying.');
+    await captureForReview(panel, 'study-command.png');
+    await click(panel, '#command-action');
+    await until(async () => (await readText(panel, '#session-label')) === 'In progress', 'started');
+    assert.equal(studyWrites[0].body.block_id, 'geometry-block');
+
+    assert.equal(await script(panel, 'document.getElementById("question").value'), '');
+    await setQuestion(panel, 'Resume studying');
+    assert.equal(await shownControl(panel, 'command-action'), false);
+    await setQuestion(panel, 'Pause studying');
+    await until(() => shownControl(panel, 'command-action'), 'ready');
+    await click(panel, '#command-action');
+    await until(async () => (await readText(panel, '#session-label')) === 'Paused', 'paused');
+
+    await setQuestion(panel, 'Resume studying');
+    await until(() => shownControl(panel, 'command-action'), 'ready');
+    await click(panel, '#command-action');
+    await until(async () => (await readText(panel, '#session-label')) === 'In progress', 'started');
+
+    await setQuestion(panel, 'Open my agenda');
+    await until(() => shownControl(panel, 'command-action'), 'ready');
+    await click(panel, '#command-action');
+    await until(() => shownControl(panel, 'agenda-items'), 'ready');
+    tray.destroy();
+    return;
+  }
+
+  if (process.argv.includes('--voice-edit-only')) {
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible()), 'panel');
+
+    await until(() => shownControl(panel, 'start-study'), 'session ready');
+    const draft = 'x'.repeat(3990);
+    await setQuestion(panel, draft);
+    const toggleMic = async () => {
+      panel.focus();
+      await until(() => script(panel, 'document.hasFocus() && !document.getElementById("mic").disabled'), 'mic ready');
+      await script(panel, 'document.getElementById("mic").focus()');
+      panel.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
+      panel.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
+    };
+    await toggleMic();
+    await until(async () => (await readText(panel, '#mic-label')) === 'Stop recording', 'record');
+    await pause(600);
+    await toggleMic();
     await until(() => shownControl(panel, 'voice-preview'), 'clip');
 
     await click(panel, '#transcribe');

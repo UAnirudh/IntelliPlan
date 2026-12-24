@@ -388,6 +388,14 @@ form { display: grid; flex: 0 0 auto; gap: 5px; padding: 6px; border: 1px solid 
 #composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--tint); }
 #composer textarea:focus-visible { outline: none; }
 .composer-actions button { padding-inline: 6px; font-size: .93rem; border-radius: 999px; }
+#command-action {
+  width: 100%;
+  text-align: left;
+  padding: 8px 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 #send { padding: 0; }
 #open-assignments { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
 #composer textarea { resize: none; }
@@ -446,6 +454,7 @@ body:has(#crop-area:not([hidden])) .send-shortcut { display: none; }
 #voice-edit { display: grid; gap: 4px; font-size: .9rem; }
 #voice-text { min-height: 4rem; border-color: var(--line); }
 #voice-count[data-over] { color: var(--alert); }
+#tutor-panel:has(#command-action:not([hidden])) #conversation:has(#empty-chat:not([hidden])),
 #tutor-panel:has(#voice-edit:not([hidden])) #conversation:has(#empty-chat:not([hidden])) { display: none; }
 #capture-status {
   display: flex;
