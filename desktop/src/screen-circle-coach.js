@@ -81,7 +81,13 @@ function makeOneStepCoach(text) {
     return `${lhs} = ${next}`;
   }
 
-  return { level: d < 0 ? 11 : level, prompt: () => 'Step 1 of 1 · ' + hint + ' What is x?', check, checkSolo: check, similar };
+  function focus() {
+    if (sum) return ['x ', sum[1] + ' ' + operand, ' = ' + rhs];
+    if (quotient) return ['x ', '/ ' + operand, ' = ' + rhs];
+    return ['', String(operand), 'x = ' + rhs];
+  }
+
+  return { focus, level: d < 0 ? 11 : level, prompt: () => 'Step 1 of 1 · ' + hint + ' What is x?', check, checkSolo: check, similar };
 }
 
 function makeQuotientCoach(text) {
@@ -113,6 +119,9 @@ function makeQuotientCoach(text) {
 
   return {
     level: 6,
+    focus: () => step === 1
+      ? ['x / ' + den + ' ', op + ' ' + offset, ' = ' + rhs]
+      : ['x ', '/ ' + den, ' = ' + isolated],
     checkSolo,
     prompt() {
       if (step === 1) {
@@ -158,6 +167,7 @@ function makeDistributionCoach(text) {
   }
   return {
     level: 5,
+    focus: () => expanded ? inner.focus() : ['', String(a), '(x ' + op + ' ' + b + ') = ' + c],
     similar(random = Math.random) {
       const choices = [c + a, c - a].filter(v => Math.abs(v) <= 9999);
       const newC = choices[Math.floor(random() * choices.length)];
@@ -230,6 +240,13 @@ function makeBothSidesCoach(text) {
   let collected = false;
   return {
     level: 4,
+    focus() {
+      if (collected) return inner.focus();
+      const term = (low.coeff === 1 ? '' : low.coeff) + 'x';
+      const rest = format(low, 'x').slice(term.length);
+      const other = format(high, 'x');
+      return low === left ? ['', term, rest + ' = ' + other] : [other + ' = ', term, rest];
+    },
     similar,
     prompt() {
       if (collected) {
@@ -308,6 +325,9 @@ function makeLinearCoach(a, op, b, c) {
   };
 
   return {
+    focus: () => step === 1
+      ? [(a === 1 ? '' : a) + 'x ', op + ' ' + b, ' = ' + c]
+      : ['', String(a), 'x = ' + simplifiedC],
     level: a < 0 ? 11 : simplifiedC < 0 ? 3 : op === '-' ? 2 : 1,
     similar,
     checkSolo,

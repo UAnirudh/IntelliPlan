@@ -460,3 +460,29 @@ test('negative coefficients keep signs through isolation, division and transfer'
     assert.equal(makeCircleCoach(eq), null);
   }
 });
+
+test('guided focus follows accepted steps without showing the solution', () => {
+  for (const [equation, targets, answers] of [
+    ['3x + 4 = 19', ['+ 4', '3'], ['15', '5']],
+    ['x / 3 + 4 = 9', ['+ 4', '/ 3'], ['5', '15']],
+    ['3(x + 4) = 21', ['3', '+ 12', '3'], ['12', '9', '3']],
+    ['5x + 3 = 2x + 15', ['2x', '+ 3', '3'], ['3', '12', '4']],
+    ['x + 7 = 2x - 4', ['x', '- 4'], ['1', '11']],
+    ['-3x + 4 = 19', ['+ 4', '-3'], ['15', '-5']],
+    ['x - 9 = 2', ['- 9'], ['11']],
+    ['x / 3 = 2', ['/ 3'], ['6']],
+    ['4x = 20', ['4'], ['5']],
+  ]) {
+    const coach = makeCircleCoach(equation);
+    assert.equal(coach.focus().join(''), equation);
+    targets.forEach((target, index) => {
+      const parts = coach.focus();
+      assert.equal(parts[1], target);
+      assert.equal(coach.check('wrong').correct, false);
+      assert.deepEqual(coach.focus(), parts);
+      const result = coach.check(answers[index]);
+      assert.equal(result.correct, true);
+      assert.equal(result.done, index === targets.length - 1);
+    });
+  }
+});

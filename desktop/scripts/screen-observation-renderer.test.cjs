@@ -23,7 +23,7 @@ async function fixture(overrides) {
           return handlers.get(name)?.({ target: this, isTrusted: true, preventDefault() {} });
         },
         querySelector: element,
-        add() {}, replaceChildren() {}, focus() {}, select() {}, scrollIntoView() {}, setAttribute() {},
+        add() {}, replaceChildren() {}, focus() {}, select() {}, scrollIntoView() {}, setAttribute() {}, removeAttribute() {},
       });
     }
     return elements.get(id);

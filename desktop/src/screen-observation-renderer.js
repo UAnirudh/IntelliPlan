@@ -221,7 +221,26 @@ function setupCropTutor($, bridge, preview, canUse) {
     elements.equation.focus();
   });
 
+  function showCoachStep() {
+    const [before, term, after] = currentCoach.focus();
+    const mark = document.createElement('mark');
+    mark.textContent = term;
+    const line = $('coach-focus');
+    line.replaceChildren(before, mark, after);
+    line.hidden = false;
+    line.setAttribute('aria-label', before + term + after + '. Focus on ' + term);
+    elements.coachDisplay.textContent = currentCoach.prompt();
+  }
+
+  function clearFocus() {
+    const line = $('coach-focus');
+    line.hidden = true;
+    line.replaceChildren();
+    line.removeAttribute('aria-label');
+  }
+
   function clearSteps() {
+    clearFocus();
     keepSolo = false;
     lastMiss = null;
     soloBtn.hidden = true;
@@ -248,7 +267,7 @@ function setupCropTutor($, bridge, preview, canUse) {
       elements.equation.focus();
       return;
     }
-    elements.coachDisplay.textContent = currentCoach.prompt();
+    showCoachStep();
     elements.answerRow.hidden = false;
     elements.answer.focus();
   }
@@ -280,14 +299,14 @@ function setupCropTutor($, bridge, preview, canUse) {
     updateStatus(message);
     if (!done) {
       if (correct) {
-        elements.coachDisplay.textContent = currentCoach.prompt();
+        showCoachStep();
         elements.answer.value = '';
       }
       if (!correct && needsSteps()) {
         solo = false;
         soloBtn.hidden = false;
         elements.startBtn.hidden = true;
-        elements.coachDisplay.textContent = currentCoach.prompt();
+        showCoachStep();
         elements.answer.value = '';
         updateStatus('Let’s try one step at a time.');
       }
@@ -301,6 +320,7 @@ function setupCropTutor($, bridge, preview, canUse) {
       currentCoach = makeCircleCoach(elements.equation.value);
       solo = true;
       keepSolo = true;
+      clearFocus();
       elements.startBtn.hidden = false;
       lastMiss = null;
       soloBtn.hidden = true;

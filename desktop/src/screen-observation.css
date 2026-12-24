@@ -227,6 +227,43 @@ body:has(#retry-settings:not([hidden])) :is(#scope, #scope + p, label[for="sourc
 #selection:has(#confirm-selection:not([hidden])) canvas { cursor: crosshair; }
 #crop-overlay { display: grid; gap: 9px; min-width: 0; }
 #crop-overlay:has(#crop-work:not([hidden])) { background: var(--inset); border: 1px solid var(--border); padding: 12px; border-radius: 12px; }
+#coach-focus {
+  font-variant-numeric: tabular-nums;
+  margin-top: 10px;
+  font-weight: bold;
+  font-size: 1.2em;
+  text-align: center;
+  padding: 8px 4px 12px;
+  background-color: var(--tint);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+#coach-focus mark {
+  position: relative;
+  white-space: nowrap;
+  color: var(--ink);
+  background: transparent;
+  padding: 0.2em 0;
+}
+
+#coach-focus mark::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 3px;
+  background: var(--accent);
+  border-radius: 50%;
+  transform-origin: left;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #coach-focus mark::after { animation: underlineReveal .3s ease-out; }
+  @keyframes underlineReveal { from { transform: scaleX(0); } }
+}
+
 #crop-work strong { display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; margin-bottom: 9px; }
 #crop-work small { color: var(--accent); font-weight: 500; }
 #crop-overlay input {

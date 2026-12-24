@@ -3532,6 +3532,7 @@ async function main() {
           ctx.font = '32px "Times New Roman"';
           ctx.fillText('${negative ? '-3x + 4 = 19' : simple ? '3x = 12' : quotient ? 'x / 3 + 4 = 9' : distribute ? '3(x + 4) = 21' : both ? '5x + 3 = 2x + 15' : fraction ? '6x + 2 = 6' : '3x + 12 = 27'}', 15, 65);
         })()`);
+      await script(indicator, '$("crop-read").scrollIntoView({ block: "center" })');
       await click(indicator, '#crop-read');
       await until(() => shownControl(indicator, 'crop-work'), 'OCR finished');
 
@@ -3542,6 +3543,9 @@ async function main() {
         await click(indicator, '#crop-start');
         for (const [index, step] of steps.entries()) {
           assert.match(await readText(indicator, '#coach-display'), new RegExp('Step ' + (index + 1) + ' of ' + steps.length));
+          const targets = negative ? ['+ 4', '-3'] : simple ? ['3'] : quotient ? ['+ 4', '/ 3'] :
+            distribute ? ['3', '+ 12', '3'] : ['2x', '+ 3', '3'];
+          assert.equal(await readText(indicator, '#coach-focus mark'), targets[index]);
           await click(indicator, '#crop-answer');
           await indicator.webContents.insertText(step);
           await click(indicator, '#crop-check');
@@ -3551,6 +3555,7 @@ async function main() {
           }
         }
         assert.match(await readText(indicator, '#crop-status'), /Correct/);
+        assert.equal(await script(indicator, '$("coach-focus").hidden && !$("coach-focus").textContent'), true);
         await click(indicator, '#crop-similar');
         const result = await script(indicator, '$("crop-equation").value');
         if (negative) {
@@ -3589,6 +3594,7 @@ async function main() {
           await captureForReview(indicator, 'crop-adaptive.png');
           await click(indicator, '#crop-solo');
           assert.match(await readText(indicator, '#coach-display'), /on your own/);
+          assert.equal(await shownControl(indicator, 'coach-focus'), false);
           const correctAnswer = String((Number(result.split('=')[1]) - 4) * 3);
           await click(indicator, '#crop-answer');
           await script(indicator, '$("crop-answer").select()');
@@ -3617,6 +3623,8 @@ async function main() {
         await indicator.webContents.insertText('4');
         await click(indicator, '#crop-check');
         assert.match(await readText(indicator, '#coach-display'), /fraction/i);
+        assert.equal(await readText(indicator, '#coach-focus'), '6x = 4');
+        assert.equal(await readText(indicator, '#coach-focus mark'), '6');
 
         await click(indicator, '#crop-answer');
         await indicator.webContents.insertText('0.666667');
