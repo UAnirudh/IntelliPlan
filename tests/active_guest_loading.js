@@ -43,4 +43,15 @@ setImmediate(() => {
   assert.match(element('ipaEmptyMsg').textContent, /No schedule yet/);
   assert.equal(element('ipaFocusToggle').disabled, true);
   assert.equal(element('ipaAdhoc').hidden, false);
+  element('ipaAdhocDuration').value = 'custom';
+  element('ipaAdhocCustomMinutes').value = '37';
+  window.IPActive.adhocUpdateLabel();
+  assert.equal(element('ipaAdhocCustom').hidden, false);
+  assert.equal(element('ipaAdhocCustomMinutes').disabled, false);
+  assert.equal(element('ipaAdhocStart').textContent, 'Start 37-minute session');
+  element('ipaAdhocDuration').value = '25';
+  window.IPActive.adhocUpdateLabel();
+  assert.equal(element('ipaAdhocCustom').hidden, true);
+  assert.equal(element('ipaAdhocCustomMinutes').disabled, true);
+
 });

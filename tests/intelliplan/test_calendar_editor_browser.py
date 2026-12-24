@@ -167,7 +167,8 @@ def test_desktop_busy_handoff_revalidates_account_clock_and_current_interval(
     else:
         page.goto(url + "#" + fragment)
     page.get_by_text("Busy", exact=True).wait_for()
-    assert page.url == url
+    expected_url = url + "&period=day&date=2026-12-02" if existing_page else url
+    assert page.url == expected_url
     assert (page.locator("#eventEditor").get_attribute("open") is not None) == opens
     if opens:
         page.get_by_role("option", name="Practice", exact=False).wait_for(state="attached")
