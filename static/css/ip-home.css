@@ -118,7 +118,8 @@
 .show-practice #home-features { transform:translateX(-100%); }
 #home-features > div { min-width:0; transition:filter .42s, scale .5s; }
 #home-features > [inert] { filter:blur(10px); scale:.92; visibility:hidden; transition:filter .38s, scale .45s, visibility 0s .5s; }
-.site-landing .feature-switch {
+.site-landing .feature-switch, .site-landing .practice-back {
+  text-decoration:none;
   position:absolute; z-index:2; top:24%; right:5%; display:flex; align-items:center; gap:8px;
   min-height:52px; padding:8px 14px 8px 10px; border-radius:999px; border:0;
   font:600 .94rem var(--font-ui); color:var(--text-primary); cursor:pointer;
@@ -128,7 +129,8 @@
   transition:scale .24s, right .5s cubic-bezier(.16,.91,.24,1);
 }
 .site-landing .plani-home-hero:not(.show-practice) .feature-switch {
-  top:calc(20px + var(--portrait-size)/2); translate:0 -50%;
+  /* Center within the portrait row without leaving a transform on the back button. */
+  inset-block:20px calc(100% - 20px - var(--portrait-size)); margin-block:auto; height:fit-content;
   display:grid; grid-template-columns:1fr auto; gap:4px 10px;
   width:clamp(226px,21vw,250px); padding:14px 18px 18px; border-radius:30px;
   text-align:left; overflow:hidden;
@@ -148,18 +150,27 @@
   background:var(--text-primary); color:var(--bg); border-radius:50%;
 }
 .show-practice .feature-switch :is(.switch-mascot,.switch-action) {display:none}
-.site-landing .feature-switch:focus-visible {outline:3px solid var(--accent);outline-offset:4px}
+.site-landing :is(.feature-switch,.practice-back):focus-visible {outline:3px solid var(--accent);outline-offset:4px}
 @keyframes prochoro-wave {to {transform:translateX(-100%)}}
 @media(prefers-reduced-motion:no-preference) {
   html:not([data-ui-motion=reduce]):not([data-a11y-motion=reduce]) .feature-switch:is(:hover,:focus-visible) img {
     animation:prochoro-wave .8s steps(6) 2;
   }
 }
-.site-landing .feature-switch[hidden] {display:none}
+.site-landing .practice-back[hidden] {display:none}
 .site-landing .feature-switch:hover { scale:1.045 }
 .site-landing .feature-switch:active { scale:.97; transition-duration:50ms }
-.site-landing .show-practice .feature-switch {top:18px;right:calc(95% - 98px); flex-direction:row-reverse; padding:0 20px 0 15px}
-.show-practice .feature-switch svg { transform:rotate(180deg) }
+.site-landing .practice-back {
+  top:18px; left:5%; right:auto; padding:0 20px 0 15px;
+}
+.site-landing .show-practice .feature-switch {top:18px;padding-inline:18px}
+.show-practice .feature-switch svg {display:none}
+.show-practice .feature-switch::after {content:"↗"}
+@media(max-width:440px) {
+  .site-landing .practice-back, .site-landing .show-practice .feature-switch {
+    font-size:.8rem; gap:4px; padding-inline:10px; min-height:44px;
+  }
+}
 .practice-slide { display:grid; align-items:center; padding:90px 2% 40px; }
 .site-landing .home-waitlist {
   position:relative; isolation:isolate; overflow:hidden; scroll-margin-top:6rem;
@@ -217,7 +228,7 @@
   .site-landing .plani-home-art {margin-left:-5%}
 }
 html[data-ui-mascot=hidden] .site-landing .plani-home-stage {padding-top:125px}
-html[data-ui-mascot=hidden] .site-landing .plani-home-hero:not(.show-practice) .feature-switch {top:16px;translate:none}
+html[data-ui-mascot=hidden] .site-landing .plani-home-hero:not(.show-practice) .feature-switch {inset-block:16px auto}
 html[data-ui-mascot=hidden] .switch-mascot {display:none}
 html[data-ui-mascot=hidden] .plani-home-hero:not(.show-practice) .feature-switch svg {grid-row:1/3}
 @media(prefers-reduced-motion:reduce) {
