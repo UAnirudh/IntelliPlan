@@ -16763,20 +16763,32 @@ def get_saved_schedule():
 def save_schedule_progress():
     """Persist Interactive View progress for the active saved schedule.
 
-    The client sends {progress: {block_id: {done, checked, ...}}} debounced
-    after each interaction, so checked-off blocks follow the student to any
-    device instead of living only in one browser's localStorage."""
-    data = request.json or {}
+    Web clients send the saved plan ID and revision with their progress
+    snapshot so a delayed write cannot change a newer plan. The older mobile
+    API shape remains supported."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(status="error", message="progress object required"), 400
     progress = data.get("progress")
     if not isinstance(progress, dict):
         return flask.jsonify({"status": "error", "message": "progress object required"}), 400
     raw = json.dumps(progress)
     if len(raw) > 200_000:
         return flask.jsonify({"status": "error", "message": "progress payload too large"}), 413
-    if current_user.is_authenticated:
-        s = SavedSchedule.query.filter_by(user_id=current_user.id, is_active=True).order_by(SavedSchedule.created_at.desc()).first()
-    else:
-        s = SavedSchedule.query.filter_by(guest_session_id=get_guest_session_id(), is_active=True).order_by(SavedSchedule.created_at.desc()).first()
+    s = _active_saved_schedule()
+    if "schedule_id" in data or "revision" in data:
+        if type(data.get("schedule_id")) is not int or not isinstance(data.get("revision"), str):
+            return jsonify(status="error", message="Reload your plan before syncing progress."), 400
+        if not s or s.id != data["schedule_id"] or _schedule_edit_revision(s.schedule_data) != data["revision"]:
+            return jsonify(status="error", message="Your plan changed. Reload it before checking off more work."), 409
+        updated = SavedSchedule.query.filter_by(
+            id=s.id, is_active=True, schedule_data=s.schedule_data,
+        ).update({"progress_json": raw}, synchronize_session=False)
+        if not updated:
+            db.session.rollback()
+            return jsonify(status="error", message="Your plan changed. Reload it before checking off more work."), 409
+        db.session.commit()
+        return jsonify(status="ok")
     if not s:
         return flask.jsonify({"status": "none", "message": "No active saved schedule"})
     s.progress_json = raw
