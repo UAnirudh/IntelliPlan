@@ -4030,6 +4030,33 @@ async function main() {
     tray.destroy();
     return;
   }
+  if (process.argv.includes('--browse-calendar-only')) {
+    assistant.toggle();
+    const panel = await until(() => BrowserWindow.getAllWindows().find(window => window.isVisible()),  'calendar panel');
+    assert.match((await script(panel, 'window.studyAssistant.browseCalendar()')).error, /Refresh Agenda/);
+    await click(panel, '#show-agenda');
+    await until(() => shownControl(panel, 'agenda-browse'), 'partial');
+    await captureForReview(panel, 'study-browse.png');
+    await script(panel, '$("agenda-browse").click()');
+    assert.deepEqual(opened, []);
+    await setQuestion(panel, 'Keep my draft');
+    await click(panel, '#agenda-browse');
+    await until(() => script(panel, '$("calendar-warning").open'), 'warning');
+    await click(panel, '#calendar-keep');
+    await until(() => script(panel, '$("today-agenda").hidden'), 'hidden');
+    assert.equal(await script(panel, '$("question").value'), 'Keep my draft');
+    assert.deepEqual(opened, []);
+    await setQuestion(panel, '');
+    agendaState = 'empty';
+    await click(panel, '#show-agenda');
+    await until(() => shownControl(panel, 'agenda-browse'), 'empty schedule');
+    await click(panel, '#agenda-browse');
+    await until(() => opened.length === 1, 'editor');
+    assert.deepEqual(opened, ['/scheduler?view=calendar#eventEditor']);
+    tray.destroy();
+    return;
+  }
+
   if (process.argv.includes('--calendar-handoff-only')) {
     const localZone = calendarZone;
     calendarZone = localZone === 'UTC' ? 'America/Los_Angeles' : 'UTC';

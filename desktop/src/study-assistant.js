@@ -798,6 +798,15 @@ function makeStudyAssistant({
     state.agendaRequest = null;
   });
 
+  localHandler('browse-calendar', state => {
+    if (typeof openCalendar === 'function' && state.window.isFocused() && state.agendaToday && !state.agendaRequest) {
+      dismiss();
+      openCalendar('/scheduler?view=calendar#eventEditor');
+    } else {
+      return { error: 'Refresh Agenda to browse calendars.' };
+    }
+  });
+
   localHandler('find-calendar-event', (state, token) => {
     const interval = state.calendarIntervals.get(token);
     if (!interval || !state.window.isFocused() ||

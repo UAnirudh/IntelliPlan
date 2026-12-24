@@ -469,6 +469,8 @@ function updateStudyControls() {
   }
   $('agenda-refresh').hidden = Boolean(reviewSelection) ||
     !$('agenda-retry').hidden || !$('agenda-sign-in').hidden;
+  $('agenda-browse').hidden = !agendaToday || agendaLoading || $('agenda-refresh').hidden;
+  $('agenda-browse').disabled = sessionBusy;
   for (const review of $('agenda-items').querySelectorAll('button')) review.disabled = sessionBusy;
   updateEscapeHint();
 }
@@ -644,15 +646,7 @@ function showAgenda(result) {
       find.className = 'quiet agenda-calendar-edit';
       find.textContent = 'Find event to edit';
       find.setAttribute('aria-label', 'Find a calendar event to edit during ' + item.when);
-      find.addEventListener('click', async event => {
-        if (!event.isTrusted || !await confirmCalendarHandoff('calendar') || !find.isConnected || agenda.hidden) return;
-        try {
-          const result = await assistant.findCalendarEvent(item.calendarInterval);
-          if (result?.error && !agenda.hidden) agendaStatus(result.error);
-        } catch {
-          if (!agenda.hidden) agendaStatus('Could not open the calendar editor.');
-        }
-      });
+      find.addEventListener('click', event => openEventEditor(event, item.calendarInterval));
       row.append(find);
     }
     return row;
@@ -663,6 +657,20 @@ function showAgenda(result) {
   agendaStatus(result.incomplete ? 'Some connected calendars could not refresh.' :
     rows.length ? '' : agendaDay === agendaToday ? 'Nothing scheduled for today.' : 'Nothing scheduled for this day.');
   return offered;
+}
+
+$('agenda-browse').addEventListener('click', event => openEventEditor(event));
+
+async function openEventEditor(event, interval) {
+  const button = event.currentTarget;
+  const unavailable = () => !button.isConnected || button.hidden || button.disabled || agenda.hidden;
+  if (!event.isTrusted || unavailable() || !await confirmCalendarHandoff('calendar') || unavailable()) return;
+  try {
+    const result = interval ? await assistant.findCalendarEvent(interval) : await assistant.browseCalendar();
+    if (result?.error && !agenda.hidden) agendaStatus(result.error);
+  } catch {
+    if (!agenda.hidden) agendaStatus('Could not open the calendar editor.');
+  }
 }
 
 function confirmCalendarHandoff(destination) {

@@ -189,6 +189,7 @@ textarea:focus-visible, select:focus-visible, #conversation:focus-visible, #agen
   font: inherit;
 }
 #agenda-day:focus-visible { outline: 2px solid var(--accent); }
+#agenda-browse { margin-left: auto; color: var(--accent); white-space: nowrap; }
 #agenda-refresh { color: var(--muted); }
 #agenda-refresh:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #study-review { display: grid; gap: 6px; overflow-wrap: anywhere; }

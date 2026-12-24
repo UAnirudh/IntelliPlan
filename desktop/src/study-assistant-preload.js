@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('studyAssistant', {
   plan: () => call('plan'),
   agenda: day => call('agenda', day),
   closeAgenda: () => call('close-agenda'),
+  browseCalendar: () => call('browse-calendar'),
   findCalendarEvent: interval => call('find-calendar-event', interval),
   reviewStudy: review => call('review-study', review),
   cancelReview: () => call('cancel-review'),
