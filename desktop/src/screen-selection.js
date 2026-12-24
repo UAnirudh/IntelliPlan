@@ -90,6 +90,28 @@ function cropCorner(bounds, point, rect) {
   return nearest;
 }
 
+function cropHandle(bounds, point, rect) {
+  if (!bounds || !point || !rect) return null;
+  const corner = cropCorner(bounds, point, rect);
+  if (corner) return corner;
+  const { left, top, right, bottom } = bounds;
+  if (left === 0 && top === 0 && right === 100 && bottom === 100) return null;
+  return point.x > left && point.x < right && point.y > top && point.y < bottom ? 'move' : null;
+}
+
+function cropCursor(handle) {
+  if (handle === 'move') return 'move';
+  return handle ? handle + '-resize' : 'crosshair';
+}
+
+function dragCrop(bounds, handle, start, current) {
+  if (handle !== 'move') return dragCorner(bounds, handle, start, current);
+  const { left, top, right, bottom } = bounds;
+  const dx = Math.max(-left, Math.min(100 - right, current.x - start.x));
+  const dy = Math.max(-top, Math.min(100 - bottom, current.y - start.y));
+  return { left: left + dx, top: top + dy, right: right + dx, bottom: bottom + dy };
+}
+
 function dragCorner(bounds, corner, start, current) {
   const dx = current.x - start.x;
   const dy = current.y - start.y;
@@ -173,4 +195,4 @@ function paintSelection(canvas, source, bounds, points) {
   }
 }
 
-if (typeof module === 'object') module.exports = { cropPixels, moveCrop, circleBounds, cropCorner, dragCorner };
+if (typeof module === 'object') module.exports = { cropPixels, moveCrop, circleBounds, cropCorner, dragCorner, cropHandle, dragCrop };

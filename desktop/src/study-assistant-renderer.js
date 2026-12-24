@@ -1010,7 +1010,7 @@ function setCropMode(enabled, circle = false) {
   }
   $('problem-loop').removeAttribute('points');
   $('crop-help').textContent = circling
-    ? 'Circle one problem. Drag corners to refine it. Arrow keys adjust its start, Shift + arrows adjust its end.'
+    ? 'Circle one problem. Drag inside to move or drag corners to resize. Arrow keys adjust its start, Shift + arrows adjust its end.'
     : cropHelp;
   if (enabled) $('crop-help').textContent += navigator.platform.startsWith('Mac')
     ? ' Hold ⌘ for single pixels.' : ' Hold Ctrl for single pixels.';
@@ -1019,6 +1019,7 @@ function setCropMode(enabled, circle = false) {
   cropDrag = null;
   for (const id of ['crop-area', 'crop-help', 'crop-actions']) $(id).hidden = !enabled;
   $('snapshot-actions').hidden = enabled;
+  cropArea.style.cursor = '';
   if (enabled) updateCrop();
   else showImageSize(snapshot.naturalWidth, snapshot.naturalHeight);
   updateControls();
@@ -1056,19 +1057,24 @@ cropArea.addEventListener('pointerdown', event => {
   if (!crop || cropDrag || !event.isPrimary || event.button !== 0) return;
   cropDrag = { id: event.pointerId, start: positionInImage(event), previous: crop };
   if (!$('apply-crop').disabled) {
-    cropDrag.corner = cropCorner(crop, cropDrag.start, cropArea.getBoundingClientRect());
+    cropDrag.handle = cropHandle(crop, cropDrag.start, cropArea.getBoundingClientRect());
   }
-  if (circling && !cropDrag.corner) {
+  if (circling && !cropDrag.handle) {
     cropDrag.points = [cropDrag.start];
     $('apply-crop').disabled = true;
   }
   cropArea.setPointerCapture(event.pointerId);
 });
 cropArea.addEventListener('pointermove', event => {
+  if (crop && !cropDrag) {
+    const handle = $('apply-crop').disabled ? null : cropHandle(crop, positionInImage(event), cropArea.getBoundingClientRect());
+    cropArea.style.cursor = cropCursor(handle);
+    return;
+  }
   if (event.pointerId !== cropDrag?.id) return;
   const end = positionInImage(event);
-  if (cropDrag.corner) {
-    crop = dragCorner(cropDrag.previous, cropDrag.corner, cropDrag.start, end);
+  if (cropDrag.handle) {
+    crop = dragCrop(cropDrag.previous, cropDrag.handle, cropDrag.start, end);
     updateCrop();
     return;
   }
@@ -1092,10 +1098,10 @@ cropArea.addEventListener('pointermove', event => {
 });
 cropArea.addEventListener('pointerup', event => {
   if (event.pointerId !== cropDrag?.id) return;
-  if (cropDrag.corner) {
-    crop = dragCorner(cropDrag.previous, cropDrag.corner, cropDrag.start, positionInImage(event));
+  if (cropDrag.handle) {
+    crop = dragCrop(cropDrag.previous, cropDrag.handle, cropDrag.start, positionInImage(event));
   }
-  if (!circling || cropDrag.corner) {
+  if (!circling || cropDrag.handle) {
     if (crop.left === crop.right || crop.top === crop.bottom) crop = cropDrag.previous;
     cropDrag = null;
     updateCrop();
@@ -1108,20 +1114,15 @@ cropArea.addEventListener('pointerup', event => {
   updateCrop();
   feedback(selected ? 'Only the highlighted rectangle will be attached.' : 'Draw a complete loop around the problem and try again.', !selected);
 });
-cropArea.addEventListener('lostpointercapture', event => {
+function cancelCropDrag(event) {
   if (event.pointerId !== cropDrag?.id) return;
   $('problem-loop').removeAttribute('points');
-  if (circling || cropDrag.corner || crop.left === crop.right || crop.top === crop.bottom) {
-    crop = cropDrag.previous;
-    updateCrop();
-  }
-  cropDrag = null;
-});
-cropArea.addEventListener('pointercancel', event => {
-  if (event.pointerId !== cropDrag?.id) return;
   crop = cropDrag.previous;
+  cropDrag = null;
   updateCrop();
-});
+}
+cropArea.addEventListener('lostpointercapture', cancelCropDrag);
+cropArea.addEventListener('pointercancel', cancelCropDrag);
 cropArea.addEventListener('keydown', event => {
   const direction = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[event.key];
   if (!crop || cropDrag || !direction) return;

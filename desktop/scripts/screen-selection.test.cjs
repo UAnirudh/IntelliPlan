@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { cropPixels, moveCrop, circleBounds, cropCorner, dragCorner } = require('../src/screen-selection');
+const { cropPixels, moveCrop, circleBounds, cropCorner, dragCorner, cropHandle, dragCrop } = require('../src/screen-selection');
 
 test('cropPixels validates inputs', async (t) => {
   await t.test('rejects full frame', () => {
@@ -75,4 +75,47 @@ test('dragging across the opposite corner keeps it fixed', () => {
     { ...bounds, right: 24, bottom: 34 });
   assert.equal(cropCorner(bounds, { x: 23, y: 30 }, rect), null);
   assert.equal(cropCorner(null, { x: 20, y: 30 }, rect), null);
+});
+
+test('cropHandle interior', () => {
+  const bounds = { left: 10, top: 10, right: 90, bottom: 90 };
+  const point = { x: 50, y: 50 };
+  const rect = { width: 100, height: 100 };
+  assert.strictEqual(cropHandle(bounds, point, rect), 'move');
+});
+
+test('cropHandle outside', () => {
+  const bounds = { left: 10, top: 10, right: 90, bottom: 90 };
+  const point = { x: -5, y: 50 };
+  const rect = { width: 100, height: 100 };
+  assert.strictEqual(cropHandle(bounds, point, rect), null);
+});
+
+test('cropHandle corner priority', () => {
+  const bounds = { left: 10, top: 10, right: 90, bottom: 90 };
+  const point = { x: 90, y: 10 };
+  const rect = { width: 100, height: 100 };
+  assert.strictEqual(cropHandle(bounds, point, rect), 'ne');
+});
+
+test('cropHandle null bounds', () => {
+  const bounds = null;
+  const point = { x: 50, y: 50 };
+  const rect = { width: 100, height: 100 };
+  assert.strictEqual(cropHandle(bounds, point, rect), null);
+});
+
+test('cropHandle full frame', () => {
+  const bounds = { left: 0, top: 0, right: 100, bottom: 100 };
+  const point = { x: 50, y: 50 };
+  const rect = { width: 100, height: 100 };
+  assert.strictEqual(cropHandle(bounds, point, rect), null);
+});
+
+test('moving a selection clamps both axes without resizing or mutating the original', () => {
+  const bounds = Object.freeze({ left: 10, top: 20, right: 50, bottom: 80 });
+  const move = (x, y) => dragCrop(bounds, 'move', { x: 25, y: 50 }, { x, y });
+  assert.deepEqual(move(0, 0), { left: 0, top: 0, right: 40, bottom: 60 });
+  assert.deepEqual(move(100, 100), { left: 60, top: 40, right: 100, bottom: 100 });
+  assert.deepEqual(move(26.5, 48), { left: 11.5, top: 18, right: 51.5, bottom: 78 });
 });

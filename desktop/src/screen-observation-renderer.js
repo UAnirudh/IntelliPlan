@@ -339,6 +339,8 @@ function clearSelection(mode = 'live') {
   $('selection-help').textContent = mode === 'expired' ? 'Snapshot expired. Circle again or clear the selection.' : '';
 }
 
+let canDragSelection = false;
+
 function redraw() {
   paintSelection(preview, frozen, bounds, stroke?.points || []);
   const rect = cropPixels(bounds, frozen.width, frozen.height);
@@ -346,7 +348,8 @@ function redraw() {
   // Keep the canvas stationary while retrying after an incomplete circle.
   if (stroke) return;
   $('selection-help').textContent = bounds && !rect ? 'Choose a smaller area at least 16 pixels wide and high.' :
-    'Circle one problem. Drag corners to refine the area. Arrows move it, Shift + arrows resize it.';
+    canDragSelection ? 'Drag inside to move or corners to resize. Arrows move it, Shift + arrows resize it.' :
+      'Circle one problem or adjust the box. Arrows move it, Shift + arrows resize it.';
 }
 
 function beginSelection(initialBounds) {
@@ -359,6 +362,7 @@ function beginSelection(initialBounds) {
     preview.width = frozen.width;
     preview.height = frozen.height;
 
+    canDragSelection = Boolean(initialBounds);
     bounds = initialBounds || { left: 15, top: 25, right: 85, bottom: 75 };
     redraw();
     if (initialBounds) $('selection-help').textContent =
@@ -378,6 +382,11 @@ $('select-problem').addEventListener('click', event => {
   if (event.isTrusted) beginSelection();
 });
 
+function selectionHandle(point) {
+  const handle = cropHandle(bounds, point, preview.getBoundingClientRect());
+  return handle === 'move' && !canDragSelection ? null : handle;
+}
+
 function cursor(event) {
   const rect = preview.getBoundingClientRect();
   const clamp = n => Math.max(0, Math.min(100, n * 100));
@@ -389,15 +398,19 @@ preview.addEventListener('pointerdown', event => {
   preview.setPointerCapture(event.pointerId);
   const point = cursor(event);
   stroke = { id: event.pointerId, points: [point], previous: bounds, start: point,
-    corner: cropCorner(bounds, point, preview.getBoundingClientRect()) };
-  if (!stroke.corner) bounds = null;
+    handle: selectionHandle(point) };
+  if (!stroke.handle) bounds = null;
   redraw();
 });
 preview.addEventListener('pointermove', event => {
+  if (!stroke && selectionMode === 'editing') {
+    preview.style.cursor = cropCursor(selectionHandle(cursor(event)));
+    return;
+  }
   if (event.pointerId !== stroke?.id || stroke.points.length >= 1024) return;
   const current = cursor(event);
-  if (stroke.corner) {
-    bounds = dragCorner(stroke.previous, stroke.corner, stroke.start, current);
+  if (stroke.handle) {
+    bounds = dragCrop(stroke.previous, stroke.handle, stroke.start, current);
   } else {
     stroke.points.push(current);
   }
@@ -406,21 +419,23 @@ preview.addEventListener('pointermove', event => {
 preview.addEventListener('pointerup', event => {
   if (event.pointerId !== stroke?.id) return;
   stroke.points.push(cursor(event));
-  if (stroke.corner) {
-    bounds = dragCorner(stroke.previous, stroke.corner, stroke.start, stroke.points.at(-1));
+  if (stroke.handle) {
+    bounds = dragCrop(stroke.previous, stroke.handle, stroke.start, stroke.points.at(-1));
   } else {
     bounds = circleBounds(stroke.points);
   }
+  canDragSelection = Boolean(bounds);
   stroke = null;
   redraw();
   if (!bounds) $('selection-help').textContent = 'Draw a closed loop around the problem to try again.';
 });
 preview.addEventListener('lostpointercapture', () => {
-  if (stroke) { bounds = stroke.corner ? stroke.previous : null; stroke = null; redraw(); }
+  if (stroke) { bounds = stroke.handle ? stroke.previous : null; stroke = null; redraw(); }
 });
 preview.addEventListener('keydown', event => {
   if (selectionMode !== 'editing' || stroke || !event.key.startsWith('Arrow')) return;
   event.preventDefault();
+  canDragSelection = true;
   bounds = moveCrop(bounds || { left: 15, top: 25, right: 85, bottom: 75 }, event.key, event.shiftKey);
   redraw();
 });
@@ -428,6 +443,7 @@ preview.addEventListener('keydown', event => {
 $('confirm-selection').addEventListener('click', event => {
   const rect = cropPixels(bounds, frozen.width, frozen.height);
   if (!event.isTrusted || stroke || !rect || selectionMode !== 'editing' || asking) return;
+  preview.style.cursor = '';
   preview.width = rect.width;
   preview.height = rect.height;
   preview.getContext('2d').drawImage(frozen, rect.x, rect.y, rect.width, rect.height, 0, 0, rect.width, rect.height);
