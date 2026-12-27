@@ -229,6 +229,7 @@ body .command-chat .command-chat__intro .command-chat__shortcuts li > :is(button
   padding: 16px 18px; border-radius: 16px;
   background: color-mix(in srgb, var(--bg) 88%, var(--accent)) !important;
 }
+.command-chat__focus { grid-column: 1 / -1; }
 .command-chat__connect { grid-column: 1 / -1; justify-self: center; }
 body .command-chat .command-chat__intro .command-chat__shortcuts .command-chat__connect a {
   min-height: 48px;

@@ -55,3 +55,23 @@ def test_the_demo_page_renders_for_anyone():
     assert "How IntelliPlan sorts a week" in body
     assert "Related rates problem set" in body
     assert "could not be built" not in body
+
+
+@pytest.mark.parametrize("window,start,end", [("short", "17:00", "17:45"), ("evening", "18:00", "19:30")])
+def test_limited_hours_preserve_all_remaining_work(window, start, end):
+    week = demo.sample_plan(TODAY, [], window, 15)
+    assert week["remaining"] > 0
+    assert week["total_minutes"] + week["remaining"] == sum(row[-1] for row in demo.SAMPLE)
+    for day in week["days"]:
+        for block in day["blocks"]:
+            lo, hi = [datetime.strptime(t, "%I:%M %p").strftime("%H:%M")
+                      for t in block["time_slot"].split(" - ")]
+            assert start <= lo < hi <= end
+
+
+def test_rendering_uses_simulated_time_even_for_a_week_in_the_past():
+    past = date(2000, 1, 3)
+    week = demo.sample_plan(past, [])
+    assert week["days"][0]["date"] == past.isoformat()
+    assert week["total_minutes"] > 0
+    assert demo.sample_plan(past, [r[0] for r in demo.SAMPLE])["days"] == []

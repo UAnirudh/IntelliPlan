@@ -302,3 +302,34 @@ def test_import_refresh_cannot_replace_sample(monkeypatch):
         a._persist_import([], [], source=source, owner=owner)
         assert not a.ImportedGrade.query.filter_by(user_id=uid).count()
         assert a.db.session.get(a.SampleWorkspace, uid).completed == ["bio-lab"]
+
+
+def test_temporary_student_signs_in_replans_and_resets(monkeypatch):
+    admin, _ = account(monkeypatch, True)
+    invite = generate(admin)
+    _, uid = account(monkeypatch)
+    student = a.db.session.get(a.User, uid)
+    password = secrets.token_urlsafe()
+    student.password_hash = a.bcrypt.generate_password_hash(password).decode()
+    a.db.session.commit()
+
+    client = a.app.test_client()
+    client.get("/login/account?sample=1")
+    login = client.post("/login/account", data={"email": student.email, "password": password})
+    assert login.location == "/testdata"
+    assert claim(client, invite).status_code == 303
+    initial = client.get("/testdata").data
+    assert b"Plani" in initial and b"Use 25 min" in initial
+    changed = client.post("/testdata", data=dict(action="save", window="short", focus="15",
+                                                  done="bio-quiz"), follow_redirects=True)
+    assert b"Use 15 min" in changed.data
+    assert b"still need a time slot" in changed.data
+    assert b'value="bio-quiz" checked' in changed.data
+    assert client.get("/testdata?window=bogus").status_code == 400
+    assert client.post("/testdata", data=dict(action="save", focus="-1")).status_code == 400
+    reset = client.post("/testdata", data=dict(action="reset", confirm="yes"), follow_redirects=True)
+    assert b"Use 25 min" in reset.data
+    assert b'value="bio-quiz" checked' not in reset.data
+    assert not a.LinkedAccount.query.filter_by(user_id=uid).count()
+    assert not a.SavedSchedule.query.filter_by(user_id=uid).count()
+    a._send_email.assert_not_called()

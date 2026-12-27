@@ -126,6 +126,8 @@ def test_existing_sittings_are_reported_unplaced_instead_of_resized():
     assert sum(b['duration_minutes'] for d in data['schedule'] for b in d['blocks']
                if not b.get('is_break')) == 0
     assert [d['minutes'] for d in data['deferred']] == [30, 30]
+    day = data["schedule"][0]
+    assert day["study_minutes"] == day["total_minutes"] == day["utilisation"] == 0
 
 
 @pytest.mark.parametrize('gaps', [(20, 40), (25, 50), (20, 55)])

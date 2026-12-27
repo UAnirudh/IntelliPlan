@@ -1478,3 +1478,45 @@ def test_explicit_navigation_and_repeat_task_calls(account, monkeypatch):
         assert task.due_date == '2026-10-21'
     result = tool(account, 'update_task', {'title': 'Chem lab', 'new_title': 'Chem report'})
     assert result['title'] == 'Chem report'
+
+
+def test_time_limited_first_step_uses_local_score_and_honors_policy(account, monkeypatch):
+    import command_center_glue
+    from intelliplan.services import demo
+    from intelliplan.intelligence import priority
+
+    def first(uid, *, today):
+        items = demo._assignments(today)
+        return priority.rank(items, priority.PriorityContext.from_assignments(today, items))[0]
+
+    monkeypatch.setattr(command_center_glue, '_build_service', lambda: SimpleNamespace(first_priority=first))
+    monkeypatch.setattr(plani.ai_firewall, 'guard', lambda *a, **kw: pytest.fail("Unexpected provider"))
+    monkeypatch.setattr(plani, '_tool_denial', lambda *a: None)
+    client = signed_client(account)
+    payload = {'message': 'I only have 15 minutes. What should I do first?'}
+    response = client.post('/api/plani/agent', json=payload)
+    assert response.status_code == 200
+    assert 'Use 15 min' in response.json['reply']
+    assert 'Why first?' in response.json['reply']
+    assert '30 min more' in response.json['reply']
+    assert 'Recall' in response.json['reply']
+    assert not plani._FOCUS_REQUEST.fullmatch('i have 15 minutes. delete my plan')
+    monkeypatch.setattr(plani, '_tool_denial', lambda *a: {'error': 'personalization_required'})
+    assert client.post('/api/plani/agent', json=payload).status_code == 403
+
+
+def test_focus_shortcut_reads_manual_work_without_creating_plan(account, monkeypatch):
+    with App.app.app_context():
+        App._get_or_create_identity(account[0]).completed = True
+        App.db.session.commit()
+    add_task(account)
+    client = signed_client(account)
+    monkeypatch.setattr(plani.ai_firewall, 'guard', lambda *a, **kw: pytest.fail("Unexpected provider"))
+    page = client.get('/command-center')
+    assert b'id="focusTaskLabel"' in page.data
+    response = client.post('/api/plani/agent', json={'message': 'I have 15 minutes. What should I do first?'})
+    assert response.status_code == 200
+    assert 'Manual algebra' in response.json['reply']
+    assert 'Use 15 min' in response.json['reply']
+    with App.app.app_context():
+        assert not App.SavedSchedule.query.filter_by(user_id=account[0]).count()

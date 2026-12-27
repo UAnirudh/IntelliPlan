@@ -49,3 +49,21 @@ returns the escaped fields for retry. An ambiguous timeout could mean a retry
 sends a duplicate. Messages go as plain text and the form creates no submission
 records. The recipient mailbox and provider have their own retention settings.
 The form allows five POST attempts per IP per hour.
+
+## Trying the scheduler and Plani
+
+In the sample workspace, choose the standard schedule, a daily 45-minute
+window or a daily 90-minute window. Select a first step of 15, 25 or 45
+minutes and choose **Replan**. Checked assignments are saved as completed.
+The preview settings stay in the page URL. Visiting the plain /testdata path
+restores the default windows without clearing progress. Reset clears progress
+and returns to those defaults. The sample uses 7 AM on the redemption date
+for both allocation and clock placement. The remaining minutes and reasons
+show which work still needs time.
+
+Plani's sample suggestion uses only the fictional priority ranking. In the
+regular Command Center, **I have 15 minutes** uses the signed-in student's
+ranked work subject to existing access checks. A student can also type
+“I have 20 minutes. What should I do first?” with a whole number from 1 to
+120. These shortcuts explain the ranking and suggest a starting step without
+calling an AI provider, saving a schedule or writing a calendar event.

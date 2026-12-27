@@ -17,10 +17,10 @@ from typing import Any
 
 from intelliplan.domain.assignment import Assignment, AssignmentKind, AssignmentStatus
 from intelliplan.intelligence import priority as prio
+from intelliplan.services.prioritisation import focus_advice
 from intelliplan.services.scheduling import (
     SchedulingService,
     StudentContext,
-    plan_to_schedule_data,
 )
 
 #: A believable high-school week. (id, title, course, kind, days until due,
@@ -77,7 +77,14 @@ def build(today: date) -> dict[str, Any]:
     return sample_plan(today, [])
 
 
-def sample_plan(today: date, completed: list[str]) -> dict[str, Any]:
+WINDOWS = {
+    "standard": AVAILABILITY,
+    "short": {day: {"start": "17:00", "end": "17:45"} for day in AVAILABILITY},
+    "evening": {day: {"start": "18:00", "end": "19:30"} for day in AVAILABILITY},
+}
+
+
+def sample_plan(today: date, completed: list[str], window="standard", focus=25) -> dict[str, Any]:
     """Replan only remaining assignments without touching the cached public demo."""
     items = [a for a in _assignments(today) if a.id not in completed]
     if not items:
@@ -101,12 +108,12 @@ def sample_plan(today: date, completed: list[str]) -> dict[str, Any]:
         "priority": score.score, "points_possible": a.points_possible,
     } for a, score in ranked]
 
-    ctx = StudentContext(availability=AVAILABILITY, preferred_time="evening")
+    ctx = StudentContext(availability=WINDOWS[window], preferred_time="evening")
     svc = SchedulingService(ctx)
     # Plan from 7 AM so the whole of "today" is available to the demo.
     now = datetime.combine(today, time(7, 0))
     plan = svc.plan(rows, today=today, now=now)
-    data = plan_to_schedule_data(plan, availability=AVAILABILITY, preferred_time="evening")
+    data = svc.to_schedule_data(plan, now=now)
 
     days = []
     for day in data.get("schedule") or []:
@@ -123,6 +130,9 @@ def sample_plan(today: date, completed: list[str]) -> dict[str, Any]:
         })
     return {
         "priorities": priorities,
+        "advice": focus_advice(*ranked[0], focus),
+        "deferred": data["deferred"],
+        "remaining": sum(d["minutes"] for d in data["deferred"]),
         "days": days,
         "total_minutes": sum(d["minutes"] for d in days),
     }

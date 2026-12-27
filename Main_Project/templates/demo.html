@@ -16,6 +16,15 @@
   }
   .dm-note::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 
+  .dm-options {display:flex; align-items:end; flex-wrap:wrap; gap:.85rem; margin:1.2rem 0}
+  .dm-options label {display:grid; gap:.4rem; min-width:0; flex:1 1 12rem}
+  .dm-options select {width:100%; min-height:44px; padding:.5rem; border-radius:.5rem; font:inherit;
+    border:1px solid var(--border); background:var(--bg-card); color:inherit}
+  .dm-options button {min-height:44px}
+  .dm-coach {margin:1rem 0; border-left:4px solid var(--accent); padding:1rem; background:var(--bg-card)}
+  .dm-coach h2 {font-size:1.1rem; margin-bottom:.6rem}
+  .dm-coach p + p {margin-top:.6rem}
+  .dm fieldset {min-width:0}
   .dm-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 1.25rem; align-items: start; }
   @media (max-width: 880px) { .dm-grid { grid-template-columns: 1fr; } }
 
@@ -69,7 +78,31 @@
     <h1>Sample workspace</h1>
     <p>Only this page uses synthetic data. Leaving it returns you to your regular account. Connections in Settings only affect real data.</p>
     <a href="/command-center">Exit sample workspace</a>
+    {% if week.priorities %}
+    <aside class="dm-coach" aria-labelledby="sample-advice">
+      <h2 id="sample-advice">Plani · Sample study suggestion</h2>
+      <p>Start with <strong>{{ week.priorities[0].title }}</strong>. {{ week.advice }}</p>
+      <p>Based only on the sample week starting {{ sample.redeemed.date() }}.</p>
+    </aside>
+    {% endif %}
     <form method="post">
+      <div class="dm-options">
+        <label>Sample availability
+          <select name="window">
+            {% for key, label in [('standard', 'After school + weekends'), ('short', 'Daily 5–5:45 PM'), ('evening', 'Daily 6–7:30 PM')] %}
+            <option value="{{ key }}" {% if key == window %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Time for Plani’s first step
+          <select name="focus">
+            {% for minutes in [15, 25, 45] %}
+            <option value="{{ minutes }}" {% if minutes == focus %}selected{% endif %}>{{ minutes }} min</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button class="btn-primary" name="action" value="save">Replan</button>
+      </div>
       <fieldset style="text-align:left;padding:1rem;border-radius:1rem">
         <legend>Sample assignments · mark completed to replan</legend>
         {% for id,title,course,kind,days,points,minutes in assignments %}
@@ -114,7 +147,17 @@
 
     <section class="dm-panel" aria-labelledby="dmWeekTitle">
       <h2 id="dmWeekTitle">The week it builds</h2>
-      <p class="dm-sub">Weekdays 3:30–9:30 PM, weekends 10 AM–4 PM. {{ (week.total_minutes / 60) | round(1) }} hours of work, split into sittings with breaks.</p>
+      <p class="dm-sub">{% if window == 'short' %}Daily 5–5:45 PM.{% elif window == 'evening' %}Daily 6–7:30 PM.{% else %}Weekdays 3:30–9:30 PM, weekends 10 AM–4 PM.{% endif %}
+        {{ week.total_minutes }} min scheduled, excluding breaks.</p>
+      {% if week.deferred %}
+      <details class="dm-coach" open>
+        <summary>{{ week.remaining }} min still need a time slot</summary>
+        {% if sample %}<p>Try a longer study window above to fit more work.</p>{% endif %}
+        {% for item in week.deferred %}
+        <p><strong>{{ item.title }}</strong> · {{ item.minutes }} min<br>{{ item.reason }}</p>
+        {% endfor %}
+      </details>
+      {% endif %}
       {% for day in week.days %}
       <div class="dm-day">
         <div class="dm-day-head"><h3>{{ day.label }}{% if sample %} · {{ day.date }}{% endif %}</h3><span>{{ day.minutes }} min</span></div>

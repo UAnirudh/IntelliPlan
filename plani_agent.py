@@ -1473,11 +1473,20 @@ def _requests_week_plan(messages):
 
 _FIRST_PRIORITY_REQUESTS = {
     'what should i do first',
+    'what should i work on next',
+    'where should i start',
     'look at my upcoming assignments and help me choose what to do first',
 }
 
 
-def _first_priority_response(user_id):
+_FOCUS_REQUEST = re.compile(
+    r"(?:i (?:only )?have |i['’]ve got )([1-9][0-9]?|1[01][0-9]|120) (?:mins?|minutes?)"
+    r"(?: to study)?(?:[.,!? ]+what should i (?:do(?: first)?|work on(?: next)?))?"
+)
+
+
+def _first_priority_response(user_id, budget=None):
+    from intelliplan.services.prioritisation import focus_advice
     from command_center_glue import _build_service
 
     denial = _tool_denial('get_today_plan', {}, user_id)
@@ -1495,14 +1504,15 @@ def _first_priority_response(user_id):
                        reply='Your account access changed. Try again from Command Center.'), 409
     if first is None:
         return jsonify(status='ok', reply='No pending assignments to prioritize. Add an assignment or refresh your school connection.')
-    assignment, _ = first
+    assignment, score = first
     details = []
     if assignment.due_date:
         details.append(f"due {assignment.due_date.strftime('%b')} {assignment.due_date.day}")
     if assignment.est_minutes:
         details.append(f"about {assignment.est_minutes} min")
     suffix = f" ({', '.join(details)})" if details else ""
-    return jsonify(status='ok', reply=f'Start with {assignment.title}{suffix}.',
+    advice = focus_advice(assignment, score, budget)
+    return jsonify(status='ok', reply=f'Start with {assignment.title}{suffix}. {advice}'.strip(),
                    links=[{'url': '/priority', 'label': 'See assignment priorities'}])
 
 
@@ -1911,9 +1921,11 @@ def plani_agent():
         # owner and policy checks, and sends no conversation to an AI provider.
         return _plan_result_response(_execute_tool('generate_schedule', {'export_calendar': False}, user_id))
 
-    if (messages[-1]['role'] == 'user'
-            and messages[-1]['content'].strip().casefold().rstrip('.?!') in _FIRST_PRIORITY_REQUESTS):
-        return _first_priority_response(user_id)
+    if messages[-1]['role'] == 'user':
+        latest = messages[-1]['content'].strip().casefold().rstrip('.?!')
+        focus = _FOCUS_REQUEST.fullmatch(latest)
+        if focus or latest in _FIRST_PRIORITY_REQUESTS:
+            return _first_priority_response(user_id, int(focus[1]) if focus else None)
 
     # The agent loop can make MAX_TOOL_ROUNDS model calls for one message, so
     # it is the most expensive surface in the product per request and goes

@@ -1150,11 +1150,8 @@ def plan_to_schedule_data(
                 # study-only capacity the optimizer allocates against.
                 # Reporting "235 / 223" is how a plan starts looking broken
                 # when it is in fact correct.
-                "total_minutes": day_plan.scheduled_minutes,
                 "capacity_minutes": window_minutes or day_plan.capacity_minutes,
-                "study_minutes": day_plan.scheduled_minutes,
                 "study_capacity_minutes": day_plan.capacity_minutes,
-                "utilisation": day_plan.utilisation,
             }
         )
 
@@ -1182,6 +1179,20 @@ def plan_to_schedule_data(
                 else:
                     kept.append(block)
             entry['blocks'] = kept if any(not b.get('is_break') for b in kept) else []
+
+    # A clock spill can also remove dependent sessions. Report only the
+    # work that survived placement. Keep plan.total_minutes as total demand.
+    for entry in days_out:
+        blocks = entry["blocks"]
+        while blocks and blocks[-1].get("is_break"):
+            blocks.pop()
+        while blocks and blocks[0].get("is_break"):
+            blocks.pop(0)
+        study = sum(b["duration_minutes"] for b in blocks if not b.get("is_break"))
+        capacity = entry["study_capacity_minutes"]
+        entry["study_minutes"] = study
+        entry["total_minutes"] = sum(b["duration_minutes"] for b in blocks)
+        entry["utilisation"] = round(study / capacity, 3) if capacity else float(bool(study))
 
     notes = list(plan.notes)
     deferred = [

@@ -188,3 +188,29 @@ def _optional_float(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return out if out > 0 else None
+
+
+def focus_advice(assignment: Assignment, score: priority_engine.PriorityScore,
+                 budget: int | None = None) -> str:
+    """Explain a ranking and suggest a first step without changing the plan."""
+    reasons = sorted((chip for chip in getattr(score, "rationale", ()) if chip.weight > 0),
+                     key=lambda chip: chip.weight, reverse=True)
+    lines = []
+    if reasons:
+        lines.append("Why first? " + " · ".join(chip.reason for chip in reasons[:2]) + ".")
+    if budget:
+        estimate = assignment.est_minutes or 0
+        minutes = min(budget, estimate) if estimate > 0 else budget
+        kind = getattr(assignment, "kind", None)
+        if kind in (AssignmentKind.TEST, AssignmentKind.EXAM):
+            step = "Recall a key idea without notes, then check what you missed."
+        elif kind == AssignmentKind.PROJECT:
+            step = "List the requirements and outline the first section."
+        elif kind == AssignmentKind.LAB:
+            step = "Check the lab prompt and organize your observations."
+        else:
+            step = "Read the instructions and try the first unfinished part."
+        lines.append(f"Use {minutes} min to start. {step}")
+        if estimate > minutes:
+            lines.append(f"Allow about {estimate - minutes} min more later.")
+    return " ".join(lines)

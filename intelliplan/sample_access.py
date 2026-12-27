@@ -4,7 +4,7 @@ import hmac
 import secrets
 from datetime import datetime, timedelta
 
-from flask import abort, redirect, render_template, request
+from flask import abort, redirect, render_template, request, url_for
 from flask_login import current_user
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import selectinload
@@ -159,6 +159,11 @@ def install(app, db, Code, Workspace, require_admin, limiter, admin_path):
         uid = current_user.id
         try:
             space = db.session.get(Workspace, uid)
+            settings = request.form if request.method == "POST" else request.args
+            window = settings.get("window", "standard")
+            focus = settings.get("focus", "25")
+            if window not in demo.WINDOWS or focus not in ("15", "25", "45"):
+                abort(400)
             if request.method == "POST":
                 action = request.form.get("action")
                 if action == "redeem":
@@ -179,11 +184,14 @@ def install(app, db, Code, Workspace, require_admin, limiter, admin_path):
                 else:
                     abort(400)
                 db.session.commit()
+                if action == "save":
+                    return redirect(url_for("sample_access", window=window, focus=focus), 303)
                 return redirect("/testdata", 303)
             if not space:
                 return render_template("sample_access.html")
-            week = demo.sample_plan(space.redeemed.date(), space.completed)
-            return render_template("demo.html", week=week, sample=space, assignments=demo.SAMPLE)
+            week = demo.sample_plan(space.redeemed.date(), space.completed, window, int(focus))
+            return render_template("demo.html", week=week, sample=space, assignments=demo.SAMPLE,
+                                   window=window, focus=int(focus))
         except HTTPException:
             raise
         except Exception:
