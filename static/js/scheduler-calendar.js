@@ -19,6 +19,7 @@
   const exams = document.getElementById('agendaExams');
   const range = document.getElementById('agendaRange');
   const viewButtons = Array.from(document.querySelectorAll('[data-agenda-view]'));
+  const initialPeriod = params.get('period');
   let view = 'day';
   const form = document.getElementById('agendaActivity');
   const activityStatus = document.getElementById('agendaActivityStatus');
@@ -168,7 +169,18 @@
     form.closest('details').hidden = next !== 'day';
     document.getElementById('agendaPrev').setAttribute('aria-label', 'Previous ' + view);
     document.getElementById('agendaNext').setAttribute('aria-label', 'Next ' + view);
-    if (refresh) load();
+    if (refresh) {
+      syncCalendarLink();
+      load();
+    }
+  }
+
+  function syncCalendarLink() {
+    const url = new URL(location.href);
+    url.searchParams.set('view', 'calendar');
+    url.searchParams.set('period', view);
+    url.searchParams.set('date', date.value);
+    history.replaceState(history.state, '', url);
   }
 
   function period(day) {
@@ -306,7 +318,10 @@
     form.elements.start.value = '';
     form.elements.end.value = '';
     activityStatus.textContent = '';
-    if (refresh) load();
+    if (refresh) {
+      syncCalendarLink();
+      load();
+    }
   }
 
   function shiftDay(delta) {
@@ -415,6 +430,7 @@
     }
   });
 
+  if (!initialHandoff && ['day', 'week', 'month'].includes(initialPeriod)) selectView(initialPeriod, false);
   if (initialHandoff && document.readyState !== 'complete') {
     // The editor's deferred script must be listening before a handoff is opened.
     window.addEventListener('load', () => tab.click(), { once: true });

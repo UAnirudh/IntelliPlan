@@ -654,7 +654,7 @@ def test_an_unusable_duration_is_refused(client, student, minutes):
                        ).status_code == 400
 
 
-@pytest.mark.parametrize("minutes", [15, 25, 45, 60])
+@pytest.mark.parametrize("minutes", [1, 15, 25, 37, 45, 60, 300])
 def test_every_duration_the_form_offers_is_accepted(client, student, minutes):
     """The chips and the server must agree, or a button does nothing."""
     response = client.post("/api/active/start",
