@@ -224,3 +224,14 @@ def test_native_file_staging_preserves_files_on_failure_and_quarantines_uncertai
         assert backend.database.users.find_one({'id': 1}) is None
         assert not owned.exists()
         assert not list(owned.parent.glob('.delete-*'))
+
+
+def test_sample_erasure_preserves_other_admin_and_consumed_slots(backend):
+    codes = backend.database.sample_codes
+    codes.insert_many([
+        {'id': 1, 'issuer': 1, 'revoked_by': 2, 'used': 3},
+        {'id': 2, 'issuer': 2, 'revoked_by': 1, 'used': 4},
+    ])
+    assert MongoErasure(backend, session_decoder=json.loads).erase(1)
+    assert codes.count_documents({'issuer': None, 'revoked_by': 2, 'used': 3}) == 1
+    assert codes.count_documents({'issuer': 2, 'revoked_by': None, 'used': 4}) == 1

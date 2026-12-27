@@ -30,6 +30,7 @@ DIRECT_USER_COLLECTIONS = (
     'blackboard_integrations',
     'moodle_integrations',
     'lms_tokens',
+    'sample_workspaces',
     'linked_accounts',
     'resource_accounts',
     'user_identities',
@@ -120,6 +121,7 @@ DIRECT_OTHER_OWNERS = {
     'openai_identity_links': ('user_id',),
 }
 ANONYMIZED_REFERENCES = {
+    'sample_codes': {'issuer': None, 'revoked_by': None},
     'learning_policy_audit': {'actor_id': None},
     'learning_school_admin_requests': {'decided_by_id': None},
     'school_outreach_leads': {'user_id': None, 'student_email': ''},
@@ -213,6 +215,11 @@ class MongoErasure:
             db.study_group_tasks.delete_many({'created_by_user_id': user_id}, session=active)
 
             for name, values in ANONYMIZED_REFERENCES.items():
+                if name == 'sample_codes':
+                    # Issuer and revoker can be different admins. Preserve the other actor.
+                    for field in values:
+                        db[name].update_many({field: user_id}, update_fields({field: None}), session=active)
+                    continue
                 field = next(iter(values))
                 db[name].update_many({field: user_id}, update_fields(values), session=active)
             for row in db.learning_policy_audit.find({}, session=active):
