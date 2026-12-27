@@ -189,10 +189,10 @@ if os.getenv("SENTRY_DSN") and not school_pilot.enabled():
 
     sentry_sdk.init(
         before_send=_filter_private_forms,
-        before_send_transaction=_filter_private_forms,
         dsn=os.getenv("SENTRY_DSN"),
         integrations=[FlaskIntegration()],
-        traces_sample_rate=0.1
+        traces_sampler=lambda context: 0.0 if (context.get("wsgi_environ") or {}).get(
+            "PATH_INFO", "").endswith(("/testdata", "/partner")) else 0.1
     )
 
 limiter = Limiter(key_func=get_remote_address)
