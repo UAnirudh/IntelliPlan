@@ -1,0 +1,17 @@
+{% extends "inquiry_base.html" %}
+{% block page_title %}Sample workspace | IntelliPlan{% endblock %}
+{% block entry %}
+<h1>Try a sample week</h1>
+<p>Use a private access code to plan with synthetic classes and assignments. No school connection needed. One sample workspace per account.</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if not current_user.is_authenticated %}
+<a class="btn-primary" href="/login/account?sample=1">Sign in</a> or <a href="/register?sample=1">Create an account</a>
+{% else %}
+<form method="post" autocomplete="off">
+<input type="hidden" name="action" value="redeem">
+<label>Access code<input name="password" type="text" data-lpignore="true" data-1p-ignore required minlength="43" maxlength="43" autocomplete="off" spellcheck="false" autocapitalize="none"></label>
+<button class="btn-primary">Open sample workspace</button>
+</form>
+{% if error %}<a href="/testdata">Check existing access</a>{% endif %}
+{% endif %}
+{% endblock %}

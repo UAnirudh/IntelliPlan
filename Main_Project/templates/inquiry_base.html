@@ -1,0 +1,22 @@
+{% extends "sample_base.html" if request.endpoint == "sample_access" else "base.html" %}
+{% block head_extra %}
+<style>
+.ip-entry {max-width:42rem;margin:2rem auto;padding:1.25rem;overflow-wrap:anywhere}
+.ip-entry :is(form,label) {display:grid;gap:.65rem;margin:1rem 0}
+.ip-entry :is(input,textarea,select) {width:100%;box-sizing:border-box;border:1px solid var(--border,#888);background:var(--bg-card,transparent);color:inherit;font:inherit;padding:.85rem;border-radius:.65rem}
+.ip-entry article {border-top:1px solid var(--border,#888);padding:1rem 0}
+.ip-entry button {min-height:44px}
+</style>
+{% endblock %}
+{% block content %}
+<section class="ip-entry">
+{% block entry %}{% endblock %}
+<p role="status" id="entry-status"></p>
+</section>
+<script>
+document.querySelectorAll('.ip-entry form').forEach(form => form.addEventListener('submit', () => {
+  document.getElementById('entry-status').textContent = 'Submitting…';
+  form.setAttribute('aria-busy','true');
+}));
+</script>
+{% endblock %}

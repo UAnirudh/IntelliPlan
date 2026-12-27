@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "sample_base.html" if sample else "base.html" %}
 {% block page_title %}See a sample week | IntelliPlan{% endblock %}
 {% block meta_description %}A sample student week ranked and scheduled by IntelliPlan's real priority and scheduling engines. No sign-up.{% endblock %}
 {% block og_title %}See how IntelliPlan sorts a week{% endblock %}
@@ -65,9 +65,32 @@
 <article class="dm">
   <header class="dm-head">
     <p class="dm-note">Sample data, real engine</p>
+    {% if sample %}
+    <h1>Sample workspace</h1>
+    <p>Only this page uses synthetic data. Leaving it returns you to your regular account. Connections in Settings only affect real data.</p>
+    <a href="/command-center">Exit sample workspace</a>
+    <form method="post">
+      <fieldset style="text-align:left;padding:1rem;border-radius:1rem">
+        <legend>Sample assignments · mark completed to replan</legend>
+        {% for id,title,course,kind,days,points,minutes in assignments %}
+        <label style="display:block;padding:.65rem">
+          <input type="checkbox" name="done" value="{{ id }}" {% if id in sample.completed %}checked{% endif %}>
+          {{ title }} · {{ course }} · Sample grade {{ [92,85,88,91,96,83,88][loop.index0] }}%
+        </label>
+        {% endfor %}
+        <button class="btn-primary" name="action" value="save">Update sample plan</button>
+      </fieldset>
+    </form>
+    <form method="post" style="margin:1rem 0">
+      <label><input type="checkbox" name="confirm" value="yes" required> Discard my sample edits</label>
+      <button class="btn-secondary" name="action" value="reset">Reset sample data</button>
+    </form>
+    {% if not week.priorities %}<p role="status">All sample assignments complete!</p>{% endif %}
+    {% else %}
     <h1>How IntelliPlan sorts a week</h1>
     <p>Seven assignments across six classes. The ranking and the schedule below are produced by the same priority scorer and scheduler your account uses. Nothing here is written by hand, and it is recomputed for this week's dates.</p>
     <a href="/demo/planner">Try the interactive scheduler</a>
+    {% endif %}
   </header>
 
   {% if week %}
@@ -80,7 +103,7 @@
         <li>
           <div>
             <div class="dm-title">{{ p.title }}</div>
-            <div class="dm-meta"><span class="dm-dot" style="background: {{ p.color }}"></span>{{ p.course }} · {{ p.due }} · ~{{ p.minutes }} min</div>
+            <div class="dm-meta"><span class="dm-dot" style="background: {{ p.color }}"></span>{{ p.course }} · {{ p.date if sample else p.due }} · ~{{ p.minutes }} min</div>
             {% if p.reasons %}<div class="dm-why">{{ p.reasons | join(' · ') }}</div>{% endif %}
           </div>
           <div class="dm-score" data-label="{{ p.label }}"><b>{{ p.score }}</b><span>{{ p.label }}</span></div>
@@ -94,7 +117,7 @@
       <p class="dm-sub">Weekdays 3:30–9:30 PM, weekends 10 AM–4 PM. {{ (week.total_minutes / 60) | round(1) }} hours of work, split into sittings with breaks.</p>
       {% for day in week.days %}
       <div class="dm-day">
-        <div class="dm-day-head"><h3>{{ day.label }}</h3><span>{{ day.minutes }} min</span></div>
+        <div class="dm-day-head"><h3>{{ day.label }}{% if sample %} · {{ day.date }}{% endif %}</h3><span>{{ day.minutes }} min</span></div>
         {% for b in day.blocks %}
         <div class="dm-block">
           <time>{{ b.time_slot }}</time>
@@ -110,9 +133,10 @@
   <div class="dm-panel dm-empty">The sample week could not be built just now. Try again in a moment.</div>
   {% endif %}
 
-  <div class="dm-cta">
+  {% if not sample %}<div class="dm-cta">
     <a href="/register" class="btn-primary">Build my real week, free</a>
     <p>Connect Canvas, StudentVue or Schoology and your own assignments replace these.</p>
   </div>
+  {% endif %}
 </article>
 {% endblock %}

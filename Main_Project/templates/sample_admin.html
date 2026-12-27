@@ -1,0 +1,25 @@
+{% extends "inquiry_base.html" %}
+{% block page_title %}Test data access | IntelliPlan{% endblock %}
+{% block entry %}
+<a href="{{ admin_path }}">Back to admin</a>
+<h1>Test data access</h1>
+<p>Codes for /testdata default to one redemption within seven days. Enter zero for no limit. Expiration and revocation block new redemptions only.</p>
+<p>Lost the one-time reveal? Revoke the affected code below and generate a replacement. Dates are UTC.</p>
+<form method="post">
+<label>Days until expiration<input type="number" name="days" min="0" max="365" value="7" required></label>
+<label>Maximum redemptions<input type="number" name="limit" min="0" max="10000" value="1" required></label>
+<button class="btn-primary" name="action" value="create">Generate code</button>
+</form>
+{% for code in codes %}
+<article>
+<h2>#{{ code.id }} · {{ code.status }}</h2>
+<p>Created {{ code.created.strftime('%Y-%m-%d %H:%M:%S') }} by account #{{ code.issuer or 'deleted' }}<br>
+Expires {{ code.expires.strftime('%Y-%m-%d %H:%M:%S') if code.expires else 'never' }}</p>
+<p>{{ code.used }} / {{ code.capacity or 'unlimited' }} redemptions</p>
+{% for w in code.workspaces %}<p>Account #{{ w.user_id }} · {{ w.redeemed.strftime('%Y-%m-%d %H:%M') }}</p>{% endfor %}
+{% if not code.revoked %}
+<form method="post"><input type="hidden" name="id" value="{{ code.id }}"><button class="btn-secondary" name="action" value="revoke">Revoke #{{ code.id }}</button></form>
+{% endif %}
+</article>
+{% endfor %}
+{% endblock %}

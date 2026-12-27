@@ -74,11 +74,18 @@ def _due_label(due: date, today: date) -> str:
 @lru_cache(maxsize=4)
 def build(today: date) -> dict[str, Any]:
     """Rank and schedule the sample week as of ``today``. Cached per day."""
-    items = _assignments(today)
+    return sample_plan(today, [])
+
+
+def sample_plan(today: date, completed: list[str]) -> dict[str, Any]:
+    """Replan only remaining assignments without touching the cached public demo."""
+    items = [a for a in _assignments(today) if a.id not in completed]
+    if not items:
+        return {"priorities": [], "days": [], "total_minutes": 0}
     ranked = prio.rank(items, prio.PriorityContext.from_assignments(today, items))
 
     priorities = [{
-        "title": a.title,
+        "date": a.due_date, "title": a.title,
         "course": a.course,
         "color": COURSE_COLORS.get(a.course, "#888"),
         "score": score.score,

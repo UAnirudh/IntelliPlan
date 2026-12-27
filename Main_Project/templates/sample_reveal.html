@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>New test data code | IntelliPlan</title>
+<main style="max-width:36rem;padding:1rem;margin:8vh auto;font:1.1rem/1.6 system-ui">
+<h1>IntelliPlan · Code #{{ number }}</h1>
+<p>Copy this code now. It cannot be recovered later. If you lose it, revoke #{{ number }} and generate a replacement.</p>
+<code style="overflow-wrap:anywhere" id="secret">{{ value }}</code>
+<p><button style="padding:.8rem" id="copy">Copy code</button> <span role="status" id="result"></span></p>
+<a href="{{ url_for('sample_admin') }}">Return to test data access</a>
+</main>
+<script>
+const secret = document.getElementById('secret');
+document.getElementById('copy').onclick = async () => {
+  const result = document.getElementById('result');
+  try {
+    await navigator.clipboard.writeText(secret.textContent);
+    result.textContent = 'Copied';
+  } catch { result.textContent = 'Select the code and copy it manually.'; }
+};
+window.addEventListener('pagehide', () => { secret.textContent = ''; });
+</script></html>

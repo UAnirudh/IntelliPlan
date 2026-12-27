@@ -1,0 +1,24 @@
+{% extends "inquiry_base.html" %}
+{% block page_title %}Partner with IntelliPlan{% endblock %}
+{% block entry %}
+<h1>Partner with IntelliPlan</h1>
+{% if sent %}
+<p role="status">Thank you! Your inquiry has been sent for review.</p>
+{% else %}
+<p>Have a partnership, creator, UGC or collaboration idea? Tell us what you have in mind. We’ll review your message and use your email for any follow-up.</p>
+{% if error %}<p role="alert">{{ error }}</p>
+{% elif not ready %}<p role="status">Contact is not configured yet. Please check back later.</p>{% endif %}
+{% if ready or error %}
+<form method="post">
+<label>Name<input required name="name" maxlength="100" autocomplete="name" value="{{ fields.name }}"></label>
+<label>Email<input required name="email" type="email" maxlength="254" autocomplete="email" value="{{ fields.email }}"></label>
+<label>Inquiry type<select name="kind" required><option value="">Choose a topic</option>
+{% for kind in types %}<option {% if fields.kind == kind %}selected{% endif %}>{{ kind }}</option>{% endfor %}
+</select></label>
+<label>Profile link (optional, HTTPS)<input name="profile" type="url" maxlength="500" value="{{ fields.profile }}"></label>
+<label>Message<textarea required name="message" rows="7" maxlength="4000">{{ fields.message }}</textarea></label>
+<button class="btn-primary">Send for review</button>
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -180,7 +180,16 @@ if school_pilot.enabled():
         raise RuntimeError('School pilot requires a valid DATA_ENCRYPTION_KEY.')
 
 if os.getenv("SENTRY_DSN") and not school_pilot.enabled():
+    def _filter_private_forms(event, hint):
+        # Keep submitted codes, contact bodies and reveal-frame locals out of telemetry.
+        if flask.has_request_context() and flask.request.endpoint in (
+                "sample_admin", "sample_access", "partner"):
+            return None
+        return event
+
     sentry_sdk.init(
+        before_send=_filter_private_forms,
+        before_send_transaction=_filter_private_forms,
         dsn=os.getenv("SENTRY_DSN"),
         integrations=[FlaskIntegration()],
         traces_sample_rate=0.1
@@ -1533,6 +1542,7 @@ _SESSION_KEYS_SURVIVING_LOGIN = (
     "lms_oauth_state",
     "lms_oauth_provider",
     "blackboard_institution_url",
+    "sample_return",
     "desktop_auth_challenge",
 )
 
@@ -3034,6 +3044,9 @@ ClassMeeting, TimetableSettings = _timetable_models.register(db)
 # deployment schema lifecycle. Existing learning records are preserved.
 from intelliplan.learning.models import register as _register_learning_models
 learning_models = _register_learning_models(db)
+from intelliplan import sample_access
+from intelliplan.migrations import apply_sample_migrations
+SampleCode, SampleWorkspace = sample_access.register(db)
 from intelliplan.admin_access import register_model as _register_admin_grant_model
 with app.app_context():
     app.extensions['account_admin_grant_model'] = _register_admin_grant_model(db)
@@ -3051,6 +3064,7 @@ with app.app_context(), _db_boot.schema_lock(db.engine) as _schema_work_is_ours:
     # False when a sibling worker in this deployment already did it.
     if _schema_work_is_ours:
         db.create_all()
+        apply_sample_migrations(db, SampleCode, SampleWorkspace)
         ensure_sql_ticket_epoch(db)
         ensure_sql_link_epoch(db)
         apply_study_schema_migrations()
@@ -5909,6 +5923,9 @@ def tool_test_grade():
 def tool_schedule_maker():
     return render_template("tool_schedule_maker.html", active_page="tools")
 
+from intelliplan import partner
+partner.install(app, limiter, lambda *args: _send_email(*args), lambda: _smtp_config())
+
 @app.route("/contact")
 def contact():
     return render_template("contact.html", active_page="contact")
@@ -7737,6 +7754,8 @@ def login():
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
+    if request.args.get("sample") == "1" and not current_user.is_authenticated:
+        session["sample_return"] = True
     if current_user.is_authenticated:
         return redirect(_adult_home_url() if _is_adult_auth_request() else "/command-center")
     error = None
@@ -7884,6 +7903,8 @@ def register():
                             carrier=(user.sms_carrier or "tmobile"),
                         )  # return value intentionally ignored here
                     except Exception: pass
+                if session.pop("sample_return", False):
+                    return redirect("/testdata")
                 return redirect(_adult_home_url() if _is_adult_auth_request() else "/onboarding")
             except Exception as _e:
                 print(f"[register] user create failed: {_e}")
@@ -8783,6 +8804,8 @@ def desktop_auth_exchange():
 @app.route("/login/account", methods=["GET", "POST"])
 @limiter.limit("10 per minute;60 per hour", methods=["POST"])
 def login_account():
+    if request.args.get("sample") == "1" and not current_user.is_authenticated:
+        session["sample_return"] = True
     waitlist = request.values.get("waitlist") == "1"
     if current_user.is_authenticated:
         if waitlist:
@@ -8866,6 +8889,8 @@ def login_account():
                     return redirect(adult_home(user))
                 if _is_adult_auth_request():
                     return redirect(_adult_home_url())
+                if session.pop("sample_return", False):
+                    return redirect("/testdata")
                 # Auto-join any group whose invite link was clicked pre-login.
                 joined_gid = _apply_pending_group_join()
                 if joined_gid:
@@ -9773,6 +9798,8 @@ def _handle_google_callback():
         if return_to:
             print(f"[GOOGLE CALLBACK] redirecting to partner return_to={return_to!r}")
             return redirect(return_to)
+        if session.pop("sample_return", False):
+            return redirect(_post_google_destination(user, "/testdata"))
         return redirect(_post_google_destination(user, "/command-center"))
     return redirect(_post_google_destination(user, "/command-center"))
 
@@ -10959,6 +10986,9 @@ def _account_delete_impl():
         # SQLite installations without FK enforcement. A later reused user ID
         # must never inherit an orphaned administrator grant.
         ("account_admin_grants (recipient)", "DELETE FROM account_admin_grants WHERE user_id = :uid"),
+        ("sample_workspaces", "DELETE FROM sample_workspaces WHERE user_id = :uid"),
+        ("sample_codes issuer", "UPDATE sample_codes SET issuer = NULL WHERE issuer = :uid"),
+        ("sample_codes revoker", "UPDATE sample_codes SET revoked_by = NULL WHERE revoked_by = :uid"),
         ("pro_gifts", "DELETE FROM pro_gifts WHERE user_id = :uid"),
         # Preserve other accounts' grants and administrative events, clearing
         # each deleted identity reference independently in this transaction.
@@ -19812,6 +19842,8 @@ def require_admin(fn):
         return fn(*a, **kw)
     return w
 
+
+sample_access.install(app, db, SampleCode, SampleWorkspace, require_admin, limiter, ADMIN_PATH)
 
 # Default flag descriptions seeded into the DB on first admin visit so
 # the admin page is useful out-of-the-box. Adding new keys here keeps

@@ -302,3 +302,8 @@ def widen_encrypted_columns(db: Any) -> list[str]:
             # worth failing a boot over.
             db.session.rollback()
     return widened
+
+
+def apply_sample_migrations(db, code, workspace):
+    """Add the invite ledger before its dependent account workspaces."""
+    db.metadata.create_all(bind=db.engine, tables=[code.__table__, workspace.__table__], checkfirst=True)
