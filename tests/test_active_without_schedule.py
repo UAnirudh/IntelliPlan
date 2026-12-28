@@ -333,6 +333,25 @@ def test_today_completion_is_shared_with_active_study(client, student, monkeypat
     assert client.get("/api/active/next?date=2026-11-28").get_json()["next"]["block_id"] == "tomorrow"
 
 
+def test_delayed_checklist_cannot_update_a_replacement_plan(client, student):
+    url = "/schedule/progress"
+    old = save_plan(client, [{"date": "2026-11-27", "blocks": [block(block_id="d1-b1")]}]).get_json()
+    old_progress = {"schedule_id": old["id"], "revision": old["revision"],
+                    "progress": {"d1-b1": {"done": True}}}
+    assert client.post(url, json=old_progress).status_code == 200
+
+    replacement = save_plan(client, [
+        {"date": "2026-11-28", "blocks": [block(block_id="d1-b1", assignment="Practice algebra")]},
+    ]).get_json()
+    assert client.post(url, json=old_progress).status_code == 409
+    assert client.post(url, json={**old_progress, "schedule_id": replacement["id"]}).status_code == 409
+    assert client.get("/schedule/saved").get_json()["progress"] == {}
+    assert client.post(url, json={
+        **old_progress, "schedule_id": replacement["id"], "revision": replacement["revision"],
+    }).status_code == 200
+    assert client.get("/schedule/saved").get_json()["progress"] == old_progress["progress"]
+
+
 def test_native_plan_reads_do_not_mutate_reused_schedule(client, student, monkeypatch):
     from types import SimpleNamespace
 

@@ -23,8 +23,12 @@ const document = {
   createElement: () => element('created'), createTextNode: () => ({}),
 };
 const calls = [];
+let nextAttempts = 0;
 function fetch(url) {
   calls.push(url);
+  if (url === '/api/active/next' && nextAttempts++ === 0) {
+    return Promise.reject(new Error('Synthetic connection failure'));
+  }
   const payload = url === '/api/active/current'
     ? {session: null, focus_allowed: false, focus_reason: 'sign_in_required'}
     : url === '/api/active/next'
@@ -40,7 +44,15 @@ vm.runInNewContext(fs.readFileSync('static/js/ip-active.js', 'utf8'), {
 onReady();
 setImmediate(() => {
   assert.ok(calls.includes('/api/active/next'), 'next session must still be fetched');
-  assert.match(element('ipaEmptyMsg').textContent, /No schedule yet/);
-  assert.equal(element('ipaFocusToggle').disabled, true);
+  assert.match(element('ipaEmptyMsg').textContent, /Could not load/);
   assert.equal(element('ipaAdhoc').hidden, false);
+  const retryButton = element('ipaRetrySession');
+  assert.equal(retryButton.hidden, false);
+  retryButton.onclick();
+  setImmediate(() => {
+    assert.equal(nextAttempts, 2);
+    assert.match(element('ipaEmptyMsg').textContent, /No schedule yet/);
+    assert.equal(retryButton.hidden, true);
+    assert.equal(element('ipaFocusToggle').disabled, true);
+  });
 });

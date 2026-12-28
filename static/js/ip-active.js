@@ -349,6 +349,11 @@
 
   function loadNext(blockId, blockDate, offerBreak, revision) {
     hideStudyBreak();
+    var retry = $('ipaRetrySession');
+    if (retry) {
+      retry.hidden = true;
+      retry.onclick = null;
+    }
     var generation = ++assignmentGeneration;
     if ($('ipaAssignmentSelect')) {
       $('ipaAssignmentSelect').value = '';
@@ -410,7 +415,13 @@
         IPA.plan = null;
         $('ipaCard').hidden = true;
         $('ipaEmpty').hidden = false;
-        $('ipaEmptyMsg').textContent = 'Could not load your session. You can still start one below.';
+        $('ipaEmptyMsg').textContent = 'Could not load your session. Retry or start a session below.';
+        if (retry) {
+          retry.hidden = false;
+          retry.onclick = function () {
+            loadNext(blockId, blockDate, offerBreak, revision);
+          };
+        }
         /* A failed lookup should not also cost the student the ability to
            study. The ad-hoc form does not depend on the plan. */
         showAdhoc(true);

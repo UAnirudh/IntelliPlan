@@ -1609,7 +1609,7 @@ function loadChecklistState() {
   catch(e) { return {}; }
 }
 function saveChecklistState(state) {
-  if (!reviewWeek || _progressSyncEnabled) {
+  if (_progressSyncEnabled) {
     try { localStorage.setItem(CK_STATE_KEY, JSON.stringify(state)); } catch(e) {}
   }
   scheduleProgressPush();
@@ -1645,14 +1645,15 @@ function scheduleProgressPush() {
 }
 
 function pushProgress() {
-  if (!_progressSyncEnabled || !_lastScheduleData) return;
+  if (!_progressSyncEnabled || !_lastScheduleData || !_activeSavedScheduleId || !_scheduleEditRevision) return;
   // Only ship state for blocks in the current plan — not the whole
   // accumulated localStorage history.
   const slice = {};
   (_lastScheduleData.schedule || []).forEach(d => (d.blocks || []).forEach(b => {
     if (b.block_id && _checklistState[b.block_id]) slice[b.block_id] = _checklistState[b.block_id];
   }));
-  const body = { progress: slice };
+  const body = { progress: slice, schedule_id: _activeSavedScheduleId, revision: _scheduleEditRevision };
+  const dedupeKey = `schedule-progress:${body.schedule_id}`;
 
   // Offline, this used to `.catch(() => {})` — the tick stayed on screen
   // (the checklist is in localStorage) and never reached the server, so
@@ -1663,7 +1664,7 @@ function pushProgress() {
   if (navigator.onLine === false && window.IP && IP.queue) {
     IP.queue.push({
       url: '/schedule/progress', method: 'POST', body: body,
-      dedupeKey: 'schedule-progress', label: 'schedule progress'
+      dedupeKey, label: 'schedule progress'
     }).catch(() => IP.toast('Progress is kept on this page but could not be queued. Reconnect and retry before leaving.', 'error'));
     return;
   }
@@ -1671,11 +1672,16 @@ function pushProgress() {
   fetch('/schedule/progress', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
+  }).then(response => {
+    if (response.ok) return;
+    if (response.status >= 500) throw new Error('Progress sync unavailable');
+    IP.toast(response.status === 409
+      ? 'Your study plan changed. Reload it before checking off more work.'
+      : 'Checklist progress could not be synced. Reload your plan and try again.', 'error');
   }).catch(() => {
     if (window.IP && IP.queue) {
       IP.queue.push({
-        url: '/schedule/progress', method: 'POST', body: body,
-        dedupeKey: 'schedule-progress', label: 'schedule progress'
+        url: '/schedule/progress', method: 'POST', body: body, dedupeKey, label: 'schedule progress'
       }).catch(() => IP.toast('Progress could not be queued. Reconnect and retry before leaving.', 'error'));
     }
   });
@@ -2128,7 +2134,6 @@ function generateSchedule(extra) {
     (response.data.schedule || []).forEach(d => (d.blocks || []).forEach(b => {
       if (b.block_id && _checklistState[b.block_id]) delete _checklistState[b.block_id];
     }));
-    if (!reviewWeek) saveChecklistState(_checklistState);
     renderSchedule(response.data);
     const today = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
     document.getElementById('scheduleName').value = reviewWeek ? 'Next week’s study plan' : `Study Plan ${today}`;
@@ -2300,7 +2305,7 @@ async function autoSaveSchedule() {
       _activeSavedScheduleId = res.id;
       _scheduleEditRevision = res.revision;
       _progressSyncEnabled = true;
-      pushProgress();
+      saveChecklistState(_checklistState);
       if (window.FT) FT.refresh();
       if (_currentTab === 'calendar') document.dispatchEvent(new Event('scheduler:calendar'));
       return true;
@@ -2347,12 +2352,14 @@ async function saveSchedule() {
     _scheduleEditRevision = res.revision;
     // The plan is now the active saved schedule — progress can sync to it.
     _progressSyncEnabled = true;
-    pushProgress();
+    saveChecklistState(_checklistState);
     if (window.FT) FT.refresh();
     const orig = btn.innerHTML;
     btn.innerHTML = '<svg width="14" height="14"><use href="#i-check-circle"/></svg> Saved!';
     btn.style.background = 'var(--low)'; btn.style.color = 'white';
     setTimeout(() => { btn.innerHTML = orig; btn.style.background = ''; btn.style.color = ''; }, 2500);
+  } else {
+    IP.toast('Your plan could not be saved. Try again.', 'error');
   }
 }
 

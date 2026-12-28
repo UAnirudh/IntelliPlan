@@ -293,7 +293,7 @@
           save();
           return;
         }
-        if (res.status >= 400 || data.status === 'error') {
+        if (res.status >= 400 || data.status !== 'ok') {
           var reply = data.reply || data.message || 'Plani could not complete that. Please try again.';
           var actions = data.actions || [];
           actions.forEach(function (a) { push({ t: 'action', text: a }); });
