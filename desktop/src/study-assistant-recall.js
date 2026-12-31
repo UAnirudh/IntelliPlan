@@ -323,6 +323,10 @@ function recallAnswer(item, sentence) {
     return null;
   }
 
+  // A saved or edited prompt may expose the word, including in a course label.
+  // Keep such notes available for self-review, but do not score an exact match.
+  if (normalizeQuiz(item.title).includes(normalizeQuiz(answer))) return null;
+
   return answer;
 }
 

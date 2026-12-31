@@ -629,3 +629,20 @@ test('quick review puts retries first, keeps stable ties and leaves future cards
   assert.deepEqual(quickReview(limit, [limit[3], limit[2]]).selection, [limit[0], limit[3], limit[2]]);
   assert.equal(quickReview(futureOnly, futureOnly).label, 'Nothing due');
 });
+
+test('saved missing-word prompts do not score an answer already visible in the title', () => {
+  for (const [title, sentence, guess] of [
+    ['Gravity is also called _____.', 'Gravity is also called gravity.', 'gravity'],
+    ['_____ is the process of diffusion.', 'Diffusion is the process of diffusion.', 'diffusion'],
+    ['[PHOTOSYNTHESIS] _____ converts light energy.', 'Photosynthesis converts light energy.', 'photosynthesis'],
+    ['The word \uFF27\uFF52\uFF41\uFF56\uFF49\uFF54\uFF59 is _____.', 'The word \uFF27\uFF52\uFF41\uFF56\uFF49\uFF54\uFF59 is Gravity.', 'gravity'],
+  ]) {
+    assert.equal(checkRecallWord({ kind: 'practice', title }, sentence, guess), null);
+  }
+});
+
+test('ordinary hidden words still receive exact-source feedback', () => {
+  const item = { kind: 'practice', title: '[Physics] _____ attracts objects.' };
+  assert.deepEqual(checkRecallWord(item, 'Gravity attracts objects.', ' GRAVITY '), { answer: 'Gravity', matched: true });
+  assert.deepEqual(checkRecallWord(item, 'Gravity attracts objects.', 'friction'), { answer: 'Gravity', matched: false });
+});

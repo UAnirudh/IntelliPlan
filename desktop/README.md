@@ -480,6 +480,11 @@ After **Try again** on a missing-word card, choose **Hint** on the next
 pass for the first letter and word length. **Another hint** shows the
 first two letters and the last letter. Plani builds these clues on this
 device from the note you revealed and clears them when review closes.
+If a saved missing-word prompt already contains the answer (including in
+its course label), Plani leaves it available for self-review but skips
+automatic exact-word feedback and the corresponding first-attempt count.
+Exact-word matches indicate agreement with the saved source, not verified
+understanding of the concept.
 
 Finish a **Review notes** round and choose **Schedule next review** to send
 the reviewed note IDs and whether each needed another try. Typed answers
